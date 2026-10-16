@@ -10,6 +10,10 @@
  * `paraLasPantallas.ts` devuelve para los formularios viven aquí, no allí, porque un componente de cliente no puede importar un VALOR de
  * un módulo que llega a `prisma` (`tests/arquitectura/cliente-sin-prisma.test.ts`).
  *
+ * **El rótulo de una versión en los selectores de receta («<n> pasos» o «<n> objetivos», adjudicación I5) NO vive aquí**: lo hace `rotuloDeVersion`
+ * (`lib/recetas/rotuloDeVersion.ts`), que la ronda F1 del PR-A (F1-5) dejó hecha y que los tres selectores ya llaman; una segunda cuenta sería un segundo
+ * vocabulario (`stepsCountSuffix` no es una clave de los textos) que `tests/recetas/rotuloDeVersion.test.ts` no deja usar.
+ *
  * **Nada de esto valida.** Los campos llegan tal cual, o nulos si vienen en blanco: quien decide si un paso es de la receta, si su tipo
  * corresponde, si un eje aplica o si falta un motivo es el servicio (`exigePasoCoherente`, tareas 7 y 8; la autoría de la Libre,
  * tareas 3 y 10). Un número ilegible llega como `NaN`, no como `null`: `NaN` no pasa ninguna comprobación de rango del servicio, y
@@ -95,16 +99,6 @@ export function propuestoEntre(pasos: readonly PasoParaElegir[]): string | null 
  */
 export function pasosDelTipo(datos: PasosParaElegir, tipo: string): PasosParaElegir {
   return { ...datos, pasos: datos.pasos.filter((p) => p.tipo === tipo), tipos: [] };
-}
-
-/**
- * Lo que un selector de recetas dice de cada versión (tarea 5, adjudicación I5): cuántos PASOS tiene si los tiene y, si no, cuántas METAS
- * —las versiones de antes de la 2a no tienen pasos—. Con pasos nunca dice «objetivos»: sus metas son de sus pasos y no del perfil de la receta
- * (`listRecipeVersionsForLot` sólo trae las metas sin paso), y sin nada dice «0 objetivos», no «0 pasos». Los tres selectores —la página del
- * proceso, la ficha del lote (el perfil de tueste) y `roast/new`— rotulan por aquí, para que una receta se llame igual en las tres.
- */
-export function resumenDeVersion(v: { _count: { steps: number }; targets: readonly unknown[] }): { n: number; sufijo: "stepsCountSuffix" | "targetsCountSuffix" } {
-  return v._count.steps > 0 ? { n: v._count.steps, sufijo: "stepsCountSuffix" } : { n: v.targets.length, sufijo: "targetsCountSuffix" };
 }
 
 const enBlanco = (valor: FormDataEntryValue | null): string | null => {

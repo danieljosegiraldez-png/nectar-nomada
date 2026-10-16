@@ -16,7 +16,6 @@ import {
   OPCION_LIBRE,
   pasosDelTipo,
   propuestoEntre,
-  resumenDeVersion,
   type PasoParaElegir,
   type PasosParaElegir,
 } from "../../lib/recetas/pasosDelFormulario";
@@ -173,18 +172,5 @@ describe("libreDelFormulario — la receta Libre se define antes de ejecutarse, 
     const campos: Record<string, string> = { processRecipeVersionId: OPCION_LIBRE };
     for (let i = 0; i < MAX_PASOS_PLANEADOS + 5; i++) campos[`pasos[${i}][stepTypeValueId]`] = `t-${i}`;
     expect(libreDelFormulario(formulario(campos))?.pasos).toHaveLength(MAX_PASOS_PLANEADOS);
-  });
-});
-
-describe("resumenDeVersion — lo que un selector de recetas dice de cada versión, tarea 5 (adjudicación I5)", () => {
-  it("con pasos dice cuántos pasos tiene, y sin pasos dice cuántos objetivos", () => {
-    expect(resumenDeVersion({ _count: { steps: 3 }, targets: [] })).toEqual({ n: 3, sufijo: "stepsCountSuffix" });
-    // Control: la misma función, con la respuesta contraria, para una versión de antes de la 2a.
-    expect(resumenDeVersion({ _count: { steps: 0 }, targets: [{}, {}] })).toEqual({ n: 2, sufijo: "targetsCountSuffix" });
-  });
-
-  it("con pasos las metas no se cuentan —son de sus pasos—, y sin nada dice «0 objetivos», nunca «0 pasos»", () => {
-    expect(resumenDeVersion({ _count: { steps: 1 }, targets: [{}, {}, {}] })).toEqual({ n: 1, sufijo: "stepsCountSuffix" });
-    expect(resumenDeVersion({ _count: { steps: 0 }, targets: [] })).toEqual({ n: 0, sufijo: "targetsCountSuffix" });
   });
 });
