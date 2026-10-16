@@ -706,6 +706,10 @@
     {
       "archivo": "lib/recetas/convertir.ts",
       "razon": "Parte 2a, tarea 11: convertir una receta Libre en receta de la organización (diseño §5.3). Módulo de dominio: es el sitio donde el acceso a datos vive por diseño."
+    },
+    {
+      "archivo": "lib/recetas/paraLasPantallas.ts",
+      "razon": "Parte 2a, tarea 13, parte A (2026-10-16; Rulings T06-INV, T11-INV y T12-INV): lo que las pantallas operativas leen de la receta con pasos. `pasosParaElegir`, `opcionesParaPlanear`, `lecturasParaMarcar` y `avisosParaLaPagina` piden `view` sobre el lote antes de leer nada (guardia directo) y devuelven vocabulario, recuentos de registros por paso, lecturas con su valor y avisos de recepción, nunca filas de lote. Es la PUERTA de tres lecturas que no autorizan: `avanceDelProceso` (de ella sale sólo un recuento por paso —ningún id ni fecha de los registros del hilo— y no se la llama si el proceso vive en un lote que quien mira no ve), `lecturasCandidatasDeCierre` (lo que devuelve se filtra lote por lote por lo que quien mira ve, el lote de entrada de la corrida incluido) y `avisosDeRecepcion` (de una recepción cuyos lotes quien mira no ve no sale ni el id, ni la fecha, ni el Brix: el aviso se reduce a su tipo y su banda). Quién importa las dos últimas lo fijan `tests/arquitectura/avisos-de-recepcion-por-una-puerta.test.ts` y `tests/arquitectura/lecturas-candidatas-por-sus-puertas.test.ts`; que la clasificación sea cierta lo prueba cada función con la cuenta que no debe (`tests/recetas/paraLasPantallas.test.ts` y `tests/recetas/avisosParaLaPagina.test.ts`). Un proceso que vive en un lote que quien mira no ve no enseña nada de lo suyo (R7). Las lee `app/` a través de este módulo —`app/**` no importa el cliente—, y la lógica pura que comparten con los componentes de cliente vive aparte, en `pasosDelFormulario.ts`."
     }
   ],
   "reciben_transaccion": [

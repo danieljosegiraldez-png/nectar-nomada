@@ -13,7 +13,9 @@ node scripts/inventario-de-acceso.mjs --json   # una fila por operación
 
 ## Lo medido el 2026-09-05, actualizado el 2026-09-26 con las lecturas de la clasificación de verde y el 2026-10-01 con la Parte 1 (el proceso cubre al lote)
 
-**654 operaciones** que tocan la base, en **179 archivos** — medido el 2026-10-16 con `node scripts/inventario-de-acceso.mjs`, al unir `origin/main` (`1efa8d9c`) en la rama de la Parte 2a (PR-B) antes de la tarea 13.
+**658 operaciones** que tocan la base, en **180 archivos** — medido el 2026-10-16 con `node scripts/inventario-de-acceso.mjs`, tras la parte A de la tarea 13 del PR-B. Son **cuatro más** que las 654 en 179 de la
+medición anterior, y son las cuatro de `lib/recetas/paraLasPantallas.ts` (un archivo nuevo: ver la primera nota de abajo), las cuatro «guardia directo»; las otras seis filas no se mueven.
+**La medición anterior**, también del 2026-10-16: **654 operaciones** en **179 archivos**, al unir `origin/main` (`1efa8d9c`) en la rama de la Parte 2a (PR-B) antes de la tarea 13.
 **Contra la rama sola** (`287c1a79`: 653 operaciones en 179 archivos) es **una más**, y es `negativaDelAparato` (`lib/sync/deviceTokens.ts`, la revocación en las escrituras por token, #708), que trajo `main` y es de la clase
 «depende del llamador»: el archivo ya lo contaba la rama, así que los archivos no se mueven, esa fila sube de 108 a 109 y las otras seis no se mueven.
 **Contra `main` solo** (`1efa8d9c`: 641 operaciones en 173 archivos, que son las 640 en 173 del ancestro común `7c6a2cda` más esa misma `negativaDelAparato`, medida por #708 el 2026-10-13) son **trece más** en **seis archivos más**, y son las de la Parte 2a
@@ -63,13 +65,27 @@ las seis que aparecen y las catorce que cambian de clase están explicadas en la
 
 | Operaciones | Patrón | Qué significa |
 |---:|---|---|
-| **406** | guardia directo | Llama al servicio de autorización, directamente o por un guardia local del archivo |
+| **410** | guardia directo | Llama al servicio de autorización, directamente o por un guardia local del archivo |
 | **68** | guardia transitivo | **No** llama al servicio de autorización: llama a otra función —de su archivo o importada— que sí guarda. Hasta el 2026-10-04 esta fila **no existía**, y no porque no hubiera operaciones así: la clase era **inalcanzable por construcción** (`locales` y `transitivo` eran la misma expresión y `guardias` su unión), así que estas 59 se contaban en «guardia directo» |
 | **34** | acotado por construcción | La consulta filtra por el propio principal **dentro de un `where`** —o por un `resolve*Visibility` que sale de sus asignaciones—: **no puede** devolver lo ajeno. Firmar con él (`createdBy`, `actorUserAccountId`) no cuenta |
 | **109** | depende del llamador | No recibe principal. La autorización, si existe, está en quien la llama |
 | **10** | público por diseño | `lib/discover/service.ts` y su `PUBLIC_WHERE` (ADR-024 §3) |
 | **4** | previo a la sesión | El flujo de autenticación, incluido `lib/auth/config.ts` |
 | **23** | recibía principal sin guardia visible | Las dieciocho que ya estaban explicadas en el allowlist, más cinco que entraron después, menos `listScopeChoices`, que el AST movió a «depende del llamador» —su cuerpo no menciona `userAccountId`: el troceo por texto lo leía de la función de al lado—, 23 en total (la última, de la tarea 10 de la Parte 2a): `cerrarCorridaEnTransaccion` y `crearInspeccionEnTransaccion`, ayudantes transaccionales cuyo llamador autoriza antes de abrir la transacción; `fichaDeUnidad`, que autoriza por dentro con `colaDeSecado`; y `abrirProcesoEnTx`, `dividirProcesoEnTx` y `crearRecetaLibreEnTx` (que firma la receta Libre y su evento), que reciben el principal sólo para firmar |
+
+> **Lo que las pantallas operativas leen de la receta con pasos (Parte 2a, tarea 13 del PR-B, parte A, 2026-10-16): 654→658,
+> 179→180 archivos y «guardia directo» 406→410.** `pasosParaElegir`, `opcionesParaPlanear`, `lecturasParaMarcar` y
+> `avisosParaLaPagina` (`lib/recetas/paraLasPantallas.ts`) son nuevas y piden `view` sobre el lote antes de leer. Son la **puerta** de tres lecturas que
+> **no** autorizan y que este inventario clasifica «depende del llamador» (Ruling INV: la etiqueta no es una protección, lo es una prueba): `avanceDelProceso`
+> (tarea 6), `lecturasCandidatasDeCierre` (tarea 11) y `avisosDeRecepcion` (tarea 12). Lo que cada una hace para que esas tres sigan sin filtrar nada ajeno:
+> `pasosParaElegir` no llama al avance si el proceso vive en un lote que quien mira no ve, y del avance deja pasar un recuento por paso y ni un id ni una fecha
+> de los registros del hilo; `lecturasParaMarcar` toma de la corrida el lote que entró en ella y descarta las lecturas de los lotes que quien mira no ve;
+> `avisosParaLaPagina` nombra una recepción —y deja salir su id, su fecha y su Brix— sólo a quien ve algún lote que ella armó, y a quien no, le da el aviso
+> reducido a su tipo y su banda, sin repetir. Cada una lo prueba con la cuenta que no debe (`tests/recetas/paraLasPantallas.test.ts` y
+> `tests/recetas/avisosParaLaPagina.test.ts`); quién importa `lecturasCandidatasDeCierre`, `vigenteDe` y `avisosDeRecepcion` lo fijan dos guardias de arquitectura,
+> y `ritmo-con-quien-lo-lea` exige que `avisosDeRecepcion` tenga quien la use. Esto cierra la promesa de la nota de la tarea 12 (la puerta que «no existe todavía»).
+> El archivo importa el cliente total y por eso tiene su entrada en `importan_cliente_total`. Los módulos puros `pasosDelFormulario` y `errorParaLaFicha` no tocan
+> la base y no cambian ninguna cifra.
 
 > **Los avisos de recepción de la receta (Parte 2a, tarea 12 del PR-B, 2026-10-16): 652→653,
 > 178→179 archivos y «depende del llamador» 107→108.** `avisosDeRecepcion`

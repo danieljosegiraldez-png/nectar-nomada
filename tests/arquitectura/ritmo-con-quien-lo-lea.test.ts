@@ -38,6 +38,11 @@ const CALCULOS_SIN_LOS_QUE_LA_COLA_NO_EXISTE = [
   // operario no podía registrar una tanda. Exactamente lo que este guardia existe para impedir,
   // en la pieza de al lado, y no lo vio porque sólo miraba `ritmo.ts`.
   { modulo: "traceability/drying", simbolo: "registrarTandaDeVolteo", quePasaSiNadieLoLlama: "el operario no puede registrar que revolvió varias unidades de una pasada" },
+  // **Añadido el 2026-10-16 (Parte 2a, tarea 13, Ruling T12-INV).** Los avisos de recepción se calculan al leer (tarea 12) y no se guardan: si ninguna puerta
+  // importa la función, la receta que pide una banda de Brix a la llegada —o que no la declara— no avisa de nada y nadie lo nota. El módulo se nombra como lo
+  // escribe su única puerta (`lib/recetas/paraLasPantallas.ts`, que está en el mismo directorio: «./recepcion»); que sea la ÚNICA lo fija
+  // `avisos-de-recepcion-por-una-puerta`, y éste fija la otra mitad: que sea una.
+  { modulo: "./recepcion", simbolo: "avisosDeRecepcion", quePasaSiNadieLoLlama: "la receta pide una banda de Brix a la recepción, o no la declara, y nadie lo dice: el aviso se calcula y no llega a ninguna puerta" },
 ] as const;
 
 /**
