@@ -25,6 +25,12 @@
  * real y sólo la cuenta. La otra mira el HILO: el proceso de una parte dividida deriva del proceso del lote dividido, que vive en una parcela que
  * quien mira no ve; lo hecho allí cuenta (el recuento y la propuesta), pero ningún id ni ninguna fecha de esos registros sale.
  *
+ * **Lo que añade la ronda de arreglo de la T13A** (2026-10-17): el campo `opcional` de cada paso, que el lote de entrada de una corrida es el de su PRIMERA
+ * transformación por fecha, y los dos errores que la puerta no se traga —un catálogo `tipo_paso` sin uno de sus tipos, y un fallo de la base al preguntar si
+ * quien mira ve un lote—. Los dos últimos se prueban sin tocar la base: una espía sobre `variableCatalogValue.findMany` que quita un tipo del catálogo REAL
+ * al leerlo, y una envoltura de `requireLotAccess` (`vi.mock` con `importOriginal`, como la de `avanceDelProceso`) que lanza un error que no es de acceso
+ * para los lotes de una ubicación mientras `acceso.fallaEn` la nombra y deja pasar todo lo demás.
+ *
  * **La limpieza descubre lo que borra** (regla 3 del contexto del PR-B): por el RUN y por las organizaciones de la corrida, no por variables que el
  * `beforeAll` asigna; cuenta lo que queda y falla si sobra algo; y su control `> 0` vale para cualquier subconjunto (`-t`).
  */
@@ -53,6 +59,22 @@ vi.mock("../../lib/recetas/avance", async (importOriginal) => {
     avanceDelProceso: (...args: Parameters<typeof real.avanceDelProceso>) => {
       avance.llamadas.push(args[1]);
       return real.avanceDelProceso(...args);
+    },
+  };
+});
+
+/**
+ * `requireLotAccess` con un interruptor: mientras `fallaEn` nombra una ubicación, preguntar por un lote de ella lanza un error que NO es de acceso (una base
+ * que no contesta); con `null`, la función real corre tal cual. Es lo que permite fijar que `puedeVer` sólo se traga la negativa.
+ */
+const acceso = vi.hoisted(() => ({ fallaEn: null as string | null }));
+vi.mock("../../lib/traceability/lots", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../../lib/traceability/lots")>();
+  return {
+    ...real,
+    requireLotAccess: async (...args: Parameters<typeof real.requireLotAccess>) => {
+      if (acceso.fallaEn !== null && args[2].some((c) => c.locationId === acceso.fallaEn)) throw new Error("la base de permisos no contestó (TEST)");
+      return real.requireLotAccess(...args);
     },
   };
 });
@@ -281,8 +303,9 @@ afterAll(async () => {
 
 describe("Parte 2a, tarea 13 — pasosParaElegir: lo que sigue en la receta, para cada registro", () => {
   it("propone el primer paso posterior al último cumplido, y sólo entre los pasos que ese registro puede cumplir", async () => {
-    // reception (1) no la cumple ningún registro (§4.5); prefermentacion (3) y fermentation (4) las cumple una fermentación.
-    const v = await version("PROPONE", ["reception", "pulping", "prefermentacion", "fermentation", "drying"], [], { 3: "fiebre de 18 h" });
+    // reception (1) no la cumple ningún registro (§4.5); prefermentacion (3) y fermentation (4) las cumple una fermentación. La prefermentación es
+    // OPCIONAL (3) y la fermentación no: el campo llega como la receta lo declaró.
+    const v = await version("PROPONE", ["reception", "pulping", "prefermentacion", "fermentation", "drying"], [3], { 3: "fiebre de 18 h" });
     const a = await lote("P1");
     const p = await abrirProcesoDePrueba(gestor, a, { processRecipeVersionId: v.id });
     const de = (registro: Parameters<typeof pasosParaElegir>[2]) => pasosParaElegir(gestor, a, registro);
@@ -293,6 +316,9 @@ describe("Parte 2a, tarea 13 — pasosParaElegir: lo que sigue en la receta, par
     expect(ferm0.pasos.map((x) => [x.seq, x.tipo, x.hechos, x.pendiente])).toEqual([[3, "prefermentacion", 0, true], [4, "fermentation", 0, true]]);
     expect(ferm0.pasos[0]?.intencion).toBe("fiebre de 18 h");
     expect(ferm0.pasos[1]?.intencion).toBeNull();
+    expect(ferm0.pasos.map((x) => [x.seq, x.opcional])).toEqual([[3, true], [4, false]]);
+    // Control: el secado (5) no lo es, y el mismo campo sale de los otros formularios.
+    expect((await de("dryingRun")).pasos.map((x) => [x.seq, x.opcional])).toEqual([[5, false]]);
     expect(propuestoEntre(ferm0.pasos)).toBe(v.pasos[2]);
     expect((await de("dryingRun")).pasos.map((x) => x.seq)).toEqual([5]);
     expect((await de("lotProcessIntervention")).pasos.map((x) => x.seq)).toEqual([2]);
@@ -583,6 +609,29 @@ describe("Parte 2a, tarea 13 — lecturasParaMarcar: lo que se puede marcar como
     expect(await candidatasDe(a)).toEqual([deLaEntrada]);
   });
 
+  it("con DOS transformaciones de la misma corrida, el lote que entró es el de la PRIMERA por fecha —ni la última por fecha ni la primera que se escribió— y sólo se ofrecen sus lecturas (R21)", async () => {
+    const v = await version("LECT-9", ["fermentation"]);
+    const a = await lote("LM9a"); //   entra en la primera transformación de la corrida (la del arranque)
+    const b = await lote("LM9b"); //   entra en una POSTERIOR de la misma corrida; en la misma parcela, así que `gestor` ve los dos
+    const p = await abrirProcesoDePrueba(gestor, a, { processRecipeVersionId: v.id });
+    const f = await fermentacion(p.id, v.pasos[0]!, dia(2)); // cruda: las transformaciones se abren abajo
+    // Se escriben en el orden CONTRARIO al de la fecha: la posterior primero. Así ni «la última por fecha» (orden descendente) ni «la primera que devuelva la
+    // base» (sin orden) dan el lote de entrada; sólo «la primera por fecha» lo da.
+    await abrirCorrida({ fermentationRunId: f }, dia(4), { entrada: b });
+    await abrirCorrida({ fermentationRunId: f }, dia(2), { entrada: a });
+    const deA = await lectura(a, 6, dia(2), { fermentationRunId: f });
+    const deB = await lectura(b, 5, dia(4), { fermentationRunId: f });
+    const deLaCorrida = { registro: "fermentationRun", registroId: f } as const;
+    // Preguntando desde cualquiera de los dos lotes: lo que decide es el lote que ENTRÓ primero, no el que se mira.
+    expect(ids(await lecturasParaMarcar(gestor, a, deLaCorrida))).toEqual([deA]);
+    expect(ids(await lecturasParaMarcar(gestor, b, deLaCorrida))).toEqual([deA]);
+    // Control: las dos lecturas existen, llevan la corrida y las ve `gestor`; la definición de la tarea 11 devuelve cada una con SU lote. La de `b` queda fuera
+    // porque `b` no es el lote de entrada de la corrida, no porque no exista ni porque `gestor` no la vea.
+    const candidatasDe = async (loteDeLaCorrida: string) => ids((await lecturasCandidatasDeCierre(prisma, { ...deLaCorrida, loteDeLaCorrida })).candidatas);
+    expect(await candidatasDe(a)).toEqual([deA]);
+    expect(await candidatasDe(b)).toEqual([deB]);
+  });
+
   it("sin proceso abierto que cubra al lote, o con uno que vive en un lote que quien mira no ve, un manejo no ofrece nada", async () => {
     const sinProceso = await lote("LM5");
     await lectura(sinProceso, 11, dia(6));
@@ -612,5 +661,69 @@ describe("Parte 2a, tarea 13 — lecturasParaMarcar: lo que se puede marcar como
     await expect(de(gestor, "00000000-0000-4000-8000-000000000000")).rejects.toThrow(new LotProcessError("lot_not_found"));
     // Control: con permiso, lee.
     expect(await de(gestor, a)).toHaveLength(1);
+  });
+});
+
+describe("Parte 2a, tarea 13 — lo que la puerta no se traga: un catálogo incompleto y un fallo de la base", () => {
+  it("si el catálogo tipo_paso no trae uno de los tipos, las pantallas fallan A VOZ ALTA y no ofrecen un id vacío (idsDeTipos)", async () => {
+    const a = await lote("C1");
+    type FindMany = typeof prisma.variableCatalogValue.findMany;
+    const real = prisma.variableCatalogValue.findMany.bind(prisma.variableCatalogValue) as FindMany;
+    // El catálogo REAL sin su «fermentation», sólo para quien pregunta por `tipo_paso` con su clave; lo demás —los seis catálogos de ejes, que preguntan con
+    // `key: { in: … }`— pasa tal cual. No escribe nada.
+    const sinFermentacion = vi.spyOn(prisma.variableCatalogValue, "findMany").mockImplementation(((args?: { where?: { catalog?: { key?: unknown } } }) =>
+      real(args as never).then((filas) =>
+        args?.where?.catalog?.key === "tipo_paso" ? (filas as unknown as { value: string }[]).filter((f) => f.value !== "fermentation") : filas,
+      )) as never);
+    try {
+      await expect(pasosParaElegir(gestor, a, "fermentationRun")).rejects.toThrow("el catálogo tipo_paso no tiene «fermentation»");
+      await expect(opcionesParaPlanear(gestor, a)).rejects.toThrow("el catálogo tipo_paso no tiene «fermentation»");
+      // Control de que la espía vio las consultas: el rechazo viene de ESE catálogo incompleto y no de otro lado.
+      expect(sinFermentacion).toHaveBeenCalled();
+    } finally {
+      sinFermentacion.mockRestore();
+    }
+    // Control: sin la espía las dos leen, y los tipos llegan con su id real.
+    const tipos = (await pasosParaElegir(gestor, a, "fermentationRun")).tipos;
+    expect(tipos.map((t) => t.tipo)).toEqual([...TIPOS_POR_REGISTRO.fermentationRun]);
+    for (const t of tipos) expect(t.id, t.tipo).toBe(idDelTipo(t.tipo));
+    expect((await opcionesParaPlanear(gestor, a)).tipos).toHaveLength(TIPOS_DE_PASO.length);
+  });
+
+  it("sólo la negativa de acceso se lee como «no lo ve»: si preguntarlo falla por otra cosa, el error sale y no se vuelve un «no» (puedeVer)", async () => {
+    const v = await version("PUEDE-VER", ["fermentation"]);
+    const a = await lote("PV1"); //          parcela A: el proceso vive aquí; la ven `gestor` y `ambos`, `soloB` NO
+    const b = await lote("PV2", plotB); //   parcela B, descendiente: la ven `soloB` y `ambos`; `gestor` NO
+    await abrirProcesoDePrueba(gestor, a, { processRecipeVersionId: v.id, startedAt: dia(5) });
+    await enlazar([a], [b]);
+    const deA = await lectura(a, 11, dia(6));
+    const deB = await lectura(b, 12, dia(6));
+    const unaVez = async <T>(fallaEn: string, que: () => Promise<T>): Promise<T> => {
+      acceso.fallaEn = fallaEn;
+      try {
+        return await que();
+      } finally {
+        acceso.fallaEn = null;
+      }
+    };
+    // Controles: sin el fallo, la negativa SÍ es un «no». `soloB` mira el hijo y no ve el lote donde vive el proceso; `gestor` mira el lote del proceso y
+    // no ve la lectura del hijo. Y quien ve las dos cosas recibe todo (así el «no» de arriba es de los permisos y no de la fuente).
+    expect(await pasosParaElegir(soloB, b, "fermentationRun")).toMatchObject({ visible: false, recetaTienePasos: true, pasos: [] });
+    expect(ids(await lecturasParaMarcar(gestor, a, { registro: "lotProcessIntervention" }))).toEqual([deA]);
+    expect(ids(await lecturasParaMarcar(ambos, a, { registro: "lotProcessIntervention" })).sort()).toEqual([deA, deB].sort());
+
+    // Preguntar si `soloB` ve el lote del proceso (parcela A) falla por otra cosa: el error sale, no «visible: false». Se recoge el resultado sea cual sea,
+    // y lo que se afirma es que es ESE error y que no es una negativa de acceso.
+    const alMirarElProceso = await unaVez(plotA, () => pasosParaElegir(soloB, b, "fermentationRun")).catch((e: unknown) => e);
+    expect(alMirarElProceso).toBeInstanceOf(Error);
+    expect((alMirarElProceso as Error).message).toBe("la base de permisos no contestó (TEST)");
+    expect(alMirarElProceso).not.toBeInstanceOf(TraceabilityAccessError);
+    // Y preguntar si `gestor` ve la lectura del hijo (parcela B): el error sale, no una lista sin esa lectura.
+    const alMirarLaLectura = await unaVez(plotB, () => lecturasParaMarcar(gestor, a, { registro: "lotProcessIntervention" })).catch((e: unknown) => e);
+    expect(alMirarLaLectura).toBeInstanceOf(Error);
+    expect((alMirarLaLectura as Error).message).toBe("la base de permisos no contestó (TEST)");
+    // El interruptor volvió a su sitio: lo que pasaba antes, pasa ahora.
+    expect(acceso.fallaEn).toBeNull();
+    expect(await pasosParaElegir(soloB, b, "fermentationRun")).toMatchObject({ visible: false });
   });
 });
