@@ -441,11 +441,26 @@ describe("Parte 2a, tarea 13 — opcionesParaPlanear: los vocabularios de la rec
     for (const eje of ["estadoFruto", "oxigeno", "temperatura", "fuenteMicrobiana", "medio", "fisico"] as const) {
       expect(o.ejes[eje].length, eje).toBeGreaterThan(0);
     }
-    // Cada eje trae SU catálogo y no el de al lado: un valor conocido de cada uno.
-    expect(o.ejes.estadoFruto.map((x) => x.label)).toContain("despulpada");
-    expect(o.ejes.temperatura.map((x) => x.label)).toContain("cold_hold_prefermentativo");
-    expect(o.ejes.medio.map((x) => x.label)).toContain("agua_limpia");
-    expect(o.ejes.oxigeno.map((x) => x.label)).not.toContain("despulpada");
+    // Cada eje trae SU catálogo y no el de al lado: un valor conocido de CADA uno de los seis (de la semilla; ninguno está en dos catálogos), presente
+    // en el suyo con el id de esa fila y ausente en los otros cinco. Con `length > 0` y tres valores sueltos, un eje que leyera el catálogo de
+    // al lado (fuenteMicrobiana ← medio, físico ← medio, oxígeno ← fuenteMicrobiana) pasaba: traía opciones, sólo que las de otro.
+    const conocido = {
+      estadoFruto: { catalogo: "estado_cereza", valor: "despulpada" },
+      oxigeno: { catalogo: "condicion_oxigeno", valor: "anaerobico" },
+      temperatura: { catalogo: "manejo_temperatura", valor: "cold_hold_prefermentativo" },
+      fuenteMicrobiana: { catalogo: "fuente_microbiana", valor: "koji" },
+      medio: { catalogo: "medio_lavado", valor: "mosto_propio" },
+      fisico: { catalogo: "fisico", valor: "ultrasonido" },
+    } as const;
+    const ejes = Object.keys(conocido) as (keyof typeof conocido)[];
+    expect(ejes, "los seis ejes del vocabulario").toHaveLength(6);
+    for (const eje of ejes) {
+      const { catalogo, valor: etiqueta } = conocido[eje];
+      expect(o.ejes[eje].find((x) => x.label === etiqueta)?.id, `${eje} trae «${etiqueta}» con el id de la fila de ${catalogo}`).toBe(await valor(catalogo, etiqueta));
+      for (const otro of ejes) {
+        if (otro !== eje) expect(o.ejes[otro].map((x) => x.label), `${otro} no trae «${etiqueta}», que es de ${eje}`).not.toContain(etiqueta);
+      }
+    }
   });
 });
 
