@@ -95,8 +95,14 @@ describe("libreDelFormulario — la receta Libre se define antes de ejecutarse, 
     "pasos[0][intencion]": " fiebre ",
     "pasos[0][opcional]": "on",
     "pasos[0][horasSugeridas]": "18",
+    // Los seis ejes de catálogo con un valor DISTINTO cada uno: si uno se leyera del campo de al lado, su valor no sería el que se espera. Con
+    // `null` en cuatro de ellos (como estaba) tres de esas lecturas cruzadas eran invisibles: null leído de null.
+    "pasos[0][estadoFrutoValueId]": "ef-1",
     "pasos[0][oxigenoValueId]": "ox-1",
     "pasos[0][temperaturaValueId]": "tem-1",
+    "pasos[0][fuenteMicrobianaValueId]": "fm-1",
+    "pasos[0][medioValueId]": "me-1",
+    "pasos[0][fisicoValueId]": "fi-1",
     "pasos[0][mucilagoObjetivo]": "0",
     "pasos[1][stepTypeValueId]": "t-dry",
     "pasos[1][modoSecado]": "open_patio",
@@ -115,8 +121,8 @@ describe("libreDelFormulario — la receta Libre se define antes de ejecutarse, 
     const libre = libreDelFormulario(formulario(dosFilas));
     expect(libre?.pasos).toEqual([
       {
-        stepTypeValueId: "t-ferm", intencion: "fiebre", opcional: true, horasSugeridas: 18, estadoFrutoValueId: null, mucilagoObjetivo: 0,
-        oxigenoValueId: "ox-1", temperaturaValueId: "tem-1", fuenteMicrobianaValueId: null, medioValueId: null, fisicoValueId: null, modoSecado: null,
+        stepTypeValueId: "t-ferm", intencion: "fiebre", opcional: true, horasSugeridas: 18, estadoFrutoValueId: "ef-1", mucilagoObjetivo: 0,
+        oxigenoValueId: "ox-1", temperaturaValueId: "tem-1", fuenteMicrobianaValueId: "fm-1", medioValueId: "me-1", fisicoValueId: "fi-1", modoSecado: null,
       },
       {
         stepTypeValueId: "t-dry", intencion: null, opcional: false, horasSugeridas: null, estadoFrutoValueId: null, mucilagoObjetivo: null,
