@@ -94,6 +94,9 @@ const entrada = (servicio: Mock): Record<string, unknown> => (servicio.mock.call
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // `clearAllMocks` no vacía las respuestas que una prueba dejó puestas: sin esto, la que una prueba fija para `parecidoDeLaLibre` (con `mockResolvedValue`) le
+  // llegaría a la siguiente. Arranca sin respuesta, y cada prueba que la necesita la pone.
+  dep.parecido.mockReset();
   dep.user.mockResolvedValue({ userAccountId: "actor" });
   for (const m of [dep.empezarFermentacion, dep.manejo, dep.terminarFermentacion, dep.empezarSecado, dep.terminarSecado, dep.abrir, dep.intervencion, dep.bajar]) {
     m.mockResolvedValue({});
@@ -126,6 +129,14 @@ describe("startDryingAction — el paso y el motivo", () => {
     await expect(startDryingAction({}, f)).rejects.toThrow("redirect:/lots/lote-1");
     expect(entrada(dep.empezarSecado)).toMatchObject({ lotId: "lote-1", recipeStepId: "paso-5", motivoDesviacion: null });
     expect(entrada(dep.empezarSecado)).not.toHaveProperty("stepTypeValueId");
+  });
+
+  it("una desviación sin paso lleva su motivo, recortado, al servicio (secado)", async () => {
+    // La de arriba manda el motivo EN BLANCO y espera `null`: una acción que descartara el motivo pasaría igual. Con un motivo de verdad, y sin paso, lo que llega es el motivo
+    // recortado. Si la acción lo tirara, toda desviación de un secado bajo una receta con pasos se rechazaría con `desviacion_sin_motivo` (§4.4), con el operario habiéndolo escrito.
+    const f = form({ lotId: "lote-1", recipeStepId: "", motivoDesviacion: " llovió " });
+    await expect(startDryingAction({}, f)).rejects.toThrow("redirect:/lots/lote-1");
+    expect(entrada(dep.empezarSecado)).toMatchObject({ lotId: "lote-1", recipeStepId: null, motivoDesviacion: "llovió" });
   });
 
   it("un rechazo del guardián sale como una frase", async () => {
@@ -162,6 +173,12 @@ describe("recordFermentationInterventionAction — antes un Promise<void> sin tr
   it("lleva el paso y el motivo, y devuelve el estado vacío", async () => {
     await expect(recordFermentationInterventionAction({}, manejo({ motivoDesviacion: "" }))).resolves.toEqual({});
     expect(entrada(dep.manejo)).toMatchObject({ fermentationRunId: "f1", interventionType: "addition", recipeStepId: "paso-3", motivoDesviacion: null });
+  });
+
+  it("una desviación sin paso lleva su motivo, recortado, al servicio (manejo de fermentación)", async () => {
+    // Misma razón que la del secado: la de arriba manda el motivo en blanco y espera `null`. Aquí el operario escribió por qué se sale de la receta, y eso es lo que llega.
+    await expect(recordFermentationInterventionAction({}, manejo({ recipeStepId: "", motivoDesviacion: " llovió " }))).resolves.toEqual({});
+    expect(entrada(dep.manejo)).toMatchObject({ fermentationRunId: "f1", recipeStepId: null, motivoDesviacion: "llovió" });
   });
 
   it("un rechazo del guardián sale como una frase y no como un 500", async () => {
@@ -212,6 +229,11 @@ describe("endDryingFormAction — la puerta que ya redirigía con ?error=", () =
   it("un error de la receta con texto propio vuelve a la ficha, a la sección del proceso, con su clave", async () => {
     dep.terminarSecado.mockRejectedValueOnce(new RecipeError("lectura_no_marcada"));
     await expect(endDryingFormAction(terminar())).rejects.toThrow("redirect:/lots/lote-1?error=error_receta_lectura_no_marcada#procesamiento");
+    // La ficha se revalida ANTES de volver a ella: el `redirect` lanza, así que si `revalidatePath` fuera detrás no correría nunca. Es lo que hace cada rama de esta acción antes de
+    // redirigir (la de la bandeja, de siempre, también), y lo que la distingue de las siete acciones con estado del bloque «Ruling INV»: aquéllas devuelven su frase y no redirigen
+    // a ninguna página, ésta sí.
+    expect(revalidatePath).toHaveBeenCalledTimes(1);
+    expect(revalidatePath).toHaveBeenCalledWith("/lots/lote-1");
   });
 
   it("lo de siempre sigue igual: una bandeja sin bajar vuelve con su código", async () => {
@@ -222,6 +244,9 @@ describe("endDryingFormAction — la puerta que ya redirigía con ?error=", () =
   it("un rechazo de acceso vuelve a la ficha con ?error=sin_acceso, el código que la ficha ya sabe decir, y no es un 500 (revisión del 2026-10-05, R11)", async () => {
     dep.terminarSecado.mockRejectedValueOnce(new TraceabilityAccessError("forbidden"));
     await expect(endDryingFormAction(terminar())).rejects.toThrow("redirect:/lots/lote-1?error=sin_acceso");
+    // Y la ficha se revalida antes de volver a ella, como en la prueba de arriba.
+    expect(revalidatePath).toHaveBeenCalledTimes(1);
+    expect(revalidatePath).toHaveBeenCalledWith("/lots/lote-1");
     // Control: ese código tiene frase en el espacio de mensajes que la ficha lee (`BandejasDelSecado.error_sin_acceso`), no cae en el genérico.
     expect(claveDeErrorDeSecado("sin_acceso")).toBe("error_sin_acceso");
     // Control: sin rechazo no se redirige a ningún error.
@@ -280,6 +305,25 @@ describe("abrirProcesoAction — receta o Libre, nunca «sin receta»", () => {
     dep.abrir.mockRejectedValueOnce(new RecipeError("libre_parecida"));
     await expect(abrirProcesoAction({}, abrir({ processRecipeVersionId: "v1" }))).resolves.toEqual({ error: "error_receta_libre_parecida" });
     expect(dep.parecido).not.toHaveBeenCalled();
+  });
+
+  it("una Libre rechazada por otro código de la receta no pregunta por el parecido ni nombra una receta que no es la causa", async () => {
+    // La condición de la acción es «es una Libre Y el rechazo es `libre_parecida`». Las pruebas de arriba cubren la primera mitad (con una receta publicada no se pregunta);
+    // ésta cubre la segunda: con una Libre y OTRO código de la receta, `parecidoDeLaLibre` ni se llama, aunque tuviera una receta que devolver, y sale la frase de ese código.
+    // Sin la comparación del código, una Libre repetida o sin pasos diría «ya es la receta X» de una receta que no es la causa.
+    const libre = abrir({ processRecipeVersionId: "libre", "pasos[0][stepTypeValueId]": "t1" });
+    const parecida = { recipeId: "r1", recipeVersionId: "v3", version: 2, nombre: "Lavado de la finca", deLaOrganizacion: true };
+    dep.parecido.mockResolvedValue(parecida);
+    for (const codigo of ["libre_repetida", "libre_sin_pasos", "libre_demasiados_pasos"]) {
+      dep.abrir.mockRejectedValueOnce(new RecipeError(codigo));
+      await expect(abrirProcesoAction({}, libre), codigo).resolves.toEqual({ error: `error_receta_${codigo}` });
+    }
+    expect(dep.parecido, "preguntó por el parecido ante un código que no es `libre_parecida`").not.toHaveBeenCalled();
+    // Control: la MISMA Libre y la MISMA respuesta resuelta, ante `libre_parecida`, sí preguntan y sí nombran la receta. Sin esto, el «no preguntó» de arriba no distinguiría una
+    // acción que compara el código de una que nunca pregunta.
+    dep.abrir.mockRejectedValueOnce(new RecipeError("libre_parecida"));
+    await expect(abrirProcesoAction({}, libre)).resolves.toEqual({ error: "error_receta_libre_parecida_con|Lavado de la finca · v2" });
+    expect(dep.parecido).toHaveBeenCalledTimes(1);
   });
 
   it("una intención, un grado o un estado de cereza en blanco salen con su frase y no con el código crudo (I13)", async () => {
