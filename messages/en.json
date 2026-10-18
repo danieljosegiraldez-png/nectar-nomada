@@ -2154,7 +2154,11 @@
     "variable_vessel_pressure": "Vessel pressure",
     "variable_brine_concentration": "Brine concentration",
     "variable_co_ferment_quantity": "Co-ferment quantity",
-    "variable_koji_propagation_duration": "Koji propagation duration"
+    "variable_koji_propagation_duration": "Koji propagation duration",
+    "error_receta_libre_parecida_con": "Those steps are already those of the published recipe “{receta}”. Use that recipe, or write why yours is different.",
+    "error_proceso_intent_required": "The process intent is missing: write what you want to try or achieve with it.",
+    "error_proceso_process_grade_required": "The process grade is missing: choose one from the list.",
+    "error_proceso_cherry_state_required": "The cherry state at opening is missing: choose one from the list."
   },
   "Apiary": {
     "artefactosHeading": "Fitted equipment",
@@ -4448,7 +4452,9 @@
     "desenlace_interrupted": "Stopped by an outside cause (rain, pests, breakdown)",
     "desenlace_abandoned": "Left unfinished: did not reach target",
     "desenlaceAyuda": "Only “Reached target moisture” starts the resting clock; without it, the lot cannot give a green sample.",
-    "error_desenlace_requerido": "Say how drying ended before closing it."
+    "error_desenlace_requerido": "Say how drying ended before closing it.",
+    "error_lectura_de_cierre_ajena": "One of the readings marked as closing readings does not belong to this drying run: mark readings taken during this run. Untick that one and try again.",
+    "error_lectura_reemplazada": "One of the readings marked as closing readings was replaced by a correction. Mark the correction, which is the current reading."
   },
   "QuienLoHizo": {
     "yo": "Me ({name})",

@@ -42,6 +42,11 @@ export const CODIGOS_DE_PROCESO_TRADUCIDOS = [
   "moisture_above_target",
   "no_closing_moisture",
   "process_already_closed",
+  // Parte 2a, tarea 13 (adjudicación I13): los tres campos obligatorios al abrir un proceso. El formulario los marca `required`, así que sólo llegan con un
+  // envío fabricado; sin su texto salían por el genérico, con el código crudo. `abrirProceso` los lanza uno tras otro (intención, grado, estado de la cereza).
+  "intent_required",
+  "process_grade_required",
+  "cherry_state_required",
   // Parte 2a, tarea 5a (2026-10-03): lo que se exige de la versión que se pasa a `abrirProceso` (diseño 2a, §3.3). Los lanza sólo
   // `abrirProceso`, y llegan a la pantalla por `abrirProcesoAction` → `friendlyError` → `claveDeErrorDeProceso`. (`sin_receta`, la
   // obligatoriedad, lo añade la 5b delante de éstos.)

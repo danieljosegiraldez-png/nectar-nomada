@@ -1,0 +1,403 @@
+/**
+ * Parte 2a, tarea 13 — las acciones de las pantallas operativas: qué mandan al servicio (el paso, el tipo, el motivo, las lecturas de
+ * cierre, la Libre) y qué dicen cuando el servicio rechaza.
+ *
+ * Hermético (sin base), mismo patrón que `accionesQueNoCapturaban.test.ts`: los servicios que escriben están simulados para leer lo que
+ * reciben; las clases de error NO, así que el `instanceof` de `friendlyError` es el real. `getTranslations` devuelve la clave, así que se
+ * afirma sobre la clave.
+ *
+ * Dos de estas acciones eran `Promise<void>` sin `try` (`recordFermentationInterventionFormAction` y `endFermentationFormAction`): un
+ * rechazo del servicio subía hasta el navegador como un 500 (`PENDING_IMPLEMENTATIONS/013`). Sus pruebas «sale como una frase» son
+ * las que lo cierran. Y las tres acciones que TERMINAN un registro (la fermentación, el secado y la última bandeja) traducen lo que la 2a les
+ * añade: lecturas de cierre ajenas o reemplazadas, errores de la receta. `abrirProcesoAction` nombra la receta publicada con la que coincide una Libre
+ * (adjudicación I3) y dice con su frase los tres campos obligatorios en blanco (adjudicación I13).
+ */
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { Mock } from "vitest";
+import { revalidatePath } from "next/cache";
+
+const dep = vi.hoisted(() => ({
+  user: vi.fn(),
+  empezarFermentacion: vi.fn(),
+  manejo: vi.fn(),
+  terminarFermentacion: vi.fn(),
+  empezarSecado: vi.fn(),
+  terminarSecado: vi.fn(),
+  abrir: vi.fn(),
+  intervencion: vi.fn(),
+  bajar: vi.fn(),
+  parecido: vi.fn(),
+}));
+vi.mock("../../lib/auth/session", () => ({ getCurrentUser: dep.user }));
+vi.mock("../../lib/traceability/fermentation", async (original) => ({
+  ...(await original<typeof import("../../lib/traceability/fermentation")>()),
+  startFermentationRun: dep.empezarFermentacion,
+  recordFermentationIntervention: dep.manejo,
+  endFermentationRun: dep.terminarFermentacion,
+}));
+vi.mock("../../lib/traceability/drying", async (original) => ({
+  ...(await original<typeof import("../../lib/traceability/drying")>()),
+  startDryingRun: dep.empezarSecado,
+  endDryingRun: dep.terminarSecado,
+}));
+vi.mock("../../lib/traceability/lotProcess", async (original) => ({
+  ...(await original<typeof import("../../lib/traceability/lotProcess")>()),
+  abrirProceso: dep.abrir,
+  registrarIntervencion: dep.intervencion,
+}));
+vi.mock("../../lib/traceability/bandejasDelSecado", async (original) => ({
+  ...(await original<typeof import("../../lib/traceability/bandejasDelSecado")>()),
+  bajarBandeja: dep.bajar,
+}));
+vi.mock("../../lib/recetas/libre", async (original) => ({
+  ...(await original<typeof import("../../lib/recetas/libre")>()),
+  parecidoDeLaLibre: dep.parecido,
+}));
+vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
+vi.mock("next/navigation", () => ({
+  redirect: (ruta: string) => {
+    throw new Error(`redirect:${ruta}`);
+  },
+}));
+vi.mock("next-intl/server", () => ({
+  getTranslations: () =>
+    Promise.resolve((clave: string, params?: { detail?: string; receta?: string }) =>
+      params?.detail ? `${clave}|${params.detail}` : params?.receta ? `${clave}|${params.receta}` : clave,
+    ),
+}));
+
+import {
+  abrirProcesoAction,
+  endDryingFormAction,
+  endFermentationAction,
+  recordFermentationInterventionAction,
+  registrarIntervencionAction,
+  startDryingAction,
+  startFermentationAction,
+} from "../../app/actions/traceability";
+import { bajarBandejaAction } from "../../app/actions/bandejasDelSecado";
+import { claveDeErrorDeSecado } from "../../app/beneficio/bandejas/errorDeSecado";
+import { RecipeError } from "../../lib/recetas/errorDeReceta";
+import { BandejaError } from "../../lib/traceability/bandejaError";
+import { LotProcessError } from "../../lib/traceability/errorDeProceso";
+import { TraceabilityAccessError } from "../../lib/traceability/lots";
+
+function form(campos: Record<string, string | readonly string[]>): FormData {
+  const f = new FormData();
+  for (const [clave, valor] of Object.entries(campos)) {
+    for (const v of typeof valor === "string" ? [valor] : valor) f.append(clave, v);
+  }
+  return f;
+}
+/** El segundo argumento de la primera llamada al servicio: lo que la acción le mandó (el primero es la cuenta). */
+const entrada = (servicio: Mock): Record<string, unknown> => (servicio.mock.calls[0] as unknown[])[1] as Record<string, unknown>;
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  dep.user.mockResolvedValue({ userAccountId: "actor" });
+  for (const m of [dep.empezarFermentacion, dep.manejo, dep.terminarFermentacion, dep.empezarSecado, dep.terminarSecado, dep.abrir, dep.intervencion, dep.bajar]) {
+    m.mockResolvedValue({});
+  }
+});
+
+describe("startFermentationAction — el paso, el tipo y el motivo", () => {
+  it("lleva el paso al servicio y no inventa tipo ni motivo", async () => {
+    await expect(startFermentationAction({}, form({ lotId: "lote-1", recipeStepId: "paso-2" }))).rejects.toThrow("redirect:/lots/lote-1");
+    expect(entrada(dep.empezarFermentacion)).toMatchObject({ lotId: "lote-1", recipeStepId: "paso-2", stepTypeValueId: null, motivoDesviacion: null });
+  });
+
+  it("una desviación lleva su tipo y su motivo, sin paso", async () => {
+    const f = form({ lotId: "lote-1", recipeStepId: "", stepTypeValueId: "tipo-1", motivoDesviacion: " llovió y se cubrió " });
+    await expect(startFermentationAction({}, f)).rejects.toThrow("redirect:/lots/lote-1");
+    expect(entrada(dep.empezarFermentacion)).toMatchObject({ recipeStepId: null, stepTypeValueId: "tipo-1", motivoDesviacion: "llovió y se cubrió" });
+  });
+
+  it("un rechazo del guardián sale como una frase, no como un 500", async () => {
+    dep.empezarFermentacion.mockRejectedValueOnce(new LotProcessError("desviacion_sin_motivo"));
+    await expect(startFermentationAction({}, form({ lotId: "lote-1" }))).resolves.toEqual({ error: "error_proceso_desviacion_sin_motivo" });
+    dep.empezarFermentacion.mockRejectedValueOnce(new LotProcessError("paso_de_otra_receta"));
+    await expect(startFermentationAction({}, form({ lotId: "lote-1", recipeStepId: "ajeno" }))).resolves.toEqual({ error: "error_proceso_paso_de_otra_receta" });
+  });
+});
+
+describe("startDryingAction — el paso y el motivo", () => {
+  it("lleva el paso y el motivo al servicio, y no declara tipo: un secado sólo cumple «drying»", async () => {
+    const f = form({ lotId: "lote-1", recipeStepId: "paso-5", motivoDesviacion: "", stepTypeValueId: "tipo-que-no-debe-pasar" });
+    await expect(startDryingAction({}, f)).rejects.toThrow("redirect:/lots/lote-1");
+    expect(entrada(dep.empezarSecado)).toMatchObject({ lotId: "lote-1", recipeStepId: "paso-5", motivoDesviacion: null });
+    expect(entrada(dep.empezarSecado)).not.toHaveProperty("stepTypeValueId");
+  });
+
+  it("un rechazo del guardián sale como una frase", async () => {
+    dep.empezarSecado.mockRejectedValueOnce(new LotProcessError("paso_no_corresponde"));
+    await expect(startDryingAction({}, form({ lotId: "lote-1", recipeStepId: "paso-1" }))).resolves.toEqual({ error: "error_proceso_paso_no_corresponde" });
+  });
+});
+
+describe("registrarIntervencionAction — el acto es el tipo de paso", () => {
+  it("con el acto como tipo y sin valor de catálogo: el catálogo en blanco es null", async () => {
+    const f = form({ lotProcessId: "p1", lotId: "lote-1", catalogValueId: "", stepTypeValueId: "tipo-lavado", recipeStepId: "", motivoDesviacion: "no estaba en la receta" });
+    await expect(registrarIntervencionAction({}, f)).rejects.toThrow("redirect:/lots/lote-1/process");
+    expect(entrada(dep.intervencion)).toMatchObject({
+      lotProcessId: "p1", catalogValueId: null, stepTypeValueId: "tipo-lavado", recipeStepId: null, motivoDesviacion: "no estaba en la receta",
+    });
+  });
+
+  it("con un paso de la receta y un valor de catálogo, los dos llegan", async () => {
+    const f = form({ lotProcessId: "p1", lotId: "lote-1", catalogValueId: "cat-1", recipeStepId: "paso-1" });
+    await expect(registrarIntervencionAction({}, f)).rejects.toThrow("redirect:/lots/lote-1/process");
+    expect(entrada(dep.intervencion)).toMatchObject({ catalogValueId: "cat-1", recipeStepId: "paso-1", stepTypeValueId: null });
+  });
+
+  it("un manejo sin acto sale con su frase", async () => {
+    dep.intervencion.mockRejectedValueOnce(new LotProcessError("intervencion_sin_acto"));
+    await expect(registrarIntervencionAction({}, form({ lotProcessId: "p1", lotId: "lote-1" }))).resolves.toEqual({ error: "error_proceso_intervencion_sin_acto" });
+  });
+});
+
+describe("recordFermentationInterventionAction — antes un Promise<void> sin try", () => {
+  const manejo = (extra: Record<string, string> = {}) =>
+    form({ lotId: "lote-1", fermentationRunId: "f1", interventionType: "addition", recipeStepId: "paso-3", ...extra });
+
+  it("lleva el paso y el motivo, y devuelve el estado vacío", async () => {
+    await expect(recordFermentationInterventionAction({}, manejo({ motivoDesviacion: "" }))).resolves.toEqual({});
+    expect(entrada(dep.manejo)).toMatchObject({ fermentationRunId: "f1", interventionType: "addition", recipeStepId: "paso-3", motivoDesviacion: null });
+  });
+
+  it("un rechazo del guardián sale como una frase y no como un 500", async () => {
+    dep.manejo.mockRejectedValueOnce(new LotProcessError("paso_no_corresponde"));
+    await expect(recordFermentationInterventionAction({}, manejo())).resolves.toEqual({ error: "error_proceso_paso_no_corresponde" });
+  });
+
+  it("una fermentación ya terminada sale como acceso, con su código", async () => {
+    dep.manejo.mockRejectedValueOnce(new TraceabilityAccessError("fermentation_run_already_ended"));
+    await expect(recordFermentationInterventionAction({}, manejo())).resolves.toEqual({ error: "error_access|fermentation_run_already_ended" });
+  });
+
+  it("lo que no tiene frase propia sigue subiendo: la acción no se traga errores ajenos", async () => {
+    dep.manejo.mockRejectedValueOnce(new Error("boom"));
+    await expect(recordFermentationInterventionAction({}, manejo())).rejects.toThrow("boom");
+  });
+});
+
+describe("endFermentationAction — antes un Promise<void> sin try", () => {
+  const terminar = (extra: Record<string, string | readonly string[]> = {}) =>
+    form({ lotId: "lote-1", fermentationRunId: "f1", outputLotCode: "L-2", outputLotType: "drying", quantity: "", unit: "", ...extra });
+
+  it("lleva las lecturas marcadas, una vez cada una, y [] si no se marcó ninguna", async () => {
+    await expect(endFermentationAction({}, terminar({ lecturasDeCierre: ["m1", "m2", "m1"] }))).resolves.toEqual({});
+    expect(entrada(dep.terminarFermentacion)).toMatchObject({ fermentationRunId: "f1", outputLotCode: "L-2", lecturasDeCierre: ["m1", "m2"] });
+    dep.terminarFermentacion.mockClear();
+    await expect(endFermentationAction({}, terminar())).resolves.toEqual({});
+    expect(entrada(dep.terminarFermentacion)).toMatchObject({ lecturasDeCierre: [] });
+  });
+
+  it("un rechazo del servicio sale como una frase y no como un 500", async () => {
+    dep.terminarFermentacion.mockRejectedValueOnce(new TraceabilityAccessError("fermentation_run_already_ended"));
+    await expect(endFermentationAction({}, terminar())).resolves.toEqual({ error: "error_access|fermentation_run_already_ended" });
+  });
+});
+
+describe("endDryingFormAction — la puerta que ya redirigía con ?error=", () => {
+  // `endedOutcome` es el «cómo terminó» que pide #646 (desenlace del secado); donde #646 no está, la acción no lo lee y sobra. Con él, sin él la acción redirige a
+  // `?error=desenlace_requerido` antes de llegar al servicio y estas pruebas no probarían lo suyo.
+  const terminar = (extra: Record<string, string | readonly string[]> = {}) =>
+    form({ lotId: "lote-1", dryingRunId: "s1", outputLotCode: "L-3", outputLotType: "parchment", quantity: "", unit: "", endedOutcome: "target_reached", ...extra });
+
+  it("lleva las lecturas marcadas", async () => {
+    await expect(endDryingFormAction(terminar({ lecturasDeCierre: ["m1"] }))).resolves.toBeUndefined();
+    expect(entrada(dep.terminarSecado)).toMatchObject({ dryingRunId: "s1", lecturasDeCierre: ["m1"] });
+  });
+
+  it("un error de la receta con texto propio vuelve a la ficha, a la sección del proceso, con su clave", async () => {
+    dep.terminarSecado.mockRejectedValueOnce(new RecipeError("lectura_no_marcada"));
+    await expect(endDryingFormAction(terminar())).rejects.toThrow("redirect:/lots/lote-1?error=error_receta_lectura_no_marcada#procesamiento");
+  });
+
+  it("lo de siempre sigue igual: una bandeja sin bajar vuelve con su código", async () => {
+    dep.terminarSecado.mockRejectedValueOnce(new BandejaError("bandejas_sin_bajar"));
+    await expect(endDryingFormAction(terminar())).rejects.toThrow("redirect:/lots/lote-1?error=bandejas_sin_bajar");
+  });
+
+  it("un rechazo de acceso vuelve a la ficha con ?error=sin_acceso, el código que la ficha ya sabe decir, y no es un 500 (revisión del 2026-10-05, R11)", async () => {
+    dep.terminarSecado.mockRejectedValueOnce(new TraceabilityAccessError("forbidden"));
+    await expect(endDryingFormAction(terminar())).rejects.toThrow("redirect:/lots/lote-1?error=sin_acceso");
+    // Control: ese código tiene frase en el espacio de mensajes que la ficha lee (`BandejasDelSecado.error_sin_acceso`), no cae en el genérico.
+    expect(claveDeErrorDeSecado("sin_acceso")).toBe("error_sin_acceso");
+    // Control: sin rechazo no se redirige a ningún error.
+    await expect(endDryingFormAction(terminar())).resolves.toBeUndefined();
+  });
+
+  it("lo que no tiene texto propio sigue subiendo", async () => {
+    dep.terminarSecado.mockRejectedValueOnce(new Error("boom"));
+    await expect(endDryingFormAction(terminar())).rejects.toThrow("boom");
+  });
+});
+
+describe("abrirProcesoAction — receta o Libre, nunca «sin receta»", () => {
+  const abrir = (extra: Record<string, string> = {}) =>
+    form({ lotId: "lote-1", intent: "probar", targetMoisturePct: "11.5", processGradeValueId: "g1", cherryStateValueId: "c1", ...extra });
+
+  it("con una receta publicada lleva su versión y ninguna Libre", async () => {
+    await expect(abrirProcesoAction({}, abrir({ processRecipeVersionId: "v1" }))).rejects.toThrow("redirect:/lots/lote-1/process");
+    expect(entrada(dep.abrir)).toMatchObject({ lotId: "lote-1", processRecipeVersionId: "v1", libre: null });
+  });
+
+  it("con «libre» lleva los pasos planeados y el motivo, y NO manda «libre» como si fuera una versión", async () => {
+    const f = abrir({
+      processRecipeVersionId: "libre",
+      "pasos[0][stepTypeValueId]": "t1",
+      "pasos[0][horasSugeridas]": "12",
+      motivoDeLibre: "no es un lavado",
+    });
+    await expect(abrirProcesoAction({}, f)).rejects.toThrow("redirect:/lots/lote-1/process");
+    const e = entrada(dep.abrir);
+    expect(e).toMatchObject({ processRecipeVersionId: null });
+    expect(e.libre).toMatchObject({
+      pasos: [expect.objectContaining({ stepTypeValueId: "t1", horasSugeridas: 12, opcional: false })],
+      motivoDeLibre: "no es un lavado",
+    });
+  });
+
+  it("una Libre parecida a una publicada dice CUÁL —su nombre y su versión—, preguntándole a parecidoDeLaLibre con los mismos pasos", async () => {
+    dep.abrir.mockRejectedValueOnce(new RecipeError("libre_parecida"));
+    dep.parecido.mockResolvedValueOnce({ recipeId: "r1", recipeVersionId: "v3", version: 2, nombre: "Lavado de la finca", deLaOrganizacion: true });
+    const f = abrir({ processRecipeVersionId: "libre", "pasos[0][stepTypeValueId]": "t1" });
+    await expect(abrirProcesoAction({}, f)).resolves.toEqual({ error: "error_receta_libre_parecida_con|Lavado de la finca · v2" });
+    expect(dep.parecido).toHaveBeenCalledWith("actor", { lotId: "lote-1", pasos: [expect.objectContaining({ stepTypeValueId: "t1" })] });
+  });
+
+  it("sin coincidencia, o si la pregunta misma falla, queda la frase de siempre; con una receta publicada no se pregunta nada", async () => {
+    const libre = abrir({ processRecipeVersionId: "libre", "pasos[0][stepTypeValueId]": "t1" });
+    dep.abrir.mockRejectedValueOnce(new RecipeError("libre_parecida"));
+    dep.parecido.mockResolvedValueOnce(null);
+    await expect(abrirProcesoAction({}, libre)).resolves.toEqual({ error: "error_receta_libre_parecida" });
+    dep.abrir.mockRejectedValueOnce(new RecipeError("libre_parecida"));
+    dep.parecido.mockRejectedValueOnce(new Error("boom"));
+    await expect(abrirProcesoAction({}, libre)).resolves.toEqual({ error: "error_receta_libre_parecida" });
+    // Control: con una receta publicada no hay Libre que comparar, y `parecidoDeLaLibre` ni se llama.
+    dep.parecido.mockClear();
+    dep.abrir.mockRejectedValueOnce(new RecipeError("libre_parecida"));
+    await expect(abrirProcesoAction({}, abrir({ processRecipeVersionId: "v1" }))).resolves.toEqual({ error: "error_receta_libre_parecida" });
+    expect(dep.parecido).not.toHaveBeenCalled();
+  });
+
+  it("una intención, un grado o un estado de cereza en blanco salen con su frase y no con el código crudo (I13)", async () => {
+    for (const codigo of ["intent_required", "process_grade_required", "cherry_state_required"]) {
+      dep.abrir.mockRejectedValueOnce(new LotProcessError(codigo));
+      await expect(abrirProcesoAction({}, abrir({ processRecipeVersionId: "v1" }))).resolves.toEqual({ error: `error_proceso_${codigo}` });
+    }
+    // Control: un código sin texto propio sigue por el genérico, con su detalle.
+    dep.abrir.mockRejectedValueOnce(new LotProcessError("process_not_found"));
+    await expect(abrirProcesoAction({}, abrir({ processRecipeVersionId: "v1" }))).resolves.toEqual({ error: "error_lot_process|process_not_found" });
+  });
+
+  it("sin elegir nada no inventa una receta: el servicio contesta sin_receta y sale su frase", async () => {
+    dep.abrir.mockRejectedValueOnce(new LotProcessError("sin_receta"));
+    await expect(abrirProcesoAction({}, abrir({ processRecipeVersionId: "" }))).resolves.toEqual({ error: "error_proceso_sin_receta" });
+    expect(entrada(dep.abrir)).toMatchObject({ processRecipeVersionId: null, libre: null });
+  });
+});
+
+describe("bajarBandejaAction — la tercera puerta de cierre", () => {
+  const bajar = (extra: Record<string, string | readonly string[]> = {}) => form({ lotId: "lote-1", dryingRunTrayId: "t1", ...extra });
+  // `endedOutcome`: lo pide #646 a la última bandeja (se ignora donde #646 no está); sin él, la acción contesta `desenlace_requerido` y no llega al servicio.
+  const ultima = { esUltima: "1", outputLotCode: "L-4", outputLotType: "parchment", endedOutcome: "target_reached" };
+
+  it("al bajar la última lleva las lecturas marcadas dentro del cierre", async () => {
+    await expect(bajarBandejaAction({}, bajar({ ...ultima, lecturasDeCierre: ["m1", "m2"] }))).resolves.toEqual({});
+    expect(entrada(dep.bajar)).toMatchObject({ dryingRunTrayId: "t1", cierre: expect.objectContaining({ outputLotCode: "L-4", lecturasDeCierre: ["m1", "m2"] }) });
+  });
+
+  it("si no es la última no hay cierre, aunque lleguen lecturas", async () => {
+    await expect(bajarBandejaAction({}, bajar({ lecturasDeCierre: ["m1"] }))).resolves.toEqual({});
+    expect(entrada(dep.bajar)).toMatchObject({ dryingRunTrayId: "t1", cierre: null });
+  });
+
+  it("las lecturas de cierre rechazadas salen con su propio código y su frase —no con «no se pudo completar», que reintentar no arregla— (revisión del 2026-10-05, R11)", async () => {
+    for (const codigo of ["lectura_reemplazada", "lectura_de_cierre_ajena"]) {
+      dep.bajar.mockRejectedValueOnce(new LotProcessError(codigo));
+      const r = await bajarBandejaAction({}, bajar({ ...ultima, lecturasDeCierre: "m1" }));
+      expect(r).toEqual({ error: codigo });
+      expect(r.error).not.toBe("desconocido");
+      // Y el código tiene su frase en el espacio de la bandeja, en los dos idiomas (`erroresDeSecado.test.ts` lo recorre): la clave que pinta el componente no es la genérica.
+      expect(claveDeErrorDeSecado(r.error!)).toBe(`error_${codigo}`);
+    }
+    // Control: sin rechazo, la misma entrada no devuelve ningún error (la acción no inventa uno).
+    await expect(bajarBandejaAction({}, bajar({ ...ultima, lecturasDeCierre: "m1" }))).resolves.toEqual({});
+  });
+
+  it("un rechazo de la receta o del proceso SIN frase propia sale como «no se pudo completar»; el de una bandeja, con su código", async () => {
+    dep.bajar.mockRejectedValueOnce(new RecipeError("lectura_no_marcada"));
+    await expect(bajarBandejaAction({}, bajar(ultima))).resolves.toEqual({ error: "desconocido" });
+    dep.bajar.mockRejectedValueOnce(new LotProcessError("process_not_found"));
+    await expect(bajarBandejaAction({}, bajar(ultima))).resolves.toEqual({ error: "desconocido" });
+    // Control: una bandeja sigue diciendo SU código.
+    dep.bajar.mockRejectedValueOnce(new BandejaError("ya_bajada"));
+    await expect(bajarBandejaAction({}, bajar(ultima))).resolves.toEqual({ error: "ya_bajada" });
+  });
+});
+
+// ── Ruling INV (registro, 2026-10-04): la protección no es un comentario ──────────────────────────────────────────────────────────────────────────────────────────
+// Cada acción que esta tarea escribe o cambia toca datos de un lote o de una receta, y por eso lleva su prueba de rechazo de quien NO debe, con su control. La autorización
+// es del SERVICIO (`requireLotAccess`, `exigePasoCoherente`…: sus pruebas con base viven en las tareas 7, 8, 10 y 11); lo que ESTA capa puede hacer mal, y aquí se fija, son dos
+// cosas: dejar pasar a quien no tiene sesión hasta el servicio, y volver un rechazo de acceso —quien perdió el permiso entre que se pintó la pantalla y se envió el
+// formulario— un 500 o un éxito. Los servicios están simulados, así que la prueba lee QUÉ le llegó a cada uno: nada, si quien llama no entró.
+describe("quien no puede, no consigue nada (Ruling INV)", () => {
+  type Llamada = { nombre: string; llamar: () => Promise<unknown>; servicio: Mock; error: unknown };
+  const lote = { lotId: "lote-1" };
+  const llamadas = (): Llamada[] => [
+    { nombre: "startFermentationAction", llamar: () => startFermentationAction({}, form(lote)), servicio: dep.empezarFermentacion, error: { error: "error_access|forbidden" } },
+    { nombre: "startDryingAction", llamar: () => startDryingAction({}, form(lote)), servicio: dep.empezarSecado, error: { error: "error_access|forbidden" } },
+    { nombre: "registrarIntervencionAction", llamar: () => registrarIntervencionAction({}, form({ ...lote, lotProcessId: "p1", stepTypeValueId: "t1" })), servicio: dep.intervencion, error: { error: "error_access|forbidden" } },
+    { nombre: "recordFermentationInterventionAction", llamar: () => recordFermentationInterventionAction({}, form({ ...lote, fermentationRunId: "f1" })), servicio: dep.manejo, error: { error: "error_access|forbidden" } },
+    { nombre: "endFermentationAction", llamar: () => endFermentationAction({}, form({ ...lote, fermentationRunId: "f1", outputLotCode: "L-2" })), servicio: dep.terminarFermentacion, error: { error: "error_access|forbidden" } },
+    { nombre: "abrirProcesoAction", llamar: () => abrirProcesoAction({}, form({ ...lote, intent: "probar", targetMoisturePct: "11.5", processRecipeVersionId: "v1" })), servicio: dep.abrir, error: { error: "error_access|forbidden" } },
+    { nombre: "bajarBandejaAction", llamar: () => bajarBandejaAction({}, form({ ...lote, dryingRunTrayId: "t1" })), servicio: dep.bajar, error: { error: "sin_acceso" } },
+  ];
+  // El resultado de una acción que SÍ llegó al final: unas redirigen (el redirect simulado lanza) y otras devuelven su estado. Para el control sólo importa que el servicio fue llamado.
+  const hastaElFinal = (llamar: () => Promise<unknown>) => llamar().then(() => undefined, () => undefined);
+
+  it("sin sesión ninguna llega a su servicio: vuelven al login", async () => {
+    for (const { nombre, llamar, servicio } of llamadas()) {
+      dep.user.mockResolvedValueOnce(null);
+      await expect(llamar(), nombre).rejects.toThrow("redirect:/login");
+      expect(servicio, `${nombre} llamó a su servicio sin sesión`).not.toHaveBeenCalled();
+    }
+    // `endDryingFormAction` no tiene estado: su única salida sin sesión es el redirect.
+    dep.user.mockResolvedValueOnce(null);
+    await expect(endDryingFormAction(form({ ...lote, dryingRunId: "s1", endedOutcome: "target_reached" }))).rejects.toThrow("redirect:/login");
+    expect(dep.terminarSecado, "endDryingFormAction llamó a su servicio sin sesión").not.toHaveBeenCalled();
+  });
+
+  it("control: con sesión cada una de esas mismas llamadas SÍ llega a su servicio (si no, el «no llega» de arriba no probaba nada)", async () => {
+    for (const { nombre, llamar, servicio } of llamadas()) {
+      await hastaElFinal(llamar);
+      expect(servicio, `${nombre} no llegó a su servicio con sesión`).toHaveBeenCalledTimes(1);
+    }
+    await hastaElFinal(() => endDryingFormAction(form({ ...lote, dryingRunId: "s1", endedOutcome: "target_reached" })));
+    expect(dep.terminarSecado).toHaveBeenCalledTimes(1);
+  });
+
+  it("con sesión pero sin permiso: el servicio rechaza, la acción lo dice con su frase y no deja nada hecho (ni revalida, ni sigue)", async () => {
+    for (const { nombre, llamar, servicio, error } of llamadas()) {
+      servicio.mockRejectedValueOnce(new TraceabilityAccessError("forbidden"));
+      vi.mocked(revalidatePath).mockClear();
+      await expect(llamar(), `${nombre}: un rechazo de acceso tiene que salir como su frase, no como un 500 ni como un éxito`).resolves.toEqual(error);
+      expect(revalidatePath, `${nombre} revalidó la ficha tras un rechazo`).not.toHaveBeenCalled();
+    }
+  });
+
+  it("control: sin rechazo, esas mismas llamadas terminan —revalidan o redirigen—: la frase de arriba es del rechazo, no de la acción", async () => {
+    for (const { nombre, llamar } of llamadas()) {
+      vi.mocked(revalidatePath).mockClear();
+      const sale = await llamar().then(
+        (estado) => ({ estado }),
+        (redireccion: Error) => ({ redireccion: redireccion.message }),
+      );
+      const termino = "redireccion" in sale ? sale.redireccion.startsWith("redirect:/lots/lote-1") : JSON.stringify(sale.estado) === "{}";
+      expect(termino, `${nombre} no terminó con el servicio en verde: ${JSON.stringify(sale)}`).toBe(true);
+      expect(revalidatePath, `${nombre} no revalidó tras un éxito`).toHaveBeenCalled();
+    }
+  });
+});

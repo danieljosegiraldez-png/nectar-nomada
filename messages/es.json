@@ -2154,7 +2154,11 @@
     "variable_vessel_pressure": "Presión del recipiente",
     "variable_brine_concentration": "Concentración de salmuera",
     "variable_co_ferment_quantity": "Cantidad de cofermento",
-    "variable_koji_propagation_duration": "Duración de la propagación del koji"
+    "variable_koji_propagation_duration": "Duración de la propagación del koji",
+    "error_receta_libre_parecida_con": "Esos pasos ya son los de la receta publicada «{receta}». Usa esa receta, o escribe por qué la tuya es distinta.",
+    "error_proceso_intent_required": "Falta la intención del proceso: escribe qué quieres probar o lograr con él.",
+    "error_proceso_process_grade_required": "Falta el grado del proceso: elige uno de la lista.",
+    "error_proceso_cherry_state_required": "Falta el estado de la cereza al abrir: elige uno de la lista."
   },
   "Apiary": {
     "artefactosHeading": "Artefactos puestos",
@@ -4448,7 +4452,9 @@
     "desenlace_interrupted": "Se cortó por una causa externa (lluvia, plaga, avería)",
     "desenlace_abandoned": "Se dejó a medias: no llegó al objetivo",
     "desenlaceAyuda": "Sólo «Llegó a la humedad objetivo» arranca el reposo; sin él, el lote no puede dar muestra verde.",
-    "error_desenlace_requerido": "Di cómo terminó el secado antes de cerrarlo."
+    "error_desenlace_requerido": "Di cómo terminó el secado antes de cerrarlo.",
+    "error_lectura_de_cierre_ajena": "Una de las lecturas marcadas como de cierre no es de este secado: se marcan lecturas tomadas durante esta corrida. Quita esa marca y vuelve a intentarlo.",
+    "error_lectura_reemplazada": "Una de las lecturas marcadas como de cierre fue reemplazada por una corrección. Marca la corrección, que es la lectura vigente."
   },
   "QuienLoHizo": {
     "yo": "Yo ({name})",

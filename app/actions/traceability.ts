@@ -36,6 +36,9 @@ import { startDryingRun, recordDryingTurnEvent, registrarTandaDeVolteo, endDryin
 import { desenlaceDelSecado, DesenlaceDeSecadoRequerido, type DesenlaceDelSecado } from "../beneficio/bandejas/errorDeSecado";
 import { BandejaError } from "../../lib/traceability/bandejaError";
 import { claveDeErrorDeProceso } from "../../lib/traceability/errorDeProceso";
+import { claveDeErrorParaLaFicha } from "../../lib/recetas/errorParaLaFicha";
+import { parecidoDeLaLibre } from "../../lib/recetas/libre";
+import { camposDePaso, lecturasDelFormulario, libreDelFormulario } from "../../lib/recetas/pasosDelFormulario";
 import { RecipeError, claveDeErrorDeReceta } from "../../lib/recetas/errorDeReceta";
 import { agregarPaso, actualizarPaso, quitarPaso, moverPaso, publicarVersion } from "../../lib/recetas/pasos";
 import { crearRecetaEnBorrador, nuevaVersionBorrador, derivarReceta } from "../../lib/recetas/versiones";
@@ -587,6 +590,9 @@ export async function startFermentationAction(
   const t = await getTranslations("Traceability");
 
   const lotId = String(formData.get("lotId") ?? "");
+  // Parte 2a, tarea 13 (§4.2 y §4.4): el paso de la receta que cumple esta corrida o, sin paso, el tipo y el motivo de la desviación. Aquí
+  // sólo se LEEN; los decide `exigePasoCoherente` dentro de la transacción de `startFermentationRun`.
+  const pasoDeLaFermentacion = camposDePaso(formData);
   try {
     await startFermentationRun(user.userAccountId, {
       lotId,
@@ -597,6 +603,7 @@ export async function startFermentationAction(
       inoculationNote: emptyToNull(formData.get("inoculationNote")),
       quantity: emptyToNullNumber(formData.get("quantity")),
       unit: emptyToNull(formData.get("unit")),
+      ...pasoDeLaFermentacion,
       // T9.5 §3(b): starting a run is an action taken, not a measurement.
       provenanceClass: "original_record",
     });
@@ -639,6 +646,76 @@ export async function endFermentationFormAction(formData: FormData): Promise<voi
   });
 
   revalidatePath(`/lots/${lotId}`);
+}
+
+/**
+ * Registrar un manejo DENTRO de una fermentación abierta — Parte 2a, tarea 13 (2026-10-03).
+ *
+ * Sustituye a `recordFermentationInterventionFormAction`, que era `Promise<void>` y no atrapaba nada: un rechazo del servicio
+ * (`paso_no_corresponde`, `desviacion_sin_motivo`, la fermentación ya terminada) subía hasta el navegador como un 500
+ * (`PENDING_IMPLEMENTATIONS/013`, la misma clase de defecto del PR #433). Ahora tiene estado de error y pasa por `friendlyError`. El paso
+ * y el motivo sólo se LEEN aquí: quien decide si valen es `exigePasoCoherente` (tarea 7).
+ */
+export async function recordFermentationInterventionAction(
+  _prevState: TraceabilityActionState,
+  formData: FormData,
+): Promise<TraceabilityActionState> {
+  const user = await getCurrentUser();
+  if (!user) redirect("/login");
+  const t = await getTranslations("Traceability");
+
+  const lotId = String(formData.get("lotId") ?? "");
+  const pasoDelManejo = camposDePaso(formData);
+  try {
+    await recordFermentationIntervention(user.userAccountId, {
+      fermentationRunId: String(formData.get("fermentationRunId") ?? ""),
+      interventionType: String(formData.get("interventionType") ?? "other") as never,
+      occurredAt: new Date(),
+      notes: emptyToNull(formData.get("notes")),
+      recipeStepId: pasoDelManejo.recipeStepId,
+      motivoDesviacion: pasoDelManejo.motivoDesviacion,
+    });
+  } catch (error) {
+    return { error: await friendlyError(t, error) };
+  }
+
+  revalidatePath(`/lots/${lotId}`);
+  return {};
+}
+
+/**
+ * Terminar una fermentación — Parte 2a, tarea 13 (2026-10-03). Sustituye a `endFermentationFormAction` por lo mismo que la acción de arriba: era
+ * `Promise<void>` sin `try`, y terminar una fermentación puede fallar de verdad (el balance de masas, una cantidad, la fermentación ya
+ * terminada). Lleva además las lecturas que el operario marcó como las que motivaron el cierre (diseño §5.3; la tarea 11 las guarda), una vez
+ * cada una.
+ */
+export async function endFermentationAction(
+  _prevState: TraceabilityActionState,
+  formData: FormData,
+): Promise<TraceabilityActionState> {
+  const user = await getCurrentUser();
+  if (!user) redirect("/login");
+  const t = await getTranslations("Traceability");
+
+  const lotId = String(formData.get("lotId") ?? "");
+  const marcadasAlTerminar = lecturasDelFormulario(formData);
+  try {
+    await endFermentationRun(user.userAccountId, {
+      fermentationRunId: String(formData.get("fermentationRunId") ?? ""),
+      endedAt: new Date(),
+      outputLotCode: String(formData.get("outputLotCode") ?? ""),
+      outputLotType: String(formData.get("outputLotType") ?? "drying") as never,
+      quantity: emptyToNullNumber(formData.get("quantity")),
+      unit: emptyToNull(formData.get("unit")),
+      provenanceClass: "original_record",
+      lecturasDeCierre: marcadasAlTerminar,
+    });
+  } catch (error) {
+    return { error: await friendlyError(t, error) };
+  }
+
+  revalidatePath(`/lots/${lotId}`);
+  return {};
 }
 
 // --- Record Drying, §30 screen 7 -----------------------------------------
@@ -731,6 +808,8 @@ export async function startDryingAction(
   const t = await getTranslations("Traceability");
 
   const lotId = String(formData.get("lotId") ?? "");
+  // Parte 2a, tarea 13: ver `startFermentationAction`. Un secado sólo cumple el tipo `drying`, así que NO declara tipo: con paso, el del paso.
+  const pasoDelSecado = camposDePaso(formData);
   try {
     await startDryingRun(user.userAccountId, {
       lotId,
@@ -739,6 +818,8 @@ export async function startDryingAction(
       startedAt: new Date(),
       quantity: emptyToNullNumber(formData.get("quantity")),
       unit: emptyToNull(formData.get("unit")),
+      recipeStepId: pasoDelSecado.recipeStepId,
+      motivoDesviacion: pasoDelSecado.motivoDesviacion,
       // T9.5 §3(b): starting a run is an action taken, not a measurement.
       provenanceClass: "original_record",
     });
@@ -819,6 +900,7 @@ export async function endDryingFormAction(formData: FormData): Promise<void> {
     if (!(error instanceof DesenlaceDeSecadoRequerido)) throw error;
   }
   if (endedOutcome === null) redirect(`/lots/${lotId}?error=desenlace_requerido`);
+  const marcadasAlSecar = lecturasDelFormulario(formData);
   try {
     await endDryingRun(user.userAccountId, {
       dryingRunId: String(formData.get("dryingRunId") ?? ""),
@@ -829,6 +911,8 @@ export async function endDryingFormAction(formData: FormData): Promise<void> {
       quantity: emptyToNullNumber(formData.get("quantity")),
       unit: emptyToNull(formData.get("unit")),
       provenanceClass: "original_record",
+      // Parte 2a, tarea 13 (§5.3): las lecturas que el operario marcó como las que motivaron el cierre.
+      lecturasDeCierre: marcadasAlSecar,
     });
   } catch (error) {
     // A4 (secado por bandeja, ajustes.md): una bandeja cargada entre que se
@@ -839,6 +923,19 @@ export async function endDryingFormAction(formData: FormData): Promise<void> {
       revalidatePath(`/lots/${lotId}`);
       const codigo = error instanceof BandejaError ? error.codigo : "estado_salida_invalido";
       redirect(`/lots/${lotId}?error=${codigo}`);
+    }
+    // Parte 2a, tarea 13 (revisión del 2026-10-05, R11): un rechazo de acceso —quien mira perdió el permiso entre que se pintó la ficha y se envió el formulario— vuelve a
+    // la ficha con el código de siempre de esta pantalla (`error_sin_acceso`, en el espacio de la bandeja) y no como un 500. Lo demás que no tiene frase sigue subiendo.
+    if (error instanceof TraceabilityAccessError) {
+      revalidatePath(`/lots/${lotId}`);
+      redirect(`/lots/${lotId}?error=sin_acceso`);
+    }
+    // Parte 2a, tarea 13: un error del proceso o de la receta con texto propio (las lecturas de cierre, tarea 11) vuelve a la ficha con la clave de
+    // su texto, a la sección del proceso. La ficha sólo pinta una clave que `claveValidaDeLaFicha` reconoce: nunca un texto que venga de la URL.
+    const clave = claveDeErrorParaLaFicha(error);
+    if (clave !== null) {
+      revalidatePath(`/lots/${lotId}`);
+      redirect(`/lots/${lotId}?error=${clave}#procesamiento`);
     }
     throw error;
   }
@@ -2620,12 +2717,17 @@ export async function abrirProcesoAction(
   const t = await getTranslations("Traceability");
 
   const lotId = String(formData.get("lotId") ?? "");
+  // Parte 2a, tarea 13 (§5.1 y §5.2): abrir exige receta. El desplegable ofrece las publicadas y «Libre», y «libre» NO es el id de ninguna versión:
+  // si llega, se lee la receta pequeña que el operario escribió y no se manda ninguna versión; si llega una versión, no hay Libre; si no llega
+  // nada, no se inventa una receta —el servicio contesta `sin_receta` y sale su frase—.
+  const libre = libreDelFormulario(formData);
   try {
     await abrirProceso(user.userAccountId, {
       lotId,
       intent: String(formData.get("intent") ?? ""),
       targetMoisturePct: Number(formData.get("targetMoisturePct")),
-      processRecipeVersionId: emptyToNull(formData.get("processRecipeVersionId")),
+      processRecipeVersionId: libre === null ? emptyToNull(formData.get("processRecipeVersionId")) : null,
+      libre,
       // Sin `emptyToNull`: son obligatorios. Un formulario que llegue vacío
       // manda la cadena vacía y el servicio la rechaza con una frase legible,
       // en vez de convertirla en `null` y morir contra la clave foránea.
@@ -2638,6 +2740,13 @@ export async function abrirProcesoAction(
       provenanceClass: "original_record",
     });
   } catch (error) {
+    // Parte 2a, tarea 13 (adjudicación I3): `libre_parecida` es un código y no puede decir CUÁL receta publicada coincidió. Se le pregunta a
+    // `parecidoDeLaLibre` (tarea 10) con los mismos pasos y la frase la nombra —su nombre y su versión—. Sin coincidencia, o si la pregunta misma
+    // falla, queda la frase de siempre, que también es verdad.
+    if (libre !== null && error instanceof RecipeError && error.message === "libre_parecida") {
+      const parecida = await parecidoDeLaLibre(user.userAccountId, { lotId, pasos: libre.pasos }).catch(() => null);
+      if (parecida !== null) return { error: t("error_receta_libre_parecida_con", { receta: `${parecida.nombre} · v${parecida.version}` }) };
+    }
     return { error: await friendlyError(t, error) };
   }
 
@@ -2702,10 +2811,14 @@ export async function registrarIntervencionAction(
   const t = await getTranslations("Traceability");
 
   const lotId = String(formData.get("lotId") ?? "");
+  const actoDelManejo = camposDePaso(formData);
   try {
     await registrarIntervencion(user.userAccountId, {
       lotProcessId: String(formData.get("lotProcessId") ?? ""),
-      catalogValueId: String(formData.get("catalogValueId") ?? ""),
+      // Parte 2a, tarea 13 (§4.1): con el acto como tipo de paso, el valor de catálogo es OPCIONAL —dice el «cómo»—, y en blanco es «no viene».
+      // El acto (`stepTypeValueId`), el paso y el motivo los decide `exigePasoCoherente` dentro de la transacción de `registrarIntervencion`.
+      catalogValueId: emptyToNull(formData.get("catalogValueId")),
+      ...actoDelManejo,
       occurredAt: new Date(),
       notes: emptyToNull(formData.get("notes")),
     });

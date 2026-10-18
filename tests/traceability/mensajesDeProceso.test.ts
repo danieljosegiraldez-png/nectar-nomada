@@ -85,6 +85,10 @@ const CODIGOS_QUE_EL_DISENO_NOMBRA = [
   // Parte 2a, tarea 11 (2026-10-03/04): las lecturas de cierre y su cadena de correcciones (diseño §5.3, adjudicación I4).
   "lectura_de_cierre_ajena",
   "lectura_reemplazada",
+  // Parte 2a, tarea 13 (adjudicación I13): los tres campos obligatorios de abrir un proceso.
+  "intent_required",
+  "process_grade_required",
+  "cherry_state_required",
 ];
 
 /**
