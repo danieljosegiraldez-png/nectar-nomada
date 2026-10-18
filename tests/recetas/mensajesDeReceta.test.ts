@@ -175,6 +175,29 @@ describe("los códigos de la receta tienen su texto en es y en", () => {
     }
   });
 
+  it("la frase que nombra la receta parecida existe en es y en, y lleva el marcador {receta} que la acción le pasa (adjudicación I3; ronda de arreglo del 2026-10-18, hallazgo 2)", () => {
+    // `abrirProcesoAction` pide `t("error_receta_libre_parecida_con", { receta })` cuando una Libre coincide con una receta publicada. Esa clave no la guarda nadie más: no viene
+    // de ningún código (es la variante CON nombre de `error_receta_libre_parecida`, que la prueba de arriba sí recorre); `claves-de-traduccion-existen.test.ts` SALTA
+    // `app/actions/traceability.ts`, porque sólo mira archivos con un único `getTranslations("X")` y éste hace 71 llamadas sobre dos espacios; y `accionesDePaso.test.ts` simula
+    // `getTranslations` y sólo ve la clave que se pide. Medido el 2026-10-18: quitar la clave de un idioma, o quitarle el marcador a la frase, dejaba todas las pruebas en verde,
+    // y en pantalla sale el nombre crudo de la clave o la frase sin decir CUÁL es la receta. El nombre del parámetro (`receta`) lo ata la otra mitad, `accionesDePaso.test.ts`.
+    const marcadores = (texto: string) => texto.match(/\{[^{}]+\}/g) ?? [];
+    for (const [idioma, textos] of [
+      ["es", es],
+      ["en", en],
+    ] as const) {
+      const con = textos.error_receta_libre_parecida_con ?? "";
+      expect(con, `${idioma}: error_receta_libre_parecida_con existe`).not.toBe("");
+      // Exactamente `{receta}`: es el único parámetro que la acción pasa, y un marcador que ella no pasa hace fallar el formateo del texto.
+      expect(marcadores(con), `${idioma}: los marcadores de la frase con nombre`).toEqual(["{receta}"]);
+      // Control: la frase SIN nombre, la que sale cuando nada coincide y que la acción pide sin parámetros, no lleva ninguno. Sin esto, «lleva el marcador» no distinguiría
+      // una frase que lo tiene de una que no.
+      const sin = textos.error_receta_libre_parecida ?? "";
+      expect(sin, `${idioma}: error_receta_libre_parecida existe`).not.toBe("");
+      expect(marcadores(sin), `${idioma}: la frase sin nombre no lleva marcadores`).toEqual([]);
+    }
+  });
+
   it("ningún texto deja el código crudo a la vista", () => {
     for (const c of CODIGOS_DE_RECETA_TRADUCIDOS) {
       for (const [idioma, textos] of [
