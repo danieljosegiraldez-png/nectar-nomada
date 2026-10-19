@@ -24,6 +24,40 @@ export interface OpcionSimple {
 }
 
 /**
+ * Lo que elegir «Libre» en el desplegable de receta despliega: los pasos planeados y, opcional, el motivo por el que no es una receta ya publicada (§5.2).
+ *
+ * Es un componente aparte y **sin estado propio** —recibe la elección y el motivo por props—: así una prueba lo pinta ya con «Libre» elegida
+ * (`tests/recetas/pantallasDePaso.test.ts`). El primer render de `AbrirProcesoForm` empieza con el desplegable en blanco y no podía, así que ni el despliegue ni el
+ * nombre del campo del motivo —el que lee `libreDelFormulario`— los veía nadie (ronda de arreglo de T13D, hallazgo 1). Que `AbrirProcesoForm` le dé SU elección y SU
+ * motivo, y que su desplegable la mueva, lo ata `tests/arquitectura/pantallas-de-paso.test.ts`; el estado en sí no se prueba renderizando.
+ */
+export function PasosYMotivoDeLaLibre({
+  seleccionada,
+  libre,
+  motivo,
+  onMotivo,
+}: {
+  /** El valor del desplegable de receta: «Libre» es `OPCION_LIBRE`; cualquier otro es una versión publicada o nada. */
+  seleccionada: string;
+  /** Los vocabularios de la Libre; `null` y la opción «Libre» no se ofrece, así que tampoco se despliega nada. */
+  libre: OpcionesParaPlanear | null;
+  motivo: string;
+  onMotivo: (valor: string) => void;
+}) {
+  const t = useTranslations("Traceability");
+  return seleccionada === OPCION_LIBRE && libre !== null ? (
+    <>
+      <PasosPlaneados opciones={libre} />
+      <div className="nn-field">
+        <label htmlFor="p-libre-motivo">{t("libreMotivoLabel")}</label>
+        <textarea id="p-libre-motivo" name="motivoDeLibre" rows={2} value={motivo} onChange={(e) => onMotivo(e.target.value)} />
+        <p className="nn-muted">{t("libreMotivoHelp")}</p>
+      </div>
+    </>
+  ) : null;
+}
+
+/**
  * Abrir el proceso de un lote.
  *
  * **Los dos campos obligatorios van primero y sin nada entre medias**: la
@@ -121,16 +155,7 @@ export function AbrirProcesoForm({
         <p className="nn-muted">{t("processRecipeHelp")}</p>
       </div>
 
-      {receta === OPCION_LIBRE && libre !== null ? (
-        <>
-          <PasosPlaneados opciones={libre} />
-          <div className="nn-field">
-            <label htmlFor="p-libre-motivo">{t("libreMotivoLabel")}</label>
-            <textarea id="p-libre-motivo" name="motivoDeLibre" rows={2} value={motivoDeLibre} onChange={(e) => setMotivoDeLibre(e.target.value)} />
-            <p className="nn-muted">{t("libreMotivoHelp")}</p>
-          </div>
-        </>
-      ) : null}
+      <PasosYMotivoDeLaLibre seleccionada={receta} libre={libre} motivo={motivoDeLibre} onMotivo={setMotivoDeLibre} />
 
       <div className="nn-field">
         <label htmlFor="p-notes">{t("notesLabel")}</label>

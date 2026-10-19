@@ -73,6 +73,7 @@ const { LecturasDeCierre } = await import("../../app/components/traceability/Lec
 const { FilaDeLaLibre, filaPlaneadaVacia, PasosPlaneados, SelectorDeMucilago } = await import("../../app/components/traceability/PasosPlaneados");
 const { ManejoDeFermentacionForm } = await import("../../app/components/traceability/ManejoDeFermentacionForm");
 const { TerminarFermentacionForm } = await import("../../app/components/traceability/TerminarFermentacionForm");
+const { PasosYMotivoDeLaLibre } = await import("../../app/components/traceability/ProcesoDelLote");
 
 const T = es.Traceability as Record<string, string>;
 
@@ -501,6 +502,68 @@ describe("FilaDeLaLibre — lo que una fila de la Libre pide según el tipo que 
   });
 });
 
+/**
+ * `PasosYMotivoDeLaLibre` — lo que elegir «Libre» en el formulario de abrir un proceso despliega (diseño §5.2; ronda de arreglo de T13D, hallazgo 1).
+ *
+ * **Por qué existe esta sección.** El primer render de `AbrirProcesoForm` empieza con el desplegable de receta en blanco, y no hay forma de elegir «Libre» antes de pintar: lo
+ * que la elección despliega —los pasos planeados y el motivo— no lo veía ninguna prueba, y renombrar el campo del motivo (`motivoDeLibre`, el que lee `libreDelFormulario`) o
+ * apagar la condición del despliegue dejaba las 3.779 pruebas en verde. Lo que se despliega salió a su propio componente, sin estado propio (recibe la elección y el motivo por
+ * props), y aquí se pinta ya con «Libre» elegida. Que `AbrirProcesoForm` le dé SU elección y SU motivo y que su desplegable la mueva es cableado, y lo ata el guardia de fuente
+ * `tests/arquitectura/pantallas-de-paso.test.ts`: **el estado en sí (elegir, escribir) no se prueba renderizando; no hay jsdom ni testing-library.**
+ */
+describe("PasosYMotivoDeLaLibre — lo que «Libre» despliega al abrir un proceso: los pasos planeados y el motivo, y nada con otra receta", () => {
+  type PropsDeLaLibre = Parameters<typeof PasosYMotivoDeLaLibre>[0];
+  const sinMotivo = () => {};
+  const propsDeLaLibre = (extra: Partial<PropsDeLaLibre> = {}): PropsDeLaLibre => ({ seleccionada: OPCION_LIBRE, libre: opcionesLibre, motivo: "", onMotivo: sinMotivo, ...extra });
+  /** El `<textarea … name="motivoDeLibre">` y su contenido, o `null`. */
+  const textareaDelMotivo = (html: string) => /<textarea([^>]*)name="motivoDeLibre"([^>]*)>([\s\S]*?)<\/textarea>/.exec(html);
+
+  it("con «Libre» elegida despliega los pasos planeados (su primera fila) y el motivo, opcional y con su etiqueta apuntando a él", () => {
+    const html = pintar(PasosYMotivoDeLaLibre, propsDeLaLibre());
+    expect(html).toContain(T.libreStepsHeading);
+    expect(html).toContain('name="pasos[0][stepTypeValueId]"');
+    expect(html).toContain(T.libreAddStep);
+    const motivoDeLibre = textareaDelMotivo(html);
+    expect(motivoDeLibre, "no hay un campo name=\"motivoDeLibre\"").not.toBeNull();
+    // Opcional: sólo lo pide el servicio, y sólo si la Libre se parece a una publicada (su rechazo dice cuál).
+    expect(motivoDeLibre![0]).not.toMatch(/\brequired\b/);
+    expect(html).toContain(T.libreMotivoLabel);
+    expect(html).toContain(T.libreMotivoHelp);
+    // 4 etiquetas de la primera fila (tipo, horas, intención, «opcional») + la del motivo: cada una apunta al id de un control de ESTE html.
+    exigirEtiquetasLigadas(html, 5);
+  });
+
+  it("con cualquier otra receta elegida —ninguna, una publicada— o sin la opción «Libre», no despliega nada", () => {
+    for (const [caso, props] of [
+      ["ninguna elegida", propsDeLaLibre({ seleccionada: "" })],
+      ["una receta publicada", propsDeLaLibre({ seleccionada: "version-1" })],
+      ["la opción «Libre» no se ofrece (libre es null)", propsDeLaLibre({ libre: null })],
+    ] as const) {
+      const html = pintar(PasosYMotivoDeLaLibre, props);
+      expect(html, caso).toBe("");
+      expect(textareaDelMotivo(html), caso).toBeNull();
+    }
+    // Control, la respuesta contraria: el mismo componente con «Libre» elegida sí despliega ambas cosas.
+    const conLibre = pintar(PasosYMotivoDeLaLibre, propsDeLaLibre());
+    expect(conLibre).not.toBe("");
+    expect(textareaDelMotivo(conLibre)).not.toBeNull();
+  });
+
+  it("el motivo es un campo CONTROLADO: muestra el que recibe por props y, al escribir, lo entrega a quien lo guarda", () => {
+    const html = pintar(PasosYMotivoDeLaLibre, propsDeLaLibre({ motivo: "fermenta en saco, no en tanque" }));
+    expect(textareaDelMotivo(html)![3]).toBe("fermenta en saco, no en tanque");
+    // Control: sin motivo, el campo viene vacío.
+    expect(textareaDelMotivo(pintar(PasosYMotivoDeLaLibre, propsDeLaLibre()))![3]).toBe("");
+    // El manejador: se llama al componente como la función que es (no usa hooks propios) y se recorre el árbol que devuelve.
+    const onMotivo = vi.fn();
+    const campo = elementosDe(PasosYMotivoDeLaLibre(propsDeLaLibre({ onMotivo }))).find((e) => (e.props as { name?: string }).name === "motivoDeLibre");
+    expect(campo, "el árbol de la Libre no tiene el campo del motivo").toBeDefined();
+    (campo!.props as { onChange: (e: { target: { value: string } }) => void }).onChange({ target: { value: "otro motivo" } });
+    expect(onMotivo).toHaveBeenCalledTimes(1);
+    expect(onMotivo).toHaveBeenCalledWith("otro motivo");
+  });
+});
+
 describe("ManejoDeFermentacionForm — el manejo de una fermentación abierta", () => {
   it("empieza en «Agitación», que no cumple ningún paso: ocho manejos, ni selector de paso ni motivo", () => {
     const html = pintar(ManejoDeFermentacionForm, {
@@ -608,6 +671,20 @@ describe("ida y vuelta — lo que cada formulario manda es lo que sus lectores d
     sinTipo.set("processRecipeVersionId", OPCION_LIBRE);
     expect(libreDelFormulario(sinTipo)?.pasos).toEqual([]);
     expect(libreDelFormulario(formDataDeHtml(html, 0, { "pasos[0][stepTypeValueId]": "Fermentación" }))).toBeNull();
+  });
+
+  it("PasosYMotivoDeLaLibre: el motivo que se escribe llega con el nombre que lee libreDelFormulario, junto a los pasos, y sólo si «Libre» está elegida en el desplegable de receta", () => {
+    const html = dentroDeUnFormulario(PasosYMotivoDeLaLibre, { seleccionada: OPCION_LIBRE, libre: opcionesLibre, motivo: "fermenta en saco, no en tanque", onMotivo: () => {} });
+    const mandado = formDataDeHtml(html, 0, { "pasos[0][stepTypeValueId]": "Fermentación" });
+    mandado.set("processRecipeVersionId", OPCION_LIBRE);
+    expect(libreDelFormulario(mandado)).toEqual({
+      pasos: [expect.objectContaining({ stepTypeValueId: "id-fermentation" })],
+      motivoDeLibre: "fermenta en saco, no en tanque",
+    });
+    // Control: con otra receta elegida en el desplegable no hay Libre aunque se haya escrito un motivo (el parser sólo la lee con «libre»).
+    const otraReceta = formDataDeHtml(html, 0, { "pasos[0][stepTypeValueId]": "Fermentación" });
+    otraReceta.set("processRecipeVersionId", "version-1");
+    expect(libreDelFormulario(otraReceta)).toBeNull();
   });
 
   it("TerminarFermentacionForm manda justo los campos que endFermentationAction lee, y ManejoDeFermentacionForm los de recordFermentationInterventionAction", () => {

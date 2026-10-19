@@ -74,6 +74,24 @@ describe("las pantallas de paso", () => {
     expect(sinComentarios("// `pasos[${indice}][${campo}]`\nconst x = 1;")).not.toContain("pasos[${indice}]");
   });
 
+  it("AbrirProcesoForm despliega la Libre con SU elección y SU motivo, y el campo del motivo se llama como lo lee el parser", () => {
+    const fuente = sinComentarios(leer(`${TRACE}/ProcesoDelLote.tsx`));
+    const abrir = bloque(fuente, "export function AbrirProcesoForm(", "export function IntervencionForm(");
+    // El desplegable de receta es controlado y su cambio mueve el estado `receta`: sin eso «Libre» no se puede elegir y la Libre no se despliega nunca.
+    expect(abrir).toMatch(/name="processRecipeVersionId" value=\{receta\} onChange=\{\(e\) => setReceta\(e\.target\.value\)\}/);
+    // Quien despliega la Libre recibe SU elección, SUS vocabularios y SU motivo (con el que lo guarda): el componente en sí lo mide `pantallasDePaso.test.ts`.
+    expect(abrir).toContain("<PasosYMotivoDeLaLibre seleccionada={receta} libre={libre} motivo={motivoDeLibre} onMotivo={setMotivoDeLibre} />");
+    // El campo del motivo se llama como lo lee `libreDelFormulario` (la acción de abrir lo lee por ahí): un nombre distinto lo dejaría sin llegar al servicio.
+    const nombreDelCampo = /<textarea\b[^>]*\bname="(\w+)"/;
+    const enLaPantalla = nombreDelCampo.exec(bloque(fuente, "export function PasosYMotivoDeLaLibre(", "export function AbrirProcesoForm("))?.[1];
+    const enElParser = /motivoDeLibre: enBlanco\(formData\.get\("(\w+)"\)\)/.exec(leer("lib/recetas/pasosDelFormulario.ts"))?.[1];
+    expect(enElParser, "el análisis no encontró el campo del motivo en libreDelFormulario: el guardia quedó ciego").toBeDefined();
+    expect(enLaPantalla, "el análisis no encontró el <textarea> del motivo en ProcesoDelLote.tsx: el guardia quedó ciego").toBeDefined();
+    expect(enLaPantalla, `la pantalla manda el motivo como «${enLaPantalla}» y el parser lee «${enElParser}»`).toBe(enElParser);
+    // Control del análisis: el patrón lee el nombre que hay, sea cual sea, y no uno fijo.
+    expect(nombreDelCampo.exec('<textarea id="x" name="motivoLibre" rows={2} />')?.[1]).toBe("motivoLibre");
+  });
+
   it("la lectura de cierre llega por las tres puertas que terminan una corrida", () => {
     const puertas: Record<string, string> = {
       "terminar fermentación (TerminarFermentacionForm.tsx)": leer(`${TRACE}/TerminarFermentacionForm.tsx`),
