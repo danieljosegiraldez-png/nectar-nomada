@@ -1,0 +1,209 @@
+/**
+ * Parte 2a, tarea 13 — las pantallas de paso, atadas por la fuente: cada formulario que elige un paso usa el selector; la lectura de cierre llega por las
+ * TRES puertas que terminan una corrida; los nombres de campo de la receta Libre son los que lee su parser; cada eje del vocabulario tiene su campo y su
+ * rótulo; cada tipo de aviso de recepción —y su forma reducida— tiene su texto y quien lo pinte; y la ficha ofrece lo que esta tarea reescribe sólo a quien
+ * puede registrar.
+ *
+ * Hermético: sólo lee archivos. **Su límite, dicho:** comprueba que la pieza está ahí y que los nombres casan, no que la pantalla la use bien; eso lo miden las
+ * pruebas de render (`pantallasDePaso`, `paginaDelProceso`, `paginasDeEmpezar`) y las de las acciones (`accionesDePaso`). Lo que pide el RULING T13C-1 (2) —que
+ * el filtro de ejes por tipo, el índice por fila y el botón de quitar de la Libre, y el filtro por tipo y la llave del manejo de fermentación, tengan quien los
+ * ate— se reparte así: lo que se puede MEDIR renderizando, se mide renderizando (`FilaDeLaLibre`, en `pantallasDePaso.test.ts`); lo que sólo se ve en el
+ * cableado entre el estado y el componente (que `PasosPlaneados` dé a cada fila su índice, y que el manejo use `pasosDelTipo(pasos, tipo)` con `key={tipo}`),
+ * se ata aquí, **leyendo el código sin comentarios**: un comentario que nombre la pieza no la deja en verde. Cada prueba lleva su control.
+ *
+ * Sobre los tres selectores de receta: esta tarea NO los cambia (Ruling T13A-2: ya rotulan con `rotuloDeVersion`, y `tests/recetas/rotuloDeVersion.test.ts`, del
+ * PR-A, es quien lo ata), así que aquí no hay una segunda prueba que exija otra función.
+ */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import en from "../../messages/en.json";
+import es from "../../messages/es.json";
+import { EJES_POR_TIPO_DE_PASO } from "../../lib/recetas/vocabulario";
+import { sinComentarios } from "../helpers/sinComentarios";
+
+const raiz = new URL("../..", import.meta.url).pathname;
+const leer = (ruta: string) => readFileSync(join(raiz, ruta), "utf8");
+/** De la primera aparición de `desde` a la primera de `hasta` que le sigue (o al final). Lanza si `desde` no está: un guardia ciego no debe pasar. */
+function bloque(fuente: string, desde: string, hasta: string): string {
+  const i = fuente.indexOf(desde);
+  if (i < 0) throw new Error(`no encuentro «${desde}»: el guardia quedó ciego`);
+  const j = fuente.indexOf(hasta, i + desde.length);
+  return fuente.slice(i, j < 0 ? undefined : j);
+}
+const nombresEn = (fuente: string, patron: RegExp) => new Set([...fuente.matchAll(patron)].map((m) => m[1]!));
+
+const TRACE = "app/components/traceability";
+const PAGINA_FICHA = "app/lots/[id]/page.tsx";
+const PAGINA_PROCESO = "app/lots/[id]/process/page.tsx";
+
+describe("las pantallas de paso", () => {
+  it("los cuatro formularios de registro eligen su paso con ElegirPaso", () => {
+    const formularios: Record<string, string> = {
+      "FermentationForm.tsx": leer(`${TRACE}/FermentationForm.tsx`),
+      "DryingForm.tsx": leer(`${TRACE}/DryingForm.tsx`),
+      "IntervencionForm (ProcesoDelLote.tsx)": bloque(leer(`${TRACE}/ProcesoDelLote.tsx`), "export function IntervencionForm(", "/**\n * Cerrar el proceso"),
+      "ManejoDeFermentacionForm.tsx": leer(`${TRACE}/ManejoDeFermentacionForm.tsx`),
+    };
+    // Control: el análisis leyó los cuatro y ninguno vino vacío.
+    expect(Object.keys(formularios)).toHaveLength(4);
+    for (const [nombre, fuente] of Object.entries(formularios)) {
+      expect(fuente.length, `${nombre} vino vacío`).toBeGreaterThan(200);
+      expect(sinComentarios(fuente), `${nombre} no usa <ElegirPaso`).toContain("<ElegirPaso");
+    }
+  });
+
+  it("el manejo de una fermentación sólo ofrece los pasos del tipo elegido, y reinicia el selector al cambiar de tipo", () => {
+    const fuente = sinComentarios(leer(`${TRACE}/ManejoDeFermentacionForm.tsx`));
+    expect(fuente).toContain("pasosDelTipo(pasos, tipo)");
+    expect(fuente).toContain("<ElegirPaso key={tipo}");
+    // Control: el detector distingue lo escrito de lo comentado — un comentario que nombra las dos piezas no las deja en verde.
+    const soloEnUnComentario = sinComentarios("// pasosDelTipo(pasos, tipo) y <ElegirPaso key={tipo}\nconst x = 1;");
+    expect(soloEnUnComentario).not.toContain("pasosDelTipo(pasos, tipo)");
+    expect(soloEnUnComentario).not.toContain("<ElegirPaso key={tipo}");
+  });
+
+  it("PasosPlaneados da a cada fila su ÍNDICE (pasos[i][campo]) y quien la quita, sin comentarios que lo finjan", () => {
+    const fuente = sinComentarios(leer(`${TRACE}/PasosPlaneados.tsx`));
+    // El nombre de campo de una fila lleva el índice de la fila, y el parser (`libreDelFormulario`) recorre esos índices en orden.
+    expect(fuente).toContain("`pasos[${indice}][${campo}]`");
+    expect(fuente).toMatch(/<FilaDeLaLibre[^>]*indice=\{i\}/);
+    // Quitar una fila es quitar ESA fila (por su clave), no la última ni todas.
+    expect(fuente).toContain(".filter((f) => f.clave !== clave)");
+    // Control: el detector distingue lo escrito de lo comentado.
+    expect(sinComentarios("// `pasos[${indice}][${campo}]`\nconst x = 1;")).not.toContain("pasos[${indice}]");
+  });
+
+  it("la lectura de cierre llega por las tres puertas que terminan una corrida", () => {
+    const puertas: Record<string, string> = {
+      "terminar fermentación (TerminarFermentacionForm.tsx)": leer(`${TRACE}/TerminarFermentacionForm.tsx`),
+      "terminar secado (la ficha, endDryingFormAction)": bloque(leer(PAGINA_FICHA), "<form action={endDryingFormAction}", "</form>"),
+      "bajar la última bandeja (BandejasDelSecado.tsx)": bloque(leer(`${TRACE}/BandejasDelSecado.tsx`), 'name="esUltima"', "</form>"),
+    };
+    expect(Object.keys(puertas)).toHaveLength(3);
+    for (const [nombre, fuente] of Object.entries(puertas)) expect(sinComentarios(fuente), `${nombre} no ofrece <LecturasDeCierre`).toContain("<LecturasDeCierre");
+  });
+
+  it("la casilla de cierre se llama como la leen las acciones", () => {
+    expect(leer(`${TRACE}/LecturasDeCierre.tsx`)).toContain('name="lecturasDeCierre"');
+    expect(leer("lib/recetas/pasosDelFormulario.ts")).toContain('formData.getAll("lecturasDeCierre")');
+  });
+
+  it("los nombres de campo de las filas de la Libre son exactamente los que lee libreDelFormulario", () => {
+    const delFormulario = new Set([
+      ...nombresEn(leer(`${TRACE}/PasosPlaneados.tsx`), /nombre\("(\w+)"\)/g),
+      ...nombresEn(leer(`${TRACE}/PasosPlaneados.tsx`), /campo: "(\w+)"/g),
+    ]);
+    const delParser = nombresEn(leer("lib/recetas/pasosDelFormulario.ts"), /campo\("(\w+)"\)/g);
+    // Control: el análisis encontró los doce campos, y no dos listas vacías que se «igualan».
+    expect(delParser.size).toBeGreaterThanOrEqual(12);
+    expect([...delFormulario].sort()).toEqual([...delParser].sort());
+  });
+
+  it("cada eje del vocabulario tiene su campo en la Libre y su rótulo en los dos idiomas (las adiciones son del editor)", () => {
+    const ejes = [...new Set(Object.values(EJES_POR_TIPO_DE_PASO).flat())].filter((e) => e !== "adiciones").sort();
+    expect(ejes.length).toBeGreaterThanOrEqual(8);
+    const componente = leer(`${TRACE}/PasosPlaneados.tsx`);
+    for (const eje of ejes) {
+      expect(componente, `el eje ${eje} no tiene campo en PasosPlaneados.tsx`).toContain(`"${eje}"`);
+      for (const [idioma, mensajes] of [["es", es], ["en", en]] as const) {
+        const texto = (mensajes.Traceability as Record<string, string>)[`libreEje_${eje}`];
+        expect(texto, `falta Traceability.libreEje_${eje} en ${idioma}.json`).toBeTruthy();
+      }
+    }
+  });
+
+  it("la sección de la ficha a la que vuelven los errores de terminar un secado existe", () => {
+    expect(leer(PAGINA_FICHA)).toContain('id="procesamiento"');
+    expect(leer("app/actions/traceability.ts")).toContain("#procesamiento");
+  });
+
+  it("la ficha lee los pasos del manejo y las lecturas de cierre de sus dos corridas, con la autorización de leer el lote", () => {
+    const ficha = leer(PAGINA_FICHA);
+    expect(ficha).toContain('pasosParaElegir(user.userAccountId, lot.id, "fermentationIntervention")');
+    expect(ficha).toContain("lecturasParaMarcar(user.userAccountId, lot.id, donde)");
+    expect(ficha).toContain("pasos={pasosDelManejo}");
+    expect(ficha).toContain("lecturas={lecturasParaCerrarFermentacion}");
+    expect(ficha).toContain("lecturasDeCierre={lecturasParaCerrarSecado}");
+  });
+
+  it("la ficha ofrece los formularios de registro que esta tarea reescribe —manejo y fin de fermentación, fin de secado— y lee lo que les hace falta sólo si quien mira puede registrar (R17)", () => {
+    const ficha = leer(PAGINA_FICHA);
+    // Lo que se lee para ofrecerlos: las tres lecturas nuevas piden `puedeRegistrar` en su propia condición.
+    for (const asignacion of ["const pasosDelManejo =", "const lecturasParaCerrarFermentacion =", "const lecturasParaCerrarSecado ="]) {
+      expect(bloque(ficha, asignacion, ";\n"), `${asignacion} se lee sin mirar puedeRegistrar`).toContain("puedeRegistrar");
+    }
+    // Los formularios: cada etiqueta tiene `puedeRegistrar ?` en las cuatro líneas de antes (la ventana de `accion-que-no-puedes-no-se-ofrece`).
+    const condicionado = (fuente: string, etiqueta: string): boolean => {
+      const lineas = fuente.split("\n");
+      const i = lineas.findIndex((l) => l.includes(etiqueta));
+      if (i < 0) throw new Error(`no encuentro «${etiqueta}»: el guardia quedó ciego`);
+      return /puedeRegistrar\s*\?/.test(lineas.slice(Math.max(0, i - 4), i).join("\n"));
+    };
+    // Control del análisis: distingue un formulario con condición delante de uno sin ella.
+    expect(condicionado("{puedeRegistrar ? (\n<>\n<Formulario />", "<Formulario")).toBe(true);
+    expect(condicionado("<p>nada</p>\n<Formulario />", "<Formulario")).toBe(false);
+    for (const etiqueta of ["<ManejoDeFermentacionForm", "<TerminarFermentacionForm", "<form action={endDryingFormAction}"]) {
+      expect(condicionado(ficha, etiqueta), `${etiqueta} se ofrece sin mirar puedeRegistrar`).toBe(true);
+    }
+  });
+
+  it("la ficha ya no llama a las dos acciones viejas sin estado (el manejo y el fin de una fermentación pasan por sus componentes)", () => {
+    const ficha = sinComentarios(leer(PAGINA_FICHA));
+    expect(ficha).not.toContain("recordFermentationInterventionFormAction");
+    expect(ficha).not.toContain("endFermentationFormAction");
+    expect(ficha).toContain("<ManejoDeFermentacionForm");
+    expect(ficha).toContain("<TerminarFermentacionForm");
+    // Control: el detector ve una llamada escrita.
+    expect(sinComentarios("<form action={endFermentationFormAction}>")).toContain("endFermentationFormAction");
+  });
+
+  describe("los avisos de recepción: cinco tipos, la forma reducida de una recepción que no se ve, y quien los pinta", () => {
+    /** Los tipos, leídos de la fuente del módulo (importarlo traería la base a una prueba hermética: `pantallasDePaso.test.ts` hace lo mismo). */
+    const lista = /export const TIPOS_DE_AVISO_DE_RECEPCION = \[([^\]]*)\] as const/.exec(leer("lib/recetas/recepcion.ts"))?.[1] ?? "";
+    const TIPOS = [...lista.matchAll(/"(\w+)"/g)].map((m) => m[1]!);
+    /** Los dos que nacen de una recepción: los únicos que tienen forma reducida (`AvisoReducido` en `paraLasPantallas.ts`). */
+    const CON_FORMA_REDUCIDA = ["recepcion_sin_brix", "brix_fuera_de_la_banda"];
+
+    it("control: la lista de tipos se leyó de la fuente (son los cinco de PE-77/78) y la forma reducida es de los dos que nacen de una recepción", () => {
+      expect(TIPOS).toEqual(["sin_recepcion", "recepcion_sin_brix", "brix_fuera_de_la_banda", "receta_sin_paso_de_recepcion", "paso_de_recepcion_sin_banda"]);
+      // La declaración entera (sus miembros llevan `;` por dentro): hasta la primera línea en blanco que le sigue.
+      const reducido = bloque(sinComentarios(leer("lib/recetas/paraLasPantallas.ts")), "export type AvisoReducido", "\n\n");
+      const usados = [...reducido.matchAll(/tipo: "(\w+)"/g)].map((m) => m[1]!).sort();
+      expect(usados).toEqual([...CON_FORMA_REDUCIDA].sort());
+    });
+
+    it("cada tipo tiene su texto en los dos idiomas, sin enseñar su código, y los dos con forma reducida tienen además el suyo", () => {
+      for (const tipo of TIPOS) {
+        for (const [idioma, mensajes] of [["es", es], ["en", en]] as const) {
+          const texto = (mensajes.Traceability as Record<string, string>)[`avisoRecepcion_${tipo}`];
+          expect(texto, `falta Traceability.avisoRecepcion_${tipo} en ${idioma}.json`).toBeTruthy();
+          expect(texto, `${idioma}: el texto de ${tipo} enseña el código crudo`).not.toContain(tipo);
+        }
+      }
+      for (const tipo of CON_FORMA_REDUCIDA) {
+        for (const [idioma, mensajes] of [["es", es], ["en", en]] as const) {
+          const texto = (mensajes.Traceability as Record<string, string>)[`avisoRecepcionReducido_${tipo}`];
+          expect(texto, `falta Traceability.avisoRecepcionReducido_${tipo} en ${idioma}.json`).toBeTruthy();
+          expect(texto, `${idioma}: el texto reducido de ${tipo} enseña el código crudo`).not.toContain(tipo);
+        }
+      }
+    });
+
+    it("la página del proceso pinta cada uno de los cinco tipos y las dos formas reducidas (una clave sin quien la pinte es un aviso que nadie dice)", () => {
+      const pagina = sinComentarios(leer(PAGINA_PROCESO));
+      for (const tipo of TIPOS) expect(pagina, `la página no pinta avisoRecepcion_${tipo}`).toContain(`"avisoRecepcion_${tipo}"`);
+      for (const tipo of CON_FORMA_REDUCIDA) expect(pagina, `la página no pinta avisoRecepcionReducido_${tipo}`).toContain(`"avisoRecepcionReducido_${tipo}"`);
+      // Control: el detector distingue una clave escrita de una comentada.
+      expect(sinComentarios('// t("avisoRecepcion_sin_recepcion")\nconst x = 1;')).not.toContain('"avisoRecepcion_sin_recepcion"');
+    });
+  });
+
+  it("el mucílago que queda de la Libre se elige con el selector de seis tramos, y ya no se llama «quitado»", () => {
+    const componente = leer(`${TRACE}/PasosPlaneados.tsx`);
+    expect(componente).toContain("<SelectorDeMucilago");
+    expect(componente).toContain("TRAMOS_DE_MUCILAGO.map");
+    expect(componente).not.toContain("mucilagoQuitadoPct");
+    expect(leer("lib/recetas/pasosDelFormulario.ts")).not.toContain("mucilagoQuitadoPct");
+  });
+});

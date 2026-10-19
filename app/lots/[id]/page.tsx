@@ -45,12 +45,12 @@ import { detalleDeRecepciones, origenDelLote } from "../../../lib/traceability/l
 import { veredictoDeCalidadDelLote } from "../../../lib/traceability/veredictoDelLote";
 import { bandejasDeCorrida, bandejasDisponibles, posicionesParaMover } from "../../../lib/traceability/bandejasDelSecado";
 import { BandejasDelSecado } from "../../components/traceability/BandejasDelSecado";
-import {
-  recordFermentationInterventionFormAction,
-  endFermentationFormAction,
-  recordDryingTurnFormAction,
-  endDryingFormAction,
-} from "../../actions/traceability";
+import { recordDryingTurnFormAction, endDryingFormAction } from "../../actions/traceability";
+import { lecturasParaMarcar, pasosParaElegir, type DondeSeMarca } from "../../../lib/recetas/paraLasPantallas";
+import { claveValidaDeLaFicha } from "../../../lib/recetas/errorParaLaFicha";
+import { ManejoDeFermentacionForm } from "../../components/traceability/ManejoDeFermentacionForm";
+import { TerminarFermentacionForm } from "../../components/traceability/TerminarFermentacionForm";
+import { LecturasDeCierre } from "../../components/traceability/LecturasDeCierre";
 import { MeasurementForm } from "../../components/traceability/MeasurementForm";
 import { MeasurementCorrectionForm } from "../../components/traceability/MeasurementCorrectionForm";
 import { PhotoUploadForm } from "../../components/traceability/PhotoUploadForm";
@@ -74,9 +74,7 @@ import { DRYING_OUTPUT_LOT_TYPES } from "../../../lib/traceability/drying";
 
 export const dynamic = "force-dynamic";
 
-const FERMENTATION_INTERVENTION_TYPES = ["inoculation", "agitation", "purge", "addition", "sample", "transfer", "termination", "other"] as const;
 const DRYING_TURN_TYPES = ["turned", "covered", "uncovered", "other"] as const;
-const LOT_TYPES = ["cherry", "processing", "drying", "parchment", "dry_cherry", "green", "roast", "sample", "other"] as const;
 
 export default async function LotDetailPage({
   params,
@@ -110,6 +108,10 @@ export default async function LotDetailPage({
   const mensajeDeErrorDeBandeja = codigoError && tb.has(`error_${codigoError}` as "error_sin_acceso")
     ? tb(`error_${codigoError}` as "error_sin_acceso")
     : null;
+  // Parte 2a, tarea 13: terminar un secado vuelve aquí con la CLAVE del texto de un error del proceso o de la receta (`endDryingFormAction`). Sólo se
+  // pinta si `claveValidaDeLaFicha` la reconoce —un código con texto propio—: nunca un texto que venga de la URL.
+  const claveDeErrorEnLaUrl = claveValidaDeLaFicha(codigoError);
+  const mensajeDeErrorDelPaso = claveDeErrorEnLaUrl ? t(claveDeErrorEnLaUrl as "error_proceso_sin_proceso_abierto") : null;
 
   let detail;
   try {
@@ -367,6 +369,22 @@ export default async function LotDetailPage({
     errorDeCobertura = error.message;
   }
   const linajeDemasiadoHondo = errorDeCobertura === "lineage_too_deep";
+  // Parte 2a, tarea 13 (§4.2–§4.4 y §5.3): lo que la fermentación abierta necesita para ofrecer el paso de su manejo, y las lecturas que se pueden marcar al
+  // terminar cada corrida. Qué se puede marcar lo dice `lecturasCandidatasDeCierre` (tarea 11), la MISMA definición con la que el servicio valida, envuelta con
+  // la autorización de leer el lote (`lecturasParaMarcar`): la pantalla no ofrece lo que el servicio rechazaría. Sin cobertura —un linaje de más de 64
+  // generaciones— no hay proceso que resolver y no se pregunta por los pasos. Y todo ello **sólo para quien puede registrar** (`puedeRegistrar`, la regla de Daniel del
+  // 2026-09-27: lo que quien mira no puede usar no se ofrece): leer lo que se podría ofrecer a quien no ve los formularios es trabajo que nadie usa (revisión del 2026-10-05, R17).
+  const pasosDelManejo =
+    puedeRegistrar && activeFermentation && errorDeCobertura === null
+      ? await pasosParaElegir(user.userAccountId, lot.id, "fermentationIntervention")
+      : null;
+  const lecturasDe = async (donde: DondeSeMarca) =>
+    (await lecturasParaMarcar(user.userAccountId, lot.id, donde)).map((l) => ({
+      id: l.id,
+      etiqueta: `${l.variable} ${l.valor} ${l.unidad} · ${cuando(l.occurredAt)}`,
+    }));
+  const lecturasParaCerrarFermentacion = puedeRegistrar && activeFermentation ? await lecturasDe({ registro: "fermentationRun", registroId: activeFermentation.id }) : [];
+  const lecturasParaCerrarSecado = puedeRegistrar && activeDrying ? await lecturasDe({ registro: "dryingRun", registroId: activeDrying.id }) : [];
   const procesoAbierto = cobertura?.estado === "abierto";
   // Cómo estaba el instrumento **en el instante de cada lectura**. Se resuelve por
   // lotes: un permiso por instrumento, no uno por medición. Hoy devuelve un mapa
@@ -662,8 +680,9 @@ export default async function LotDetailPage({
       {puedeRegistrar ? (
         <PhotoUploadForm lotId={lot.id} parent={{ kind: "lot" }} observers={observers} selfPersonId={selfPersonId} />
       ) : null}
-      <section className="nn-section">
+      <section className="nn-section" id="procesamiento">
         <h2>{t("processingHeading")}</h2>
+        {mensajeDeErrorDelPaso ? <p className="nn-error" role="alert">{mensajeDeErrorDelPaso}</p> : null}
         {/* Parte 1, R1/R7 (tarea 9): el proceso que cubre al lote, en qué lote vive y su receta con versión; la cadena si hay
             más de uno (del más cercano al más lejano); la composición si es una mezcla, sin nombrar ningún proceso. */}
         {/* Revisión final (ronda de arreglo 1): un proceso que vive en un lote que quien mira no puede ver sale `oculto` —sólo que
@@ -719,49 +738,14 @@ export default async function LotDetailPage({
                 ))}
               </ul>
             ) : null}
-            <form action={recordFermentationInterventionFormAction} style={{ display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap" }}>
-              <input type="hidden" name="lotId" value={lot.id} />
-              <input type="hidden" name="fermentationRunId" value={activeFermentation.id} />
-              <select name="interventionType" defaultValue="agitation">
-                {FERMENTATION_INTERVENTION_TYPES.map((type) => (
-                  <option key={type} value={type}>
-                    {t(`interventionType_${type}` as "interventionType_agitation")}
-                  </option>
-                ))}
-              </select>
-              <BotonDeEnvio className="nn-button">
-                {t("recordInterventionButton")}
-              </BotonDeEnvio>
-            </form>
-            <form action={endFermentationFormAction} className="nn-form" style={{ maxWidth: 420, marginTop: "1rem" }}>
-              <input type="hidden" name="lotId" value={lot.id} />
-              <input type="hidden" name="fermentationRunId" value={activeFermentation.id} />
-              <div className="nn-field">
-                <label htmlFor="ferm-output-code">{t("outputLotCodeLabel")}</label>
-                <input id="ferm-output-code" name="outputLotCode" type="text" required />
-              </div>
-              <div className="nn-field">
-                <label htmlFor="ferm-output-type">{t("outputLotTypeLabel")}</label>
-                <select id="ferm-output-type" name="outputLotType" defaultValue="drying">
-                  {LOT_TYPES.map((type) => (
-                    <option key={type} value={type}>
-                      {t(`lotType_${type}` as "lotType_cherry")}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="nn-field">
-                <label htmlFor="ferm-output-quantity">{t("quantityLabel")}</label>
-                <CampoNumerico id="ferm-output-quantity" name="quantity" inputMode="decimal" step="0.001" />
-              </div>
-              <div className="nn-field">
-                <label htmlFor="ferm-output-unit">{t("unitLabel")}</label>
-                <input id="ferm-output-unit" name="unit" type="text" placeholder="kg" />
-              </div>
-              <BotonDeEnvio className="nn-button">
-                {t("endFermentationButton")}
-              </BotonDeEnvio>
-            </form>
+            {/* Parte 2a, tarea 13: el manejo y el cierre de una fermentación, ahora con estado de error (antes eran formularios de servidor sin `try`), el paso de
+                la receta que cumple el manejo y las lecturas que motivaron el cierre. Sólo se ofrecen a quien puede registrar (R17): los servicios piden `manage`. */}
+            {puedeRegistrar ? (
+              <>
+                <ManejoDeFermentacionForm lotId={lot.id} fermentationRunId={activeFermentation.id} pasos={pasosDelManejo} />
+                <TerminarFermentacionForm lotId={lot.id} fermentationRunId={activeFermentation.id} lecturas={lecturasParaCerrarFermentacion} />
+              </>
+            ) : null}
             {puedeRegistrar ? (
               <PhotoUploadForm lotId={lot.id} parent={{ kind: "fermentationRun", fermentationRunId: activeFermentation.id }} observers={observers} selfPersonId={selfPersonId} />
             ) : null}
@@ -827,6 +811,7 @@ export default async function LotDetailPage({
               puedeRegistrar={puedeRegistrar}
               tiposDeSalida={DRYING_OUTPUT_LOT_TYPES.map((type) => ({ valor: type, etiqueta: t(`lotType_${type}` as "lotType_cherry") }))}
               posicionesPorBandeja={posicionesPorBandeja}
+              lecturasDeCierre={lecturasParaCerrarSecado}
             />
 
             <form action={recordDryingTurnFormAction} style={{ display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap" }}>
@@ -845,7 +830,7 @@ export default async function LotDetailPage({
             </form>
             {bandejasSinBajar > 0 ? (
               <p className="nn-muted">{tb("cierreEspera", { n: bandejasSinBajar })}</p>
-            ) : (
+            ) : puedeRegistrar ? (
               <form action={endDryingFormAction} className="nn-form" style={{ maxWidth: 420, marginTop: "1rem" }}>
                 <input type="hidden" name="lotId" value={lot.id} />
                 <input type="hidden" name="dryingRunId" value={activeDrying.id} />
@@ -885,11 +870,12 @@ export default async function LotDetailPage({
                   <label htmlFor="dry-output-unit">{t("unitLabel")}</label>
                   <input id="dry-output-unit" name="unit" type="text" placeholder="kg" />
                 </div>
+                <LecturasDeCierre idBase="sec" lecturas={lecturasParaCerrarSecado} />
                 <BotonDeEnvio className="nn-button">
                   {t("endDryingButton")}
                 </BotonDeEnvio>
               </form>
-            )}
+            ) : null}
             {puedeRegistrar ? (
               <PhotoUploadForm lotId={lot.id} parent={{ kind: "dryingRun", dryingRunId: activeDrying.id }} observers={observers} selfPersonId={selfPersonId} />
             ) : null}

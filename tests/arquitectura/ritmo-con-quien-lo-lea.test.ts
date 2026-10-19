@@ -43,6 +43,18 @@ const CALCULOS_SIN_LOS_QUE_LA_COLA_NO_EXISTE = [
   // escribe su única puerta (`lib/recetas/paraLasPantallas.ts`, que está en el mismo directorio: «./recepcion»); que sea la ÚNICA lo fija
   // `avisos-de-recepcion-por-una-puerta`, y éste fija la otra mitad: que sea una.
   { modulo: "./recepcion", simbolo: "avisosDeRecepcion", quePasaSiNadieLoLlama: "la receta pide una banda de Brix a la recepción, o no la declara, y nadie lo dice: el aviso se calcula y no llega a ninguna puerta" },
+  // **Añadido el 2026-10-19 (Parte 2a, tarea 13, commit 4: las pantallas), por la misma razón que las de arriba.** La receta con pasos calcula qué paso sigue,
+  // qué lecturas se pueden marcar al cerrar, qué avisos de recepción hay y con qué receta publicada coincide una Libre; si ninguna pantalla lo pide, el
+  // operario registra todo como desviación, no puede marcar lo que motivó un cierre, no se entera de una recepción fuera de la banda y abrir un proceso
+  // exige una receta que nadie puede escribir. Ninguna otra compuerta lo notaría: sus pruebas pasan. Los cuatro de `paraLasPantallas.ts`, que entró en el
+  // commit 1 de la tarea y no tenía pantalla hasta éste (por eso no pudieron entrar antes sin poner este guardia en rojo):
+  { modulo: "recetas/paraLasPantallas", simbolo: "pasosParaElegir", quePasaSiNadieLoLlama: "los formularios de empezar y de registrar no ofrecen los pasos de la receta: todo registro bajo una receta con pasos saldría como desviación" },
+  { modulo: "recetas/paraLasPantallas", simbolo: "opcionesParaPlanear", quePasaSiNadieLoLlama: "la receta Libre no se puede escribir: abrir un proceso exige receta y «Libre» sería una opción sin pasos" },
+  { modulo: "recetas/paraLasPantallas", simbolo: "lecturasParaMarcar", quePasaSiNadieLoLlama: "el operario no puede marcar las lecturas que motivaron el cierre: la receta nunca aprende un fin" },
+  { modulo: "recetas/paraLasPantallas", simbolo: "avisosParaLaPagina", quePasaSiNadieLoLlama: "la página del proceso no dice qué recepciones caen fuera de lo que la receta pide a la llegada" },
+  // Los dos que `paraLasPantallas.ts` y la acción de abrir consumen dentro de `lib/recetas`, con la ruta con que los importan (`./avance`, `recetas/libre`): ése es el texto que se busca.
+  { modulo: "./avance", simbolo: "avanceDelProceso", quePasaSiNadieLoLlama: "nadie propone el siguiente paso de la receta: el avance está calculado y probado y no llega a ninguna pantalla" },
+  { modulo: "recetas/libre", simbolo: "parecidoDeLaLibre", quePasaSiNadieLoLlama: "el rechazo de una Libre parecida a una publicada no dice CUÁL: el operario no sabe qué receta usar en su lugar" },
 ] as const;
 
 /**

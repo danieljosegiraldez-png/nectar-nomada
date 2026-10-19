@@ -97,7 +97,7 @@ function labourParentData(parent: LabourEntryParent) {
  * columns plus the positivity check here) — a lone number without the
  * other is meaningless (source report §3), but the whole form remains
  * optional to open at all; nothing here blocks
- * startFermentationAction/endFermentationFormAction or any other write
+ * startFermentationAction/endFermentationAction or any other write
  * path.
  */
 export async function recordLabourEntry(userAccountId: string, input: RecordLabourEntryInput) {

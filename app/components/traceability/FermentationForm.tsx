@@ -5,6 +5,8 @@ import { useActionState } from "react";
 import { useTranslations } from "next-intl";
 import { startFermentationAction, type TraceabilityActionState } from "../../actions/traceability";
 import type { OpcionDeRecipiente } from "../../../lib/equipos/equipos";
+import type { PasosParaElegir } from "../../../lib/recetas/pasosDelFormulario";
+import { ElegirPaso } from "./ElegirPaso";
 
 const initialState: TraceabilityActionState = {};
 
@@ -12,10 +14,13 @@ export function FermentationForm({
   lotId,
   recetaDelProceso,
   recipientes,
+  pasos,
 }: {
   lotId: string;
   recetaDelProceso: string | null;
   recipientes: OpcionDeRecipiente[];
+  /** Los pasos de la receta del proceso que una fermentación puede cumplir (Parte 2a, tarea 13); `null` si no se leyeron. */
+  pasos: PasosParaElegir | null;
 }) {
   const [state, formAction, pending] = useActionState(startFermentationAction, initialState);
   const t = useTranslations("Traceability");
@@ -28,6 +33,9 @@ export function FermentationForm({
       <p className="nn-muted">
         {recetaDelProceso ? t("fermentationRecipeFromProcess", { recipe: recetaDelProceso }) : t("fermentationNoRecipeInProcess")}
       </p>
+      {/* Parte 2a, tarea 13 (§4.2–§4.4): el paso de la receta que cumple esta fermentación, o la desviación con su motivo (y su tipo, que aquí se puede declarar).
+          Va junto a la receta del proceso, antes del tanque (2c): lo primero es qué paso de la receta es. */}
+      <ElegirPaso idBase="f" datos={pasos} declararTipo />
       <div className="nn-field">
         <label htmlFor="f-vesselEquipmentId">{t("vesselLabel")}</label>
         <select id="f-vesselEquipmentId" name="vesselEquipmentId" defaultValue="">

@@ -615,43 +615,10 @@ export async function startFermentationAction(
   redirect(`/lots/${lotId}`);
 }
 
-export async function recordFermentationInterventionFormAction(formData: FormData): Promise<void> {
-  const user = await getCurrentUser();
-  if (!user) redirect("/login");
-
-  const lotId = String(formData.get("lotId") ?? "");
-  await recordFermentationIntervention(user.userAccountId, {
-    fermentationRunId: String(formData.get("fermentationRunId") ?? ""),
-    interventionType: String(formData.get("interventionType") ?? "other") as never,
-    occurredAt: new Date(),
-    notes: emptyToNull(formData.get("notes")),
-  });
-
-  revalidatePath(`/lots/${lotId}`);
-}
-
-export async function endFermentationFormAction(formData: FormData): Promise<void> {
-  const user = await getCurrentUser();
-  if (!user) redirect("/login");
-
-  const lotId = String(formData.get("lotId") ?? "");
-  await endFermentationRun(user.userAccountId, {
-    fermentationRunId: String(formData.get("fermentationRunId") ?? ""),
-    endedAt: new Date(),
-    outputLotCode: String(formData.get("outputLotCode") ?? ""),
-    outputLotType: String(formData.get("outputLotType") ?? "drying") as never,
-    quantity: emptyToNullNumber(formData.get("quantity")),
-    unit: emptyToNull(formData.get("unit")),
-    provenanceClass: "original_record",
-  });
-
-  revalidatePath(`/lots/${lotId}`);
-}
-
 /**
  * Registrar un manejo DENTRO de una fermentación abierta — Parte 2a, tarea 13 (2026-10-03).
  *
- * Sustituye a `recordFermentationInterventionFormAction`, que era `Promise<void>` y no atrapaba nada: un rechazo del servicio
+ * Sustituyó a la acción de formulario sin estado que había aquí, que era `Promise<void>` y no atrapaba nada: un rechazo del servicio
  * (`paso_no_corresponde`, `desviacion_sin_motivo`, la fermentación ya terminada) subía hasta el navegador como un 500
  * (`PENDING_IMPLEMENTATIONS/013`, la misma clase de defecto del PR #433). Ahora tiene estado de error y pasa por `friendlyError`. El paso
  * y el motivo sólo se LEEN aquí: quien decide si valen es `exigePasoCoherente` (tarea 7).
@@ -684,7 +651,7 @@ export async function recordFermentationInterventionAction(
 }
 
 /**
- * Terminar una fermentación — Parte 2a, tarea 13 (2026-10-03). Sustituye a `endFermentationFormAction` por lo mismo que la acción de arriba: era
+ * Terminar una fermentación — Parte 2a, tarea 13 (2026-10-03). Sustituyó a la acción de formulario sin estado que había aquí por lo mismo que la acción de arriba: era
  * `Promise<void>` sin `try`, y terminar una fermentación puede fallar de verdad (el balance de masas, una cantidad, la fermentación ya
  * terminada). Lleva además las lecturas que el operario marcó como las que motivaron el cierre (diseño §5.3; la tarea 11 las guarda), una vez
  * cada una.

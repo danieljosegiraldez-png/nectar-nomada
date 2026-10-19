@@ -37,6 +37,7 @@ import {
   LotProcessError,
 } from "../../../../lib/traceability/lotProcess";
 import { listRecipeVersionsForLot } from "../../../../lib/traceability/processTargets";
+import { avisosParaLaPagina, opcionesParaPlanear, pasosParaElegir, type AvisoParaLaPagina } from "../../../../lib/recetas/paraLasPantallas";
 import { getCurrentStorageAssignment } from "../../../../lib/traceability/storage";
 import {
   AbrirProcesoForm,
@@ -73,19 +74,36 @@ export default async function ProcesoDeLotePage({ params }: { params: Promise<{ 
   try {
     const cobertura = await coberturaDelLote(user.userAccountId, lot.id);
     const abiertoAhora = cobertura.estado === "abierto";
+    // Sólo hace falta preguntar si hay algo que ofrecer: con un proceso abierto que lo cubre, la página trata de ese.
+    const puede = !abiertoAhora && puedeGestionar ? await puedeAbrirProceso(user.userAccountId, lot.id) : null;
+    // Ronda de arreglo 1 (2026-10-02): los formularios del proceso abierto piden `manage` sobre el lote DONDE VIVE el proceso,
+    // que puede ser un ancestro; `puedeGestionar` es el de ESTE lote, y con él se ofrecía lo que el servicio rechaza.
+    // Un vigente `oculto` vive en un lote que quien mira no puede ver: sin su id no hay formularios que ofrecer.
+    const puedeGestionarElAbierto =
+      abiertoAhora && cobertura.vigente && !cobertura.vigente.oculto
+        ? await puedeGestionarProceso(user.userAccountId, cobertura.vigente.id)
+        : false;
     cargado = {
       cobertura,
       opciones: await opcionesParaProceso(user.userAccountId, lot.id),
-      // Sólo hace falta preguntar si hay algo que ofrecer: con un proceso abierto que lo cubre, la página trata de ese.
-      puede: !abiertoAhora && puedeGestionar ? await puedeAbrirProceso(user.userAccountId, lot.id) : null,
+      puede,
       puedeDevolver: puedeGestionar ? await puedeDevolverASecado(user.userAccountId, lot.id) : null,
-      // Ronda de arreglo 1 (2026-10-02): los formularios del proceso abierto piden `manage` sobre el lote DONDE VIVE el proceso,
-      // que puede ser un ancestro; `puedeGestionar` es el de ESTE lote, y con él se ofrecía lo que el servicio rechaza.
-      // Un vigente `oculto` vive en un lote que quien mira no puede ver: sin su id no hay formularios que ofrecer.
-      puedeGestionarElAbierto:
-        abiertoAhora && cobertura.vigente && !cobertura.vigente.oculto
-          ? await puedeGestionarProceso(user.userAccountId, cobertura.vigente.id)
-          : false,
+      puedeGestionarElAbierto,
+      // Parte 2a, tarea 13. Lo que sólo se lee para OFRECER algo, y sólo cuando se va a ofrecer — y **dentro de este `try`**. Las recetas se
+      // leían aquí abajo, fuera, y sin mirar `puedeGestionar`: `listRecipeVersionsForLot` pide `manage` y quien sólo VE el lote recibía un
+      // `TraceabilityAccessError` sin atrapar (reconocimiento u2, S10). Con `puede.puede` ya se sabe que quien mira gestiona el lote y que se puede abrir.
+      // El rótulo es el de los otros dos selectores (`rotuloDeVersion`: pasos si la versión los tiene, y si no, objetivos).
+      recetas:
+        puede?.puede === true
+          ? (await listRecipeVersionsForLot(user.userAccountId, lot.id)).map((v) => ({
+              id: v.id,
+              label: rotuloDeVersion(v, t),
+            }))
+          : [],
+      libre: puede?.puede === true ? await opcionesParaPlanear(user.userAccountId, lot.id) : null,
+      // Los pasos de un manejo, sólo para quien puede registrarlo; los avisos de la recepción, sólo con un proceso que quien mira ve (R7).
+      pasos: puedeGestionarElAbierto ? await pasosParaElegir(user.userAccountId, lot.id, "lotProcessIntervention") : null,
+      avisos: cobertura.vigente && !cobertura.vigente.oculto ? await avisosParaLaPagina(user.userAccountId, lot.id) : [],
     };
   } catch (error) {
     if (error instanceof LotProcessError) {
@@ -103,14 +121,8 @@ export default async function ProcesoDeLotePage({ params }: { params: Promise<{ 
     }
     throw error;
   }
-  const { cobertura, puede, puedeDevolver, puedeGestionarElAbierto } = cargado;
-  const { intervenciones, mediciones, grados, estadosDeCereza, motivosDeDevolucion } = cargado.opciones;
-  // La misma etiqueta que ya usa la página del lote, para que una receta se
-  // llame igual en las dos pantallas.
-  const recetas = (await listRecipeVersionsForLot(user.userAccountId, lot.id)).map((v) => ({
-    id: v.id,
-    label: rotuloDeVersion(v, t),
-  }));
+  const { cobertura, puede, puedeDevolver, puedeGestionarElAbierto, recetas, libre, pasos, avisos } = cargado;
+  const { intervenciones, mediciones, grados, estadosDeCereza, motivosDeDevolucion, tiposDePasoDeIntervencion } = cargado.opciones;
 
   // Parte 1, R7: el proceso que CUBRE al lote, que puede vivir en un ancestro. Una mezcla no tiene vigente.
   // Revisión final (ronda de arreglo 1): un vigente `oculto` —vive en un lote que quien mira no puede ver— no trae ni su id ni su
@@ -133,6 +145,49 @@ export default async function ProcesoDeLotePage({ params }: { params: Promise<{ 
   const enBodega = (await getCurrentStorageAssignment(user.userAccountId, lot.id)) !== null;
 
   const fecha = (d: Date | null) => (d === null ? "—" : d.toISOString().slice(0, 10));
+  // Los parámetros de la banda de Brix de la receta, como los pide cada texto de aviso: `forma` dice cuáles de los dos límites existen, y el que no existe viaja
+  // en blanco. Es el contrato que `tests/recetas/pantallasDePaso.test.ts` (tabla PARAMETROS) prueba en es y en.
+  const bandaDelAviso = ({ min, max }: { min: number | null; max: number | null }) => ({
+    forma: min !== null && max !== null ? "entre" : min !== null ? "minimo" : "maximo",
+    minimo: min ?? "",
+    maximo: max ?? "",
+  });
+  // El texto de un aviso de recepción (diseño §4.5; PE-77/78): CINCO tipos —la clave es `avisoRecepcion_<tipo>`— y, para los dos que nacen de una recepción, una forma
+  // REDUCIDA (`avisoRecepcionReducido_<tipo>`) para la recepción que quien mira no ve: `avisosParaLaPagina` la entrega sin `recepcionId`, sin fecha, sin Brix y sin lado,
+  // y su texto sólo dice la banda. La recepción se nombra —quién entregó, de qué parcela— sólo si `avisosParaLaPagina` la trajo nombrada; si no, el aviso entero sale con
+  // su fecha y sin ella. Qué claves hay y que cada una tenga quien la pinte lo ata `pantallas-de-paso.test.ts`; con qué parámetros se arma cada una, `paginaDelProceso.test.ts`.
+  const textoDelAviso = ({ aviso, recepcion }: AvisoParaLaPagina): string => {
+    switch (aviso.tipo) {
+      case "sin_recepcion":
+        return t("avisoRecepcion_sin_recepcion");
+      case "receta_sin_paso_de_recepcion":
+        return t("avisoRecepcion_receta_sin_paso_de_recepcion");
+      case "paso_de_recepcion_sin_banda":
+        return t("avisoRecepcion_paso_de_recepcion_sin_banda", { seq: aviso.seq });
+      case "recepcion_sin_brix":
+      case "brix_fuera_de_la_banda":
+        break;
+    }
+    if (!("recepcionId" in aviso)) {
+      return aviso.tipo === "recepcion_sin_brix"
+        ? t("avisoRecepcionReducido_recepcion_sin_brix", bandaDelAviso(aviso.banda))
+        : t("avisoRecepcionReducido_brix_fuera_de_la_banda", bandaDelAviso(aviso.banda));
+    }
+    const procedencia = recepcion === null ? "" : [recepcion.origen, recepcion.detalle].filter((x): x is string => x !== null && x !== "").join(" · ");
+    const quien =
+      procedencia === ""
+        ? t("avisoRecepcionDeFecha", { fecha: fecha(aviso.recibidaAt) })
+        : t("avisoRecepcionDeOrigen", { fecha: fecha(aviso.recibidaAt), origen: procedencia });
+    if (aviso.tipo === "brix_fuera_de_la_banda") {
+      return t("avisoRecepcion_brix_fuera_de_la_banda", {
+        recepcion: quien,
+        brix: aviso.brix,
+        lado: aviso.lado,
+        limite: (aviso.lado === "bajo" ? aviso.banda.min : aviso.banda.max) ?? "",
+      });
+    }
+    return t("avisoRecepcion_recepcion_sin_brix", { recepcion: quien, ...bandaDelAviso(aviso.banda) });
+  };
 
   return (
     <div>
@@ -143,6 +198,19 @@ export default async function ProcesoDeLotePage({ params }: { params: Promise<{ 
       <p className="nn-muted">{t("processIntro")}</p>
 
       {!puedeGestionar ? <p className="nn-muted">{t("soloLecturaEnEsteLote")}</p> : null}
+
+      {/* Parte 2a, tarea 13 (§4.5; adjudicación I1): los avisos de la recepción contra lo que la receta pide a la llegada. Se CALCULAN al leer, desde la
+          recepción y la versión; no hay nada guardado. Avisan, no bloquean. */}
+      {avisos.length > 0 ? (
+        <section className="nn-section" role="status">
+          <h2>{t("avisoRecepcionHeading")}</h2>
+          <ul>
+            {avisos.map((a, i) => (
+              <li key={`${a.aviso.tipo}-${i}`}>{textoDelAviso(a)}</li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
 
       {cobertura.composicion ? (
         <section className="nn-section">
@@ -198,9 +266,12 @@ export default async function ProcesoDeLotePage({ params }: { params: Promise<{ 
             <ul>
               {p.interventions.map((i) => (
                 <li key={i.id}>
-                  {/* Parte 2a: el «cómo» si se declaró; si no, el acto. La base exige uno de los dos (lot_process_intervention_catalogo_o_tipo). */}
-                  {fecha(i.occurredAt)} · {(i.catalogValue ?? i.stepTypeValue)!.value}
+                  {/* Parte 2a, tarea 13 (adjudicación I15): el «cómo» si se declaró; si no, el acto, con su rótulo (`tipoPaso_<tipo>`) y no con el id crudo del catálogo.
+                      La base exige uno de los dos (lot_process_intervention_catalogo_o_tipo). */}
+                  {fecha(i.occurredAt)} · {i.catalogValue !== null ? i.catalogValue.value : t(`tipoPaso_${i.stepTypeValue!.value}` as "tipoPaso_drying")}
                   {i.notes ? ` · ${i.notes}` : ""}
+                  {/* §4.4: sin paso, bajo una receta con pasos, queda MARCADO como desviación, con su motivo. */}
+                  {i.motivoDesviacion ? ` · ${t("processDeviationShown", { motivo: i.motivoDesviacion })}` : ""}
                 </li>
               ))}
             </ul>
@@ -222,7 +293,12 @@ export default async function ProcesoDeLotePage({ params }: { params: Promise<{ 
         <>
           <section className="nn-section">
             <h2>{t("recordProcessInterventionButton")}</h2>
-            <IntervencionForm lotProcessId={abierto.id} lotId={lot.id} opciones={intervenciones} />
+            <IntervencionForm
+              lotProcessId={abierto.id}
+              lotId={lot.id}
+              opciones={intervenciones}
+              paso={pasos === null ? null : { ...pasos, tipos: tiposDePasoDeIntervencion }}
+            />
           </section>
 
           <section className="nn-section">
@@ -262,7 +338,7 @@ export default async function ProcesoDeLotePage({ params }: { params: Promise<{ 
           {puede.puede ? (
             <>
               {cobertura.cadena.length > 0 || cobertura.composicion ? <p className="nn-muted">{t("processOpenAnotherHelp")}</p> : null}
-              <AbrirProcesoForm lotId={lot.id} recetas={recetas} grados={grados} estadosDeCereza={estadosDeCereza} />
+              <AbrirProcesoForm lotId={lot.id} recetas={recetas} grados={grados} estadosDeCereza={estadosDeCereza} libre={libre} />
             </>
           ) : (
             // Ronda de arreglo 1: en bodega sólo se manda a «Devolver a secado» si esta misma página lo ofrece.
