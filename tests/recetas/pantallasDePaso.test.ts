@@ -12,12 +12,12 @@
  * es un contrato, y está en la tabla `PARAMETROS` de abajo: la prueba arma cada texto con EXACTAMENTE esos parámetros, en los dos idiomas.
  */
 import { readFileSync } from "node:fs";
-import { createElement, type ComponentType } from "react";
+import { createElement, type ComponentType, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import en from "../../messages/en.json";
 import es from "../../messages/es.json";
-import { TIPOS_DE_PASO, TIPOS_POR_REGISTRO, TRAMOS_DE_MUCILAGO } from "../../lib/recetas/vocabulario";
+import { EJES_POR_TIPO_DE_PASO, TIPOS_DE_PASO, TIPOS_POR_REGISTRO, TRAMOS_DE_MUCILAGO, type TipoDePaso } from "../../lib/recetas/vocabulario";
 import {
   camposDePaso,
   lecturasDelFormulario,
@@ -70,7 +70,7 @@ vi.mock("../../app/actions/traceability", () => ({
 
 const { ElegirPaso } = await import("../../app/components/traceability/ElegirPaso");
 const { LecturasDeCierre } = await import("../../app/components/traceability/LecturasDeCierre");
-const { PasosPlaneados, SelectorDeMucilago } = await import("../../app/components/traceability/PasosPlaneados");
+const { FilaDeLaLibre, filaPlaneadaVacia, PasosPlaneados, SelectorDeMucilago } = await import("../../app/components/traceability/PasosPlaneados");
 const { ManejoDeFermentacionForm } = await import("../../app/components/traceability/ManejoDeFermentacionForm");
 const { TerminarFermentacionForm } = await import("../../app/components/traceability/TerminarFermentacionForm");
 
@@ -113,6 +113,17 @@ function exigirEtiquetasLigadas(html: string, cuantas: number) {
   for (const p of para) expect(ids, `la etiqueta for="${p}" no apunta al id de ningún control de su HTML`).toContain(p);
   expect(new Set(para).size, `dos etiquetas apuntan al mismo control: [${para.join(", ")}]`).toBe(para.length);
   expect(new Set(ids).size, `dos controles comparten id: [${ids.join(", ")}]`).toBe(ids.length);
+}
+
+/**
+ * Cada elemento React del árbol que devuelve un componente al llamarlo COMO FUNCIÓN (sin renderizar a HTML): para alcanzar lo que un HTML no tiene, los manejadores
+ * (`onClick`, `onChange`). Sólo vale para un componente que no use hooks de React (`FilaDeLaLibre` recibe su estado por props).
+ */
+function elementosDe(nodo: ReactNode): ReactElement[] {
+  if (Array.isArray(nodo)) return nodo.flatMap(elementosDe);
+  if (nodo === null || typeof nodo !== "object") return [];
+  const elemento = nodo as ReactElement<{ children?: ReactNode }>;
+  return [elemento, ...elementosDe(elemento.props?.children)];
 }
 
 function paso(seq: number, tipo: PasoParaElegir["tipo"], extra: Partial<PasoParaElegir> = {}): PasoParaElegir {
@@ -317,6 +328,176 @@ describe("PasosPlaneados — los pasos de la receta Libre", () => {
     // Las etiquetas de los ejes (oxígeno, mucílago…) sólo existen tras elegir el tipo de la fila, y un primer render no puede elegirlo (límite dicho arriba): estas cuatro son las
     // que hay antes de tocar nada.
     exigirEtiquetasLigadas(pintar(PasosPlaneados, { opciones: opcionesLibre }), 4);
+  });
+});
+
+/**
+ * `FilaDeLaLibre` — una fila de la receta Libre YA con su tipo elegido (Parte 2a, tarea 13, commit 4; RULING T13C-1 (2)).
+ *
+ * **Por qué existe esta sección.** Un primer render de `PasosPlaneados` empieza con una fila sin tipo, y no hay forma de elegirlo antes de pintar: lo que la fila pide
+ * AL elegir el tipo —qué ejes salen, con qué nombre de campo, con qué etiqueta, y qué hace su botón de quitar— no lo veía nadie (el límite que dice la sección de arriba).
+ * La fila se sacó a su propio componente, que recibe su estado por props, y aquí se pinta con el tipo ya elegido. El cableado entre `PasosPlaneados` y cada fila (que le dé
+ * SU índice) lo ata el guardia de fuente `tests/arquitectura/pantallas-de-paso.test.ts`.
+ *
+ * El nombre de campo de cada eje se escribe aquí a mano (`CAMPO_DEL_EJE`) y no se lee del componente: si se leyera de él, una fila que mandara el eje de oxígeno con el
+ * nombre del medio coincidiría consigo misma.
+ */
+describe("FilaDeLaLibre — lo que una fila de la Libre pide según el tipo que eligió, y con el nombre de SU fila", () => {
+  /** Eje del vocabulario → el campo con que se escribe en el formulario (los que lee `libreDelFormulario`) y la clave de estado de la fila que lo guarda. */
+  const CAMPO_DEL_EJE = {
+    estadoFruto: { campo: "estadoFrutoValueId", estado: "estadoFruto" },
+    mucilagoObjetivo: { campo: "mucilagoObjetivo", estado: "mucilago" },
+    oxigeno: { campo: "oxigenoValueId", estado: "oxigeno" },
+    temperatura: { campo: "temperaturaValueId", estado: "temperatura" },
+    fuenteMicrobiana: { campo: "fuenteMicrobianaValueId", estado: "fuenteMicrobiana" },
+    medio: { campo: "medioValueId", estado: "medio" },
+    fisico: { campo: "fisicoValueId", estado: "fisico" },
+    modoSecado: { campo: "modoSecado", estado: "modoSecado" },
+  } as const;
+  type EjeConCampo = keyof typeof CAMPO_DEL_EJE;
+  const EJES = Object.keys(CAMPO_DEL_EJE) as EjeConCampo[];
+
+  type PropsDeLaFila = Parameters<typeof FilaDeLaLibre>[0];
+  const sinPoner = () => {};
+  const filaDe = (tipo: TipoDePaso | "", extra: Record<string, unknown> = {}) => ({ ...filaPlaneadaVacia(7), tipo: tipo === "" ? "" : `id-${tipo}`, ...extra });
+  const propsDe = (tipo: TipoDePaso | "", { indice = 0, hayVarias = false, extra = {} }: { indice?: number; hayVarias?: boolean; extra?: Record<string, unknown> } = {}): PropsDeLaFila => ({
+    fila: filaDe(tipo, extra),
+    indice,
+    opciones: opcionesLibre,
+    hayVarias,
+    poner: sinPoner,
+    quitar: sinPoner,
+  });
+  const pintarFila = (tipo: TipoDePaso | "", opciones: Parameters<typeof propsDe>[1] = {}) => pintar(FilaDeLaLibre, propsDe(tipo, opciones));
+  /** Los ejes cuyo campo, con el índice de ESA fila, aparece en el HTML. */
+  const ejesPintados = (html: string, indice = 0) => EJES.filter((e) => html.includes(`name="pasos[${indice}][${CAMPO_DEL_EJE[e].campo}]"`)).sort();
+  const esperados = (tipo: TipoDePaso) => EJES_POR_TIPO_DE_PASO[tipo].filter((e): e is EjeConCampo => e !== "adiciones").sort();
+
+  it("cada tipo de paso pide exactamente los ejes que el vocabulario dice que le aplican, y ninguno de los de otro tipo", () => {
+    const conjuntos = new Set<string>();
+    for (const tipo of TIPOS_DE_PASO) {
+      const pintados = ejesPintados(pintarFila(tipo));
+      expect(pintados, `el tipo ${tipo} pide otros ejes que los suyos`).toEqual(esperados(tipo));
+      conjuntos.add(pintados.join(","));
+    }
+    // Control del propio análisis: la comparación no pasa porque todos los tipos den lo mismo (ni todos nada) — hay varios conjuntos distintos.
+    expect(conjuntos.size).toBeGreaterThanOrEqual(6);
+    // Las cuatro filas que más importan, escritas a mano y no leídas de la tabla que usa el componente.
+    expect(ejesPintados(pintarFila("fermentation"))).toEqual(["estadoFruto", "fisico", "fuenteMicrobiana", "oxigeno", "temperatura"]);
+    expect(ejesPintados(pintarFila("washing"))).toEqual(["estadoFruto", "medio", "mucilagoObjetivo"]);
+    expect(ejesPintados(pintarFila("drying"))).toEqual(["estadoFruto", "modoSecado"]);
+    expect(ejesPintados(pintarFila("reception"))).toEqual([]);
+    // Y una fila sin tipo elegido no pide ningún eje.
+    expect(ejesPintados(pintarFila(""))).toEqual([]);
+  });
+
+  it("el mucílago de un lavado se elige de los seis tramos, y un secado ofrece los modos de secado: los dos ejes que no son de catálogo", () => {
+    const lavado = pintarFila("washing");
+    expect(opciones(selector(lavado, "pasos[0][mucilagoObjetivo]")!).map((o) => o.valor)).toEqual(["", ...TRAMOS_DE_MUCILAGO.map(String)]);
+    const secado = pintarFila("drying");
+    const modos = opciones(selector(secado, "pasos[0][modoSecado]")!);
+    expect(modos[0]!.valor).toBe("");
+    expect(modos.length).toBeGreaterThan(2);
+    // Control: la fermentación no pide ni uno ni otro.
+    const fermentacion = pintarFila("fermentation");
+    expect(selector(fermentacion, "pasos[0][mucilagoObjetivo]")).toBeNull();
+    expect(selector(fermentacion, "pasos[0][modoSecado]")).toBeNull();
+  });
+
+  it("todos los campos de la fila llevan el ÍNDICE de la fila que la pinta: la tercera fila es pasos[2][…] y no pasos[0][…]", () => {
+    const nombres = (html: string) => [...html.matchAll(/\sname="([^"]*)"/g)].map((m) => m[1]!);
+    const deLaTercera = nombres(pintarFila("fermentation", { indice: 2 }));
+    expect(deLaTercera.length).toBeGreaterThanOrEqual(8);
+    for (const n of deLaTercera) expect(n, `un campo de la tercera fila no lleva su índice: ${n}`).toMatch(/^pasos\[2\]\[\w+\]$/);
+    // Control: la primera fila usa el 0, y el nombre de cada campo es el MISMO salvo el índice.
+    const dePrimera = nombres(pintarFila("fermentation", { indice: 0 }));
+    expect(dePrimera.map((n) => n.replace("pasos[0]", "pasos[2]"))).toEqual(deLaTercera);
+  });
+
+  it("cada etiqueta de un eje apunta al control de SU eje —el oxígeno al del oxígeno, no al del medio—, y todas las etiquetas de la fila apuntan a un control de su HTML", () => {
+    for (const tipo of ["fermentation", "washing", "drying"] as const) {
+      const html = pintarFila(tipo);
+      exigirEtiquetasLigadas(html, 4 + esperados(tipo).length);
+      for (const eje of esperados(tipo)) {
+        const rotulo = T[`libreEje_${eje}`]!;
+        const etiqueta = new RegExp(`<label\\b[^>]*\\sfor="([^"]*)"[^>]*>${escapar(rotulo)}</label>`).exec(html);
+        expect(etiqueta, `no hay etiqueta «${rotulo}» para el eje ${eje} del tipo ${tipo}`).not.toBeNull();
+        const control = new RegExp(`<(?:input|select)\\b[^>]*\\sid="${escapar(etiqueta![1]!)}"[^>]*>`).exec(html);
+        expect(control, `la etiqueta «${rotulo}» no apunta a ningún control`).not.toBeNull();
+        expect(control![0], `la etiqueta «${rotulo}» apunta al control de otro eje`).toContain(`name="pasos[0][${CAMPO_DEL_EJE[eje].campo}]"`);
+      }
+    }
+  });
+
+  it("el botón de quitar sólo está si hay más de una fila, y quita ESA fila (por su clave)", () => {
+    // Con una sola fila no hay nada que quitar: dejar la lista sin pasos no es una Libre.
+    expect(pintarFila("fermentation", { hayVarias: false })).not.toContain(T.libreRemoveStep);
+    expect(pintarFila("fermentation", { hayVarias: true })).toContain(T.libreRemoveStep);
+    // El botón llama a `quitar` con la clave de SU fila. Se llama al componente como la función que es y se recorre el árbol que devuelve.
+    const quitar = vi.fn();
+    const arbol = FilaDeLaLibre({ ...propsDe("fermentation", { indice: 4, hayVarias: true }), quitar });
+    const boton = elementosDe(arbol).find((e) => e.type === "button");
+    expect(boton, "la fila no tiene botón de quitar").toBeDefined();
+    (boton!.props as { onClick: () => void }).onClick();
+    expect(quitar).toHaveBeenCalledTimes(1);
+    expect(quitar).toHaveBeenCalledWith(7);
+    // Control: sin más filas, el árbol no tiene ese botón.
+    expect(elementosDe(FilaDeLaLibre({ ...propsDe("fermentation"), quitar })).find((e) => e.type === "button")).toBeUndefined();
+  });
+
+  it("cada control escribe la clave de estado de SU eje y muestra el valor de esa clave: ni el oxígeno guarda en el medio ni el medio muestra el oxígeno", () => {
+    const poner = vi.fn();
+    const props: PropsDeLaFila = { ...propsDe("fermentation", { indice: 1 }), poner };
+    const arbol = elementosDe(FilaDeLaLibre(props));
+    const porNombre = (nombre: string) => arbol.find((e) => (e.props as { name?: string }).name === nombre);
+    // Cada eje de la fermentación (y los tres campos que no dependen del tipo): al cambiar, llama a `poner(clave, SU clave de estado, el valor)`.
+    for (const eje of esperados("fermentation")) {
+      const { campo, estado } = CAMPO_DEL_EJE[eje];
+      const control = porNombre(`pasos[1][${campo}]`);
+      expect(control, `no hay control para ${campo}`).toBeDefined();
+      poner.mockClear();
+      (control!.props as { onChange: (e: { target: { value: string } }) => void }).onChange({ target: { value: "valor-x" } });
+      expect(poner, `el control de ${campo} no escribió en ${estado}`).toHaveBeenCalledWith(7, estado, "valor-x");
+    }
+    for (const [campo, estado] of [["stepTypeValueId", "tipo"], ["horasSugeridas", "horas"], ["intencion", "intencion"]] as const) {
+      const control = porNombre(`pasos[1][${campo}]`);
+      expect(control, `no hay control para ${campo}`).toBeDefined();
+      poner.mockClear();
+      (control!.props as { onChange: (e: { target: { value: string } }) => void }).onChange({ target: { value: "valor-y" } });
+      expect(poner, `el control de ${campo} no escribió en ${estado}`).toHaveBeenCalledWith(7, estado, "valor-y");
+    }
+    // «Opcional» es una casilla: escribe el booleano marcado.
+    poner.mockClear();
+    (porNombre("pasos[1][opcional]")!.props as { onChange: (e: { target: { checked: boolean } }) => void }).onChange({ target: { checked: true } });
+    expect(poner).toHaveBeenCalledWith(7, "opcional", true);
+    // Los dos ejes que no son de catálogo: el mucílago de un lavado (su selector entrega el valor, no un evento) y el modo de un secado.
+    const lavado = elementosDe(FilaDeLaLibre({ ...propsDe("washing", { indice: 1 }), poner }));
+    poner.mockClear();
+    (lavado.find((e) => (e.props as { name?: string }).name === "pasos[1][mucilagoObjetivo]")!.props as { onChange: (v: string) => void }).onChange("25");
+    expect(poner).toHaveBeenCalledWith(7, "mucilago", "25");
+    const secado = elementosDe(FilaDeLaLibre({ ...propsDe("drying", { indice: 1 }), poner }));
+    poner.mockClear();
+    (secado.find((e) => (e.props as { name?: string }).name === "pasos[1][modoSecado]")!.props as { onChange: (e: { target: { value: string } }) => void }).onChange({ target: { value: "open_patio" } });
+    expect(poner).toHaveBeenCalledWith(7, "modoSecado", "open_patio");
+
+    // Lo que se muestra sale de la MISMA clave: cada eje, con un valor distinto en su clave, trae elegido el suyo en su control.
+    const valores = { estadoFruto: "ef", oxigeno: "ox", temperatura: "te", fuenteMicrobiana: "fm", fisico: "fi" } as const;
+    const opcionesConValores: OpcionesParaPlanear = {
+      tipos: opcionesLibre.tipos,
+      ejes: {
+        estadoFruto: [{ id: "ef", label: "A" }],
+        oxigeno: [{ id: "ox", label: "B" }],
+        temperatura: [{ id: "te", label: "C" }],
+        fuenteMicrobiana: [{ id: "fm", label: "D" }],
+        medio: [{ id: "me", label: "E" }],
+        fisico: [{ id: "fi", label: "F" }],
+      },
+    };
+    const html = pintar(FilaDeLaLibre, { ...propsDe("fermentation", { extra: valores }), opciones: opcionesConValores });
+    for (const [eje, id] of Object.entries(valores)) {
+      const { campo } = CAMPO_DEL_EJE[eje as EjeConCampo];
+      expect(opciones(selector(html, `pasos[0][${campo}]`)!).filter((o) => o.elegida).map((o) => o.valor), `el control de ${campo} no muestra su valor`).toEqual([id]);
+    }
   });
 });
 
