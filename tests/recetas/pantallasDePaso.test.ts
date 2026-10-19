@@ -27,16 +27,45 @@ import {
   type PasoParaElegir,
   type PasosParaElegir,
 } from "../../lib/recetas/pasosDelFormulario";
-import { campos, formDataDeHtml } from "../helpers/htmlDePrueba";
+import { aTexto, campos, formDataDeHtml } from "../helpers/htmlDePrueba";
 import { traductorDePrueba } from "../helpers/traductorDePrueba";
 
+const deps = vi.hoisted(() => ({
+  /** A qué acción quedó atado cada `<form>` del último render: `useActionState` la sustituye por una URL (`/__accion/N`) y la recuerda aquí. */
+  ligadas: new Map<string, unknown>(),
+  /** El estado que `useActionState` devuelve en lugar del inicial (`undefined` = el inicial, vacío). Lo fijan las pruebas del error y lo deshacen al terminar. */
+  estado: undefined as { error?: string } | undefined,
+  /**
+   * Las dos acciones de los formularios nuevos, DISTINGUIBLES por identidad y por nombre. Antes eran dos `async () => ({})` que nadie comparaba: intercambiar
+   * la acción de un formulario con la del otro (misma firma, compila) dejaba las 24 pruebas en verde. Ahora cada formulario tiene que quedar atado a la suya.
+   */
+  manejo: async function recordFermentationInterventionAction() {
+    return {};
+  },
+  termina: async function endFermentationAction() {
+    return {};
+  },
+}));
+vi.mock("react", async (importOriginal) => {
+  const real = await importOriginal<typeof import("react")>();
+  return {
+    ...real,
+    // Lo único que cambia (como en `componentesHaciaAcciones.test.ts`): en vez de la función que React ata al formulario, una URL que dice a qué acción se ató; y,
+    // si una prueba lo pide, el estado de error que esa acción devolvería.
+    useActionState: (accion: unknown, inicial: unknown) => {
+      const url = `/__accion/${deps.ligadas.size}`;
+      deps.ligadas.set(url, accion);
+      return [deps.estado ?? inicial, url, false];
+    },
+  };
+});
 vi.mock("next-intl", async () => {
   const { traductorDePrueba } = await import("../helpers/traductorDePrueba");
   return { useTranslations: (espacio: string) => traductorDePrueba(espacio) };
 });
 vi.mock("../../app/actions/traceability", () => ({
-  recordFermentationInterventionAction: async () => ({}),
-  endFermentationAction: async () => ({}),
+  recordFermentationInterventionAction: deps.manejo,
+  endFermentationAction: deps.termina,
 }));
 
 const { ElegirPaso } = await import("../../app/components/traceability/ElegirPaso");
@@ -340,6 +369,79 @@ describe("ida y vuelta — lo que cada formulario manda es lo que sus lectores d
     for (const campo of maneja.keys()) expect(leeManejo, `recordFermentationInterventionAction no lee «${campo}»`).toContain(`formData.get("${campo}")`);
     // Control del análisis: un campo que ninguna de las dos acciones lee no aparece en su cuerpo.
     expect(lee).not.toContain('formData.get("noExiste")');
+  });
+});
+
+/**
+ * **Cada formulario, atado a SU acción, y el error que ella devuelve, a la vista** (ronda de arreglo de T13C, hallazgos 1 y 2 de la revisión).
+ *
+ * La «ida y vuelta» de arriba lee el texto de cada acción por su NOMBRE y compara los campos, pero nunca miraba cuál es la función que el componente le entrega a
+ * `useActionState`: con `TerminarFermentacionForm` y `ManejoDeFermentacionForm` intercambiando sus acciones (misma firma, compila) las 24 pruebas seguían en verde, porque las
+ * dos acciones simuladas eran `async () => ({})` indistinguibles. Y el estado de error —lo que antes era un 500 y ahora es una frase— tampoco tenía prueba: quitarle el
+ * pintado al formulario no hacía caer nada, aunque `accionesDePaso.test.ts` mida que la ACCIÓN devuelve `{ error }`. Aquí `useActionState` (simulado arriba, como en
+ * `componentesHaciaAcciones.test.ts`) devuelve una URL que recuerda la función que recibió, y el estado que cada prueba le pida.
+ */
+describe("los formularios nuevos — atados a su acción, y con el error que ella devuelve a la vista", () => {
+  /** Pinta el componente con el estado de acción que se pida y devuelve su HTML y la función a la que quedó atado su `<form>` (la de su atributo `action`). */
+  function pintarYLigar<P extends object>(componente: ComponentType<P>, props: P, estado?: { error?: string }) {
+    deps.ligadas.clear();
+    deps.estado = estado;
+    try {
+      const html = renderToStaticMarkup(createElement(componente, props));
+      const url = /<form\b[^>]*\saction="([^"]*)"/.exec(html)?.[1];
+      return { html, url, accion: url === undefined ? undefined : deps.ligadas.get(url), llamadasAUseActionState: deps.ligadas.size };
+    } finally {
+      deps.estado = undefined;
+    }
+  }
+  /** El texto del `<p role="alert">`, o `null` si no hay ninguno. */
+  const alerta = (html: string): string | null => {
+    const m = /<p\b[^>]*\brole="alert"[^>]*>([\s\S]*?)<\/p>/.exec(html);
+    return m === null ? null : aTexto(m[1]!);
+  };
+  const PROPS_TERMINAR = { lotId: "lote-1", fermentationRunId: "f1", lecturas: [] };
+  const PROPS_MANEJO = { lotId: "lote-1", fermentationRunId: "f1", pasos: datos({ pasos: [], tipos: [] }) };
+
+  it("control del análisis: las dos acciones simuladas son distintas, y el <form> de cada componente lleva el action de su useActionState", () => {
+    expect(deps.manejo).not.toBe(deps.termina);
+    expect(deps.manejo.name).toBe("recordFermentationInterventionAction");
+    expect(deps.termina.name).toBe("endFermentationAction");
+    for (const [nombre, r] of [
+      ["TerminarFermentacionForm", pintarYLigar(TerminarFermentacionForm, PROPS_TERMINAR)],
+      ["ManejoDeFermentacionForm", pintarYLigar(ManejoDeFermentacionForm, PROPS_MANEJO)],
+    ] as const) {
+      expect(r.llamadasAUseActionState, `${nombre}: una llamada a useActionState`).toBe(1);
+      expect(r.url, `${nombre}: el <form> no lleva el action que le da useActionState`).toMatch(/^\/__accion\/\d+$/);
+      expect(typeof r.accion, `${nombre}: la URL no corresponde a ninguna acción recordada`).toBe("function");
+    }
+  });
+
+  it("TerminarFermentacionForm queda atado a endFermentationAction, y no a la acción del manejo", () => {
+    const { accion } = pintarYLigar(TerminarFermentacionForm, PROPS_TERMINAR);
+    expect(accion).toBe(deps.termina);
+    expect(accion).not.toBe(deps.manejo);
+  });
+
+  it("ManejoDeFermentacionForm queda atado a recordFermentationInterventionAction, y no a la acción de terminar", () => {
+    const { accion } = pintarYLigar(ManejoDeFermentacionForm, PROPS_MANEJO);
+    expect(accion).toBe(deps.manejo);
+    expect(accion).not.toBe(deps.termina);
+  });
+
+  it("TerminarFermentacionForm pinta el error que devuelve su acción, con role=alert y su frase; sin error no pinta ninguna alerta", () => {
+    const frase = "No se pudo terminar la fermentación: ya estaba terminada.";
+    expect(alerta(pintarYLigar(TerminarFermentacionForm, PROPS_TERMINAR, { error: frase }).html)).toBe(frase);
+    // Control: con el estado vacío (el inicial) o sin texto de error no hay alerta que enseñar.
+    expect(pintarYLigar(TerminarFermentacionForm, PROPS_TERMINAR).html).not.toContain('role="alert"');
+    expect(pintarYLigar(TerminarFermentacionForm, PROPS_TERMINAR, {}).html).not.toContain('role="alert"');
+  });
+
+  it("ManejoDeFermentacionForm pinta el error que devuelve su acción, con role=alert y su frase; sin error no pinta ninguna alerta", () => {
+    const frase = "No se pudo registrar el manejo: la fermentación ya estaba terminada.";
+    expect(alerta(pintarYLigar(ManejoDeFermentacionForm, PROPS_MANEJO, { error: frase }).html)).toBe(frase);
+    // Control: con el estado vacío (el inicial) o sin texto de error no hay alerta que enseñar.
+    expect(pintarYLigar(ManejoDeFermentacionForm, PROPS_MANEJO).html).not.toContain('role="alert"');
+    expect(pintarYLigar(ManejoDeFermentacionForm, PROPS_MANEJO, {}).html).not.toContain('role="alert"');
   });
 });
 
