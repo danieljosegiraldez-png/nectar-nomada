@@ -18,7 +18,16 @@ import { describe, expect, it, vi } from "vitest";
 import en from "../../messages/en.json";
 import es from "../../messages/es.json";
 import { TIPOS_DE_PASO, TIPOS_POR_REGISTRO, TRAMOS_DE_MUCILAGO } from "../../lib/recetas/vocabulario";
-import type { OpcionesParaPlanear, PasoParaElegir, PasosParaElegir } from "../../lib/recetas/pasosDelFormulario";
+import {
+  camposDePaso,
+  lecturasDelFormulario,
+  libreDelFormulario,
+  OPCION_LIBRE,
+  type OpcionesParaPlanear,
+  type PasoParaElegir,
+  type PasosParaElegir,
+} from "../../lib/recetas/pasosDelFormulario";
+import { campos, formDataDeHtml } from "../helpers/htmlDePrueba";
 import { traductorDePrueba } from "../helpers/traductorDePrueba";
 
 vi.mock("next-intl", async () => {
@@ -110,12 +119,20 @@ describe("ElegirPaso — el paso de la receta que cumple un registro, o ninguno"
     expect(pintar(ElegirPaso, { idBase: "t", declararTipo: false, datos: datos({ recetaTienePasos: false, pasos: [] }) })).toBe("");
   });
 
-  it("un proceso que quien mira no ve no enseña sus pasos: sólo el motivo, y no obligatorio", () => {
+  it("un proceso que quien mira no ve no enseña sus pasos: sólo el motivo, y no obligatorio, tenga o no pasos su receta", () => {
     const html = pintar(ElegirPaso, { idBase: "t", declararTipo: false, datos: datos({ visible: false, recetaTienePasos: true, pasos: [] }) });
     expect(selector(html, "recipeStepId")).toBeNull();
     expect(html).toContain(T.pasoRecetaOculta);
     expect(motivo(html)).not.toBeNull();
     expect(motivo(html)?.[0]).not.toMatch(/\brequired\b/);
+    // También cuando su receta no tiene pasos: la pantalla no sabe lo que el servicio hará con un lote que no ve, y deja el motivo (opcional). La primera versión de esta prueba
+    // sólo miraba el caso con pasos, y quitar el `|| !visible` de la condición del motivo no la hacía caer (flip de la parte C).
+    const sinPasos = pintar(ElegirPaso, { idBase: "t", declararTipo: false, datos: datos({ visible: false, recetaTienePasos: false, pasos: [] }) });
+    expect(sinPasos).toContain(T.pasoRecetaOculta);
+    expect(motivo(sinPasos)).not.toBeNull();
+    expect(motivo(sinPasos)?.[0]).not.toMatch(/\brequired\b/);
+    // Control: el mismo caso VISIBLE (una receta sin pasos que se ve) no pide nada.
+    expect(motivo(pintar(ElegirPaso, { idBase: "t", declararTipo: false, datos: datos({ visible: true, recetaTienePasos: false, pasos: [] }) }))).toBeNull();
   });
 
   it("sin datos no pinta nada", () => {
@@ -161,13 +178,13 @@ describe("LecturasDeCierre — las lecturas que motivaron el cierre, diseño §5
   });
 });
 
-describe("PasosPlaneados — los pasos de la receta Libre", () => {
-  const opcionesLibre: OpcionesParaPlanear = {
-    tipos: TIPOS_DE_PASO.map((tipo) => ({ id: `id-${tipo}`, tipo })),
-    ejes: { estadoFruto: [], oxigeno: [], temperatura: [], fuenteMicrobiana: [], medio: [], fisico: [] },
-  };
+const opcionesLibre: OpcionesParaPlanear = {
+  tipos: TIPOS_DE_PASO.map((tipo) => ({ id: `id-${tipo}`, tipo })),
+  ejes: { estadoFruto: [], oxigeno: [], temperatura: [], fuenteMicrobiana: [], medio: [], fisico: [] },
+};
 
-  it("empieza con UN paso, ofrece los 24 tipos con su rótulo, exige el tipo, y los ejes aparecen al elegirlo", () => {
+describe("PasosPlaneados — los pasos de la receta Libre", () => {
+  it("empieza con UN paso, ofrece los 24 tipos con su rótulo, exige el tipo, y sin tipo elegido no hay ejes que pedir", () => {
     const html = pintar(PasosPlaneados, { opciones: opcionesLibre });
     const cuerpo = selector(html, "pasos[0][stepTypeValueId]")!;
     const ops = opciones(cuerpo);
@@ -177,8 +194,14 @@ describe("PasosPlaneados — los pasos de la receta Libre", () => {
     expect(new RegExp(`<select[^>]*name="${escapar("pasos[0][stepTypeValueId]")}"[^>]*>`).exec(html)![0]).toMatch(/\brequired\b/);
     expect(html).toContain(T.libreAddStep);
     expect(html).not.toContain('name="pasos[1]'); // un solo paso
-    // Sin tipo elegido no hay ejes que pedir: ni siquiera el del oxígeno de una fermentación.
+    // Con un solo paso no hay nada que quitar: dejar la lista sin pasos no es una Libre.
+    expect(html).not.toContain(T.libreRemoveStep);
+    // Sin tipo elegido no hay ejes que pedir: ni siquiera el del oxígeno de una fermentación o el mucílago de un lavado. **Lo que ocurre AL elegir el tipo es de React y un
+    // render estático no lo alcanza** (no hay forma de elegirlo antes del primer render): que cada eje tenga su campo y su rótulo lo ata `tests/arquitectura/pantallas-de-paso.test.ts`.
     expect(html).not.toContain('name="pasos[0][oxigenoValueId]"');
+    expect(html).not.toContain('name="pasos[0][mucilagoObjetivo]"');
+    // Los tres campos que NO dependen del tipo sí están, con el nombre de fila que lee `libreDelFormulario` (la ida y vuelta de abajo los ata a su lector).
+    for (const campo of ["horasSugeridas", "intencion", "opcional"]) expect(html).toContain(`name="pasos[0][${campo}]"`);
   });
 
   it("el mucílago que queda se elige de seis tramos —no se teclea—: sin declarar, 0 (un lavado), 10, 25, 50, 75 y 100 (un honey)", () => {
@@ -228,6 +251,95 @@ describe("TerminarFermentacionForm — terminar una fermentación", () => {
     expect(tipos).toHaveLength(9);
     expect(tipos.filter((o) => o.elegida).map((o) => o.valor)).toEqual(["drying"]);
     expect(html).toContain('name="outputLotCode"');
+  });
+});
+
+/**
+ * **Ida y vuelta.** Las pruebas de arriba miran lo que cada componente pinta; ésta, que lo que MANDA es lo que sus lectores del `FormData` entienden. Se pinta el componente, se arma el
+ * `FormData` de su HTML como lo haría un navegador (`formDataDeHtml`, con sus propias pruebas) y se le da a `camposDePaso`, `lecturasDelFormulario` o `libreDelFormulario`, o se compara
+ * con los `formData.get(…)` de la acción. Un campo que el componente mande con otro nombre que el que su lector lee cae aquí; mirar el nombre en el HTML, escrito a mano en la prueba,
+ * no lo vería. (Es lo que `componentesDelEditor.test.ts` hace para el editor, con el mismo ayudante.)
+ */
+describe("ida y vuelta — lo que cada formulario manda es lo que sus lectores del FormData leen", () => {
+  const dentroDeUnFormulario = <P extends object>(componente: ComponentType<P>, props: P) =>
+    renderToStaticMarkup(createElement("form", null, createElement(componente, props)));
+  const delSitio = (ruta: string) => readFileSync(ruta, "utf8");
+  /** La función de la acción, de su firma al cierre de su llave (`}` a la izquierda). */
+  const cuerpoDe = (fuente: string, firma: string): string => {
+    const i = fuente.indexOf(firma);
+    if (i < 0) throw new Error(`no encuentro «${firma}»: la prueba quedó ciega`);
+    return fuente.slice(i, fuente.indexOf("\n}\n", i));
+  };
+
+  it("ElegirPaso: el paso propuesto llega como recipeStepId; sin paso llegan el motivo y el tipo declarado, con los nombres que lee camposDePaso", () => {
+    const conPropuesta = dentroDeUnFormulario(ElegirPaso, {
+      idBase: "t",
+      declararTipo: true,
+      datos: datos({ pasos: [paso(1, "pulping", { pendiente: false, hechos: 1 }), paso(2, "washing")] }),
+    });
+    expect(camposDePaso(formDataDeHtml(conPropuesta))).toEqual({ recipeStepId: "paso-2", stepTypeValueId: null, motivoDesviacion: null });
+
+    const sinPropuesta = dentroDeUnFormulario(ElegirPaso, {
+      idBase: "t",
+      declararTipo: true,
+      datos: datos({ pasos: [paso(1, "drying", { pendiente: false, hechos: 2 })], tipos: [{ id: "tipo-secado", tipo: "drying" }] }),
+    });
+    expect(camposDePaso(formDataDeHtml(sinPropuesta, 0, { motivoDesviacion: "se acabó el agua", stepTypeValueId: "Secado" }))).toEqual({
+      recipeStepId: null,
+      stepTypeValueId: "tipo-secado",
+      motivoDesviacion: "se acabó el agua",
+    });
+    // Control: sin tocar nada, «ninguno» llega como ausencia y no como un texto vacío que el servicio leería como un valor.
+    expect(camposDePaso(formDataDeHtml(sinPropuesta))).toEqual({ recipeStepId: null, stepTypeValueId: null, motivoDesviacion: null });
+  });
+
+  it("LecturasDeCierre: ninguna casilla viene marcada, y el nombre de cada una es el que lee lecturasDelFormulario", () => {
+    const html = dentroDeUnFormulario(LecturasDeCierre, { idBase: "x", lecturas: [{ id: "m1", etiqueta: "a" }, { id: "m2", etiqueta: "b" }] });
+    // Un navegador no manda una casilla sin marcar: si algo viniera marcado de antemano, saldría aquí (§5.3: nunca se deduce nada de una lectura que nadie marcó).
+    expect([...formDataDeHtml(html).keys()]).toEqual([]);
+    const nombres = [...new Set(campos(html).map((c) => /name="([^"]*)"/.exec(c)![1]!))];
+    expect(nombres).toHaveLength(1);
+    const marcadas = new FormData();
+    for (const id of ["m1", "m2", "m1"]) marcadas.append(nombres[0]!, id);
+    expect(lecturasDelFormulario(marcadas)).toEqual(["m1", "m2"]);
+    // Control: con otro nombre no llega nada.
+    const otro = new FormData();
+    otro.append("lecturas", "m1");
+    expect(lecturasDelFormulario(otro)).toEqual([]);
+  });
+
+  it("PasosPlaneados: la fila que se manda es la que lee libreDelFormulario, y sin elegir el tipo no hay fila", () => {
+    const html = dentroDeUnFormulario(PasosPlaneados, { opciones: opcionesLibre });
+    const mandado = formDataDeHtml(html, 0, { "pasos[0][stepTypeValueId]": "Fermentación", "pasos[0][intencion]": "dejar fermentar", "pasos[0][horasSugeridas]": "18" });
+    mandado.set("processRecipeVersionId", OPCION_LIBRE);
+    expect(libreDelFormulario(mandado)).toEqual({
+      pasos: [expect.objectContaining({ stepTypeValueId: "id-fermentation", intencion: "dejar fermentar", horasSugeridas: 18, opcional: false })],
+      motivoDeLibre: null,
+    });
+    // Controles: sin tipo la fila no cuenta, y sin «Libre» elegida en el desplegable de receta no hay Libre.
+    const sinTipo = formDataDeHtml(html);
+    sinTipo.set("processRecipeVersionId", OPCION_LIBRE);
+    expect(libreDelFormulario(sinTipo)?.pasos).toEqual([]);
+    expect(libreDelFormulario(formDataDeHtml(html, 0, { "pasos[0][stepTypeValueId]": "Fermentación" }))).toBeNull();
+  });
+
+  it("TerminarFermentacionForm manda justo los campos que endFermentationAction lee, y ManejoDeFermentacionForm los de recordFermentationInterventionAction", () => {
+    const acciones = delSitio("app/actions/traceability.ts");
+    const termina = formDataDeHtml(pintar(TerminarFermentacionForm, { lotId: "lote-1", fermentationRunId: "f1", lecturas: [] }), 0, {
+      outputLotCode: "F1-S",
+      quantity: "10",
+      unit: "kg",
+    });
+    expect(Object.fromEntries(termina)).toEqual({ lotId: "lote-1", fermentationRunId: "f1", outputLotCode: "F1-S", outputLotType: "drying", quantity: "10", unit: "kg" });
+    const lee = cuerpoDe(acciones, "export async function endFermentationAction(");
+    for (const campo of termina.keys()) expect(lee, `endFermentationAction no lee «${campo}»`).toContain(`formData.get("${campo}")`);
+
+    const maneja = formDataDeHtml(pintar(ManejoDeFermentacionForm, { lotId: "lote-1", fermentationRunId: "f1", pasos: datos({ pasos: [], tipos: [] }) }));
+    expect(Object.fromEntries(maneja)).toEqual({ lotId: "lote-1", fermentationRunId: "f1", interventionType: "agitation" });
+    const leeManejo = cuerpoDe(acciones, "export async function recordFermentationInterventionAction(");
+    for (const campo of maneja.keys()) expect(leeManejo, `recordFermentationInterventionAction no lee «${campo}»`).toContain(`formData.get("${campo}")`);
+    // Control del análisis: un campo que ninguna de las dos acciones lee no aparece en su cuerpo.
+    expect(lee).not.toContain('formData.get("noExiste")');
   });
 });
 
