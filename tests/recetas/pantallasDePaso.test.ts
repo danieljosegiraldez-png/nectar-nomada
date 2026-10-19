@@ -95,6 +95,26 @@ function opciones(cuerpo: string) {
 /** Los atributos de la etiqueta `<textarea … name="motivoDesviacion">`, o `null`. */
 const motivo = (html: string) => /<textarea([^>]*)name="motivoDesviacion"([^>]*)>/.exec(html);
 
+/** Las etiquetas (`<label for="…">`) de un HTML y los `id` de sus controles (`<input>`, `<select>`, `<textarea>`). */
+function etiquetasYControles(html: string) {
+  return {
+    para: [...html.matchAll(/<label\b[^>]*?\sfor="([^"]*)"/g)].map((m) => m[1]!),
+    ids: [...html.matchAll(/<(?:input|select|textarea)\b[^>]*?\sid="([^"]*)"/g)].map((m) => m[1]!),
+  };
+}
+/**
+ * Cada etiqueta de un HTML apunta al `id` de un control de ESE mismo HTML, y cada una a uno distinto (ronda de arreglo de T13C, hallazgo 4). En un formulario de campo, con el móvil, una
+ * etiqueta desligada de su campo no lleva la pulsación al campo —y a un lector de pantalla no le dice qué es—, y nada lo delata: el campo se ve igual y el texto está ahí. `cuantas` es el
+ * control del propio análisis: si las etiquetas dejaran de leerse (otro atributo, otro motor de render) el recuento daría cero y todo pasaría vacío.
+ */
+function exigirEtiquetasLigadas(html: string, cuantas: number) {
+  const { para, ids } = etiquetasYControles(html);
+  expect(para, `se esperaban ${cuantas} etiquetas`).toHaveLength(cuantas);
+  for (const p of para) expect(ids, `la etiqueta for="${p}" no apunta al id de ningún control de su HTML`).toContain(p);
+  expect(new Set(para).size, `dos etiquetas apuntan al mismo control: [${para.join(", ")}]`).toBe(para.length);
+  expect(new Set(ids).size, `dos controles comparten id: [${ids.join(", ")}]`).toBe(ids.length);
+}
+
 function paso(seq: number, tipo: PasoParaElegir["tipo"], extra: Partial<PasoParaElegir> = {}): PasoParaElegir {
   return { stepId: `paso-${seq}`, seq, tipo, intencion: null, opcional: false, hechos: 0, pendiente: true, ...extra };
 }
@@ -186,6 +206,33 @@ describe("ElegirPaso — el paso de la receta que cumple un registro, o ninguno"
     // ...y NO cambia con los mismos datos: un re-render que no trae nada nuevo no le quita al operario lo que eligió.
     expect(ElegirPaso(props(antes)).key).toBe(ElegirPaso(props(datos({ pasos: [paso(1, "inoculation"), paso(2, "addition")] }))).key);
   });
+
+  it("ElegirPaso: cada etiqueta apunta al id de un control de su mismo HTML (el paso, el tipo declarado y el motivo)", () => {
+    // El caso con sus tres campos a la vez: una receta con pasos, ninguno pendiente («Ninguno»), el tipo declarable y con tipos que ofrecer.
+    const html = pintar(ElegirPaso, {
+      idBase: "t",
+      declararTipo: true,
+      datos: datos({ pasos: [paso(1, "drying", { pendiente: false, hechos: 1 })], tipos: [{ id: "tipo-secado", tipo: "drying" }] }),
+    });
+    expect(selector(html, "recipeStepId"), "control: el caso pinta el paso").not.toBeNull();
+    expect(selector(html, "stepTypeValueId"), "control: el caso pinta el tipo").not.toBeNull();
+    expect(motivo(html), "control: el caso pinta el motivo").not.toBeNull();
+    exigirEtiquetasLigadas(html, 3);
+  });
+
+  it("ElegirPaso: declarar el tipo sin tipos que ofrecer no pinta el selector del tipo (ni una lista a la que sólo le queda «Sin declarar»)", () => {
+    // Sin pasos en la receta y sin tipos: no queda nada que elegir ni que explicar.
+    expect(pintar(ElegirPaso, { idBase: "t", declararTipo: true, datos: datos({ recetaTienePasos: false, pasos: [], tipos: [] }) })).toBe("");
+    // Con los pasos ya cumplidos («Ninguno»): el motivo sí se pide, y el tipo no se ofrece porque no hay ninguno.
+    const pasos = [paso(1, "drying", { pendiente: false, hechos: 1 })];
+    const sinTipos = pintar(ElegirPaso, { idBase: "t", declararTipo: true, datos: datos({ pasos, tipos: [] }) });
+    expect(motivo(sinTipos)).not.toBeNull();
+    expect(selector(sinTipos, "stepTypeValueId")).toBeNull();
+    expect(sinTipos).not.toContain('name="stepTypeValueId"');
+    // Control: el mismo caso con un tipo que ofrecer sí pinta el selector.
+    const conTipo = pintar(ElegirPaso, { idBase: "t", declararTipo: true, datos: datos({ pasos, tipos: [{ id: "tipo-secado", tipo: "drying" }] }) });
+    expect(opciones(selector(conTipo, "stepTypeValueId")!).map((o) => o.valor)).toEqual(["", "tipo-secado"]);
+  });
 });
 
 describe("LecturasDeCierre — las lecturas que motivaron el cierre, diseño §5.3", () => {
@@ -204,6 +251,22 @@ describe("LecturasDeCierre — las lecturas que motivaron el cierre, diseño §5
     const html = pintar(LecturasDeCierre, { idBase: "x", lecturas: [] });
     expect(html).toContain(T.lecturasDeCierreNinguna);
     expect(html).not.toContain('type="checkbox"');
+  });
+
+  it("LecturasDeCierre: cada etiqueta apunta a la casilla de SU lectura y lleva su texto", () => {
+    const lecturas = [{ id: "m1", etiqueta: "moisture 12 % · 10 mar" }, { id: "m2", etiqueta: "moisture 11 % · 11 mar" }];
+    const html = pintar(LecturasDeCierre, { idBase: "x", lecturas });
+    exigirEtiquetasLigadas(html, 2);
+    // No basta con que apunten a ALGUNA casilla: la etiqueta de una lectura tiene que ser la de la casilla con su valor (dos lecturas con las etiquetas cruzadas se marcarían al revés).
+    for (const l of lecturas) {
+      const casilla = campos(html, "lecturasDeCierre").find((c) => c.includes(`value="${l.id}"`));
+      expect(casilla, `no hay casilla para ${l.id}`).toBeDefined();
+      const id = /\sid="([^"]*)"/.exec(casilla!)?.[1];
+      expect(id, `la casilla de ${l.id} no lleva id`).toBeDefined();
+      const etiqueta = new RegExp(`<label\\b[^>]*\\sfor="${escapar(id!)}"[^>]*>([\\s\\S]*?)</label>`).exec(html);
+      expect(etiqueta, `ninguna etiqueta apunta a la casilla de ${l.id}`).not.toBeNull();
+      expect(aTexto(etiqueta![1]!)).toBe(l.etiqueta);
+    }
   });
 });
 
@@ -249,6 +312,12 @@ describe("PasosPlaneados — los pasos de la receta Libre", () => {
       expect((en.Traceability as Record<string, string>)[`libreMucilagoTramo_${tramo}`], `falta libreMucilagoTramo_${tramo} en en.json`).toBeTruthy();
     }
   });
+
+  it("PasosPlaneados: cada etiqueta de la fila apunta al id de un control de su mismo HTML (tipo, horas, intención y «opcional»)", () => {
+    // Las etiquetas de los ejes (oxígeno, mucílago…) sólo existen tras elegir el tipo de la fila, y un primer render no puede elegirlo (límite dicho arriba): estas cuatro son las
+    // que hay antes de tocar nada.
+    exigirEtiquetasLigadas(pintar(PasosPlaneados, { opciones: opcionesLibre }), 4);
+  });
 });
 
 describe("ManejoDeFermentacionForm — el manejo de una fermentación abierta", () => {
@@ -269,6 +338,10 @@ describe("ManejoDeFermentacionForm — el manejo de una fermentación abierta", 
     // Y los dos tipos que sí cumplen un paso son exactamente los de la tabla del diseño.
     expect([...TIPOS_POR_REGISTRO.fermentationIntervention]).toEqual(["inoculation", "addition"]);
   });
+
+  it("ManejoDeFermentacionForm: su etiqueta apunta al id de su control", () => {
+    exigirEtiquetasLigadas(pintar(ManejoDeFermentacionForm, { lotId: "lote-1", fermentationRunId: "f1", pasos: datos({ pasos: [paso(3, "addition")], tipos: [] }) }), 1);
+  });
 });
 
 describe("TerminarFermentacionForm — terminar una fermentación", () => {
@@ -280,6 +353,10 @@ describe("TerminarFermentacionForm — terminar una fermentación", () => {
     expect(tipos).toHaveLength(9);
     expect(tipos.filter((o) => o.elegida).map((o) => o.valor)).toEqual(["drying"]);
     expect(html).toContain('name="outputLotCode"');
+  });
+
+  it("TerminarFermentacionForm: cada etiqueta apunta al id de un control de su mismo HTML (los cuatro campos y la casilla de la lectura)", () => {
+    exigirEtiquetasLigadas(pintar(TerminarFermentacionForm, { lotId: "lote-1", fermentationRunId: "f1", lecturas: [{ id: "m9", etiqueta: "ph 3.9 · 10 mar" }] }), 5);
   });
 });
 
