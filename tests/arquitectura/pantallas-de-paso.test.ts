@@ -81,7 +81,16 @@ describe("las pantallas de paso", () => {
       "bajar la última bandeja (BandejasDelSecado.tsx)": bloque(leer(`${TRACE}/BandejasDelSecado.tsx`), 'name="esUltima"', "</form>"),
     };
     expect(Object.keys(puertas)).toHaveLength(3);
-    for (const [nombre, fuente] of Object.entries(puertas)) expect(sinComentarios(fuente), `${nombre} no ofrece <LecturasDeCierre`).toContain("<LecturasDeCierre");
+    for (const [nombre, fuente] of Object.entries(puertas)) {
+      const codigo = sinComentarios(fuente);
+      expect(codigo, `${nombre} no ofrece <LecturasDeCierre`).toContain("<LecturasDeCierre");
+      // Y le pasa lecturas de verdad: pintar la sección con una lista vacía escrita a mano (`lecturas={[]}`) la deja en pantalla diciendo «no hay lecturas que marcar»
+      // aunque las haya — el flip de la parte D lo destapó: el guardia sólo miraba que la pieza estuviera.
+      expect(codigo, `${nombre} pinta <LecturasDeCierre con una lista vacía escrita a mano`).toMatch(/<LecturasDeCierre[^>]*\blecturas=\{(?!\[\])/);
+    }
+    // Control del análisis: el detector distingue una lista de verdad de una vacía.
+    expect('<LecturasDeCierre idBase="x" lecturas={lecturas} />').toMatch(/<LecturasDeCierre[^>]*\blecturas=\{(?!\[\])/);
+    expect('<LecturasDeCierre idBase="x" lecturas={[]} />').not.toMatch(/<LecturasDeCierre[^>]*\blecturas=\{(?!\[\])/);
   });
 
   it("la casilla de cierre se llama como la leen las acciones", () => {
