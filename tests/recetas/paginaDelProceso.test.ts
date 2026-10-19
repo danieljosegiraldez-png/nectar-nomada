@@ -367,6 +367,35 @@ describe("la página del proceso — el manejo con su paso", () => {
     expect(opciones(selector(sinPropuesta, "stepTypeValueId")!.cuerpo).map((o) => o.valor)).toEqual(["", "tipo-lavado"]);
   });
 
+  it("un acto declarado SIN ningún valor de catálogo para el «cómo» ofrece el formulario con el selector de acto y sin el desplegable del «cómo» (I15); con ambos vacíos, dice que no hay vocabulario", async () => {
+    dep.cobertura.mockResolvedValue(cobertura("abierto", proceso()));
+    // Un proceso viejo, sin pasos que cumplir: el manejo se declara con los actos de la tarea 8 (`tiposDePasoDeIntervencion`) y el catálogo del «cómo» está vacío.
+    dep.pasos.mockResolvedValue(datosDePaso({ recetaTienePasos: false, pasos: [] }));
+    dep.opciones.mockResolvedValue({ ...opcionesBase(), intervenciones: [] });
+    const soloElActo = await pintar();
+    expect(opciones(selector(soloElActo, "stepTypeValueId")!.cuerpo).map((o) => o.valor), "el formulario no ofrece declarar el acto").toEqual(["", "tipo-lavado"]);
+    expect(selector(soloElActo, "catalogValueId"), "el «cómo» se pinta sin ningún valor que elegir").toBeNull();
+    expect(soloElActo).not.toContain('name="catalogValueId"');
+    expect(soloElActo).not.toContain(T.processInterventionHowHelp);
+    expect(soloElActo).not.toContain(T.processNoInterventionVocabulary);
+
+    // Control, la respuesta contraria: con valores de catálogo para el «cómo», el MISMO formulario trae también su desplegable (con sus opciones).
+    dep.opciones.mockResolvedValue(opcionesBase());
+    const conComo = await pintar();
+    expect(opciones(selector(conComo, "stepTypeValueId")!.cuerpo).map((o) => o.valor)).toEqual(["", "tipo-lavado"]);
+    expect(opciones(selector(conComo, "catalogValueId")!.cuerpo).map((o) => o.valor)).toEqual(["", "cat-1"]);
+    expect(conComo).toContain(T.processInterventionHowHelp);
+
+    // Sin acto que declarar y sin «cómo» no hay formulario: la página dice que el vocabulario no está cargado.
+    dep.opciones.mockResolvedValue({ ...opcionesBase(), intervenciones: [], tiposDePasoDeIntervencion: [] });
+    const nada = await pintar();
+    expect(nada).toContain(T.processNoInterventionVocabulary);
+    expect(selector(nada, "stepTypeValueId")).toBeNull();
+    expect(selector(nada, "catalogValueId")).toBeNull();
+    // Control: el aviso no sale en los otros dos casos (arriba) y la página sigue siendo la del proceso.
+    expect(nada).toContain(T.processHeading);
+  });
+
   it("los pasos se leen sólo para quien puede usar el formulario", async () => {
     dep.cobertura.mockResolvedValue(cobertura("abierto", proceso()));
     dep.puedeGestionarProceso.mockResolvedValue(false);
