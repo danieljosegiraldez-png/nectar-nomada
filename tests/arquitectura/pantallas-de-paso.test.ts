@@ -163,6 +163,35 @@ describe("las pantallas de paso", () => {
     expect(ficha).toContain("lecturasDeCierre={lecturasParaCerrarSecado}");
   });
 
+  it("la ficha ata cada formulario a SU corrida y pide las lecturas de cada corrida al registro de ESA corrida, sin comentarios que lo finjan", () => {
+    // La ficha no la renderiza ninguna prueba (1.600 líneas, veinte dependencias) y todos los ids son `string`: `tsc` tampoco ve un id cruzado. Lo único que lo ata es esta
+    // lectura del código (ronda de arreglo de T13D, hallazgo 2: poner `lot.id` como `fermentationRunId`, pedir las lecturas de la fermentación como `dryingRun` o con `lot.id`, o
+    // pasarle al fin del secado las lecturas de la fermentación sobrevivían a las 3.779 pruebas).
+    const ficha = sinComentarios(leer(PAGINA_FICHA));
+    // Los dos formularios de la fermentación abierta: la corrida es la ABIERTA, no el lote, y cada uno recibe lo suyo.
+    expect(ficha, "el manejo de la fermentación no recibe su corrida y sus pasos").toMatch(
+      /<ManejoDeFermentacionForm\s+lotId=\{lot\.id\}\s+fermentationRunId=\{activeFermentation\.id\}\s+pasos=\{pasosDelManejo\}\s*\/>/,
+    );
+    expect(ficha, "terminar la fermentación no recibe su corrida y sus lecturas").toMatch(
+      /<TerminarFermentacionForm\s+lotId=\{lot\.id\}\s+fermentationRunId=\{activeFermentation\.id\}\s+lecturas=\{lecturasParaCerrarFermentacion\}\s*\/>/,
+    );
+    // Las lecturas que se ofrecen al cerrar cada corrida salen del registro de ESA corrida —su tabla y su id—, y no se intercambian de variable.
+    expect(bloque(ficha, "const lecturasParaCerrarFermentacion =", ";\n"), "las lecturas de la fermentación no se piden a su corrida").toContain(
+      'lecturasDe({ registro: "fermentationRun", registroId: activeFermentation.id })',
+    );
+    expect(bloque(ficha, "const lecturasParaCerrarSecado =", ";\n"), "las lecturas del secado no se piden a su corrida").toContain(
+      'lecturasDe({ registro: "dryingRun", registroId: activeDrying.id })',
+    );
+    // El fin del secado pinta las lecturas del SECADO (exactamente esa lista, no la de la fermentación ni una vacía).
+    expect(ficha, "terminar el secado no pinta las lecturas del secado").toMatch(/<LecturasDeCierre idBase="sec" lecturas=\{lecturasParaCerrarSecado\}\s*\/>/);
+    // Control del análisis: el patrón distingue la corrida de la fermentación del lote y una lista de la otra.
+    const manejo = /<ManejoDeFermentacionForm\s+lotId=\{lot\.id\}\s+fermentationRunId=\{activeFermentation\.id\}\s+pasos=\{pasosDelManejo\}\s*\/>/;
+    expect("<ManejoDeFermentacionForm lotId={lot.id} fermentationRunId={activeFermentation.id} pasos={pasosDelManejo} />").toMatch(manejo);
+    expect("<ManejoDeFermentacionForm lotId={lot.id} fermentationRunId={lot.id} pasos={pasosDelManejo} />").not.toMatch(manejo);
+    const secado = /<LecturasDeCierre idBase="sec" lecturas=\{lecturasParaCerrarSecado\}\s*\/>/;
+    expect('<LecturasDeCierre idBase="sec" lecturas={lecturasParaCerrarFermentacion} />').not.toMatch(secado);
+  });
+
   it("la ficha ofrece los formularios de registro que esta tarea reescribe —manejo y fin de fermentación, fin de secado— y lee lo que les hace falta sólo si quien mira puede registrar (R17)", () => {
     const ficha = leer(PAGINA_FICHA);
     // Lo que se lee para ofrecerlos: las tres lecturas nuevas piden `puedeRegistrar` en su propia condición.
