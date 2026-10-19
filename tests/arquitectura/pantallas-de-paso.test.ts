@@ -122,9 +122,18 @@ describe("las pantallas de paso", () => {
     }
   });
 
-  it("la sección de la ficha a la que vuelven los errores de terminar un secado existe", () => {
+  it("la sección de la ficha a la que vuelven los errores de terminar un secado existe, y la ficha pinta el TEXTO de la clave que vuelve —nunca el código crudo de la URL—", () => {
     expect(leer(PAGINA_FICHA)).toContain('id="procesamiento"');
     expect(leer("app/actions/traceability.ts")).toContain("#procesamiento");
+    // La ficha valida la clave contra las listas con texto propio, traduce ESA clave y pinta el resultado en la sección; el parámetro tal cual no se pinta nunca (lo escribe cualquiera).
+    const ficha = sinComentarios(leer(PAGINA_FICHA));
+    expect(ficha).toContain("claveValidaDeLaFicha(codigoError)");
+    expect(ficha).toContain('t(claveDeErrorEnLaUrl as "error_proceso_sin_proceso_abierto")');
+    expect(ficha).toMatch(/\{mensajeDeErrorDelPaso \? <p[^>]*role="alert"[^>]*>\{mensajeDeErrorDelPaso\}<\/p> : null\}/);
+    expect(ficha, "la ficha pinta el parámetro de la URL tal cual").not.toMatch(/>\s*\{codigoError\}\s*</);
+    // Control del análisis: el patrón ve una línea escrita así y no una que pinta el código crudo.
+    expect('{mensajeDeErrorDelPaso ? <p className="nn-error" role="alert">{mensajeDeErrorDelPaso}</p> : null}').toMatch(/\{mensajeDeErrorDelPaso \? <p[^>]*role="alert"[^>]*>\{mensajeDeErrorDelPaso\}<\/p> : null\}/);
+    expect('<p role="alert">{codigoError}</p>').toMatch(/>\s*\{codigoError\}\s*</);
   });
 
   it("la ficha lee los pasos del manejo y las lecturas de cierre de sus dos corridas, con la autorización de leer el lote", () => {
