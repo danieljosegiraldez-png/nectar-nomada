@@ -396,6 +396,28 @@ describe("la página del proceso — el manejo con su paso", () => {
     expect(nada).toContain(T.processHeading);
   });
 
+  it("valores de catálogo para el «cómo» y NINGÚN acto que declarar ofrece el desplegable del «cómo», sin selector de acto y sin el aviso de «no hay vocabulario» (la otra mitad de I15)", async () => {
+    dep.cobertura.mockResolvedValue(cobertura("abierto", proceso()));
+    // El cuadrante que el caso de arriba no pisa: el catálogo del «cómo» TIENE valores y `tiposDePasoDeIntervencion` está vacío (un proceso sin actos declarables). Es un
+    // formulario de verdad —quien mira registra el «cómo»—, y el aviso de que el vocabulario no está cargado es el de quien no tiene NADA que elegir: aquí saldría mintiendo.
+    dep.pasos.mockResolvedValue(datosDePaso({ recetaTienePasos: false, pasos: [] }));
+    dep.opciones.mockResolvedValue({ ...opcionesBase(), tiposDePasoDeIntervencion: [] });
+    const soloElComo = await pintar();
+    expect(opciones(selector(soloElComo, "catalogValueId")?.cuerpo ?? "").map((o) => o.valor), "el «cómo» no se ofrece").toEqual(["", "cat-1"]);
+    expect(soloElComo).toContain(T.processInterventionHowHelp);
+    expect(selector(soloElComo, "stepTypeValueId"), "se ofrece declarar un acto de un vocabulario vacío").toBeNull();
+    expect(soloElComo).not.toContain('name="stepTypeValueId"');
+    expect(soloElComo).not.toContain(T.processNoInterventionVocabulary);
+
+    // Control, la respuesta contraria: con actos que declarar, el MISMO formulario sí trae el selector de acto (así que el `null` de arriba es por el vocabulario
+    // vacío y no porque el patrón no sepa leerlo), y sigue trayendo el «cómo».
+    dep.opciones.mockResolvedValue(opcionesBase());
+    const conActos = await pintar();
+    expect(opciones(selector(conActos, "stepTypeValueId")?.cuerpo ?? "").map((o) => o.valor)).toEqual(["", "tipo-lavado"]);
+    expect(opciones(selector(conActos, "catalogValueId")?.cuerpo ?? "").map((o) => o.valor)).toEqual(["", "cat-1"]);
+    expect(conActos).not.toContain(T.processNoInterventionVocabulary);
+  });
+
   it("los pasos se leen sólo para quien puede usar el formulario", async () => {
     dep.cobertura.mockResolvedValue(cobertura("abierto", proceso()));
     dep.puedeGestionarProceso.mockResolvedValue(false);
