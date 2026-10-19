@@ -11,6 +11,11 @@
  * cableado entre el estado y el componente (que `PasosPlaneados` dé a cada fila su índice, y que el manejo use `pasosDelTipo(pasos, tipo)` con `key={tipo}`),
  * se ata aquí, **leyendo el código sin comentarios**: un comentario que nombre la pieza no la deja en verde. Cada prueba lleva su control.
  *
+ * **Lo que este guardia NO prueba, dicho:** el ESTADO de las pantallas —añadir una fila a la Libre, quitarla, elegir su tipo, elegir «Libre» en el desplegable de
+ * receta, escribir el motivo— no se prueba renderizando: no hay jsdom ni testing-library, y un render estático no alcanza lo que un `useState` hace después. Lo que se ata
+ * aquí es la CONEXIÓN —que el desplegable mueva el estado, que cada fila reciba su índice y sus manejadores, que cada id llegue al formulario que es—, leyendo el código sin
+ * comentarios; lo que sí se puede medir pintando (una fila con su tipo ya elegido, lo que «Libre» despliega) se mide en `pantallasDePaso.test.ts`.
+ *
  * Sobre los tres selectores de receta: esta tarea NO los cambia (Ruling T13A-2: ya rotulan con `rotuloDeVersion`, y `tests/recetas/rotuloDeVersion.test.ts`, del
  * PR-A, es quien lo ata), así que aquí no hay una segunda prueba que exija otra función.
  */
@@ -74,6 +79,21 @@ describe("las pantallas de paso", () => {
     expect(sinComentarios("// `pasos[${indice}][${campo}]`\nconst x = 1;")).not.toContain("pasos[${indice}]");
   });
 
+  it("PasosPlaneados entrega a cada fila lo suyo —la fila, los vocabularios, si hay varias, y los manejadores poner y quitar—: la conexión, no el estado (ronda de arreglo de T13D, hallazgo 4c)", () => {
+    const fuente = sinComentarios(leer(`${TRACE}/PasosPlaneados.tsx`));
+    // Hasta el `/>` de la llamada: un `[^>]*` se cortaría en el `>` de `filas.length > 1`.
+    const llamada = bloque(fuente, "<FilaDeLaLibre", "/>");
+    // `FilaDeLaLibre` no tiene estado propio: lo que la fila hace al cambiar un campo o al quitarse es lo que `PasosPlaneados` le pasa. Pasarle un manejador vacío
+    // (`poner={() => {}}`, `quitar={() => {}}`) deja la fila viva y muda: se ve igual, y nada del primer render lo delata.
+    for (const prop of ["fila={fila}", "opciones={opciones}", "hayVarias={filas.length > 1}", "poner={poner}", "quitar={quitar}"]) {
+      expect(llamada, `PasosPlaneados no pasa ${prop} a FilaDeLaLibre`).toContain(prop);
+    }
+    // Control del análisis: el detector ve la llamada entera aun con el `>` de la comparación, y distingue un manejador vacío de uno conectado.
+    const control = bloque('<FilaDeLaLibre key={f.clave} hayVarias={filas.length > 1} poner={() => {}} quitar={quitar} />', "<FilaDeLaLibre", "/>");
+    expect(control).toContain("quitar={quitar}");
+    expect(control).not.toContain("poner={poner}");
+  });
+
   it("AbrirProcesoForm despliega la Libre con SU elección y SU motivo, y el campo del motivo se llama como lo lee el parser", () => {
     const fuente = sinComentarios(leer(`${TRACE}/ProcesoDelLote.tsx`));
     const abrir = bloque(fuente, "export function AbrirProcesoForm(", "export function IntervencionForm(");
@@ -109,6 +129,25 @@ describe("las pantallas de paso", () => {
     // Control del análisis: el detector distingue una lista de verdad de una vacía.
     expect('<LecturasDeCierre idBase="x" lecturas={lecturas} />').toMatch(/<LecturasDeCierre[^>]*\blecturas=\{(?!\[\])/);
     expect('<LecturasDeCierre idBase="x" lecturas={[]} />').not.toMatch(/<LecturasDeCierre[^>]*\blecturas=\{(?!\[\])/);
+  });
+
+  it("las lecturas de cierre de la última bandeja llevan un id base PROPIO de cada fila (bandeja-<id>): con uno fijo, las filas repetirían ids y el for de sus etiquetas", () => {
+    const ultima = sinComentarios(bloque(leer(`${TRACE}/BandejasDelSecado.tsx`), 'name="esUltima"', "</form>"));
+    expect(ultima, "las lecturas de la última bandeja no llevan el id base de su fila").toContain(
+      "<LecturasDeCierre idBase={`bandeja-${f.id}`} lecturas={lecturasDeCierre} />",
+    );
+    // Control del análisis: el detector distingue el id de la fila de uno constante.
+    expect('<LecturasDeCierre idBase="bandeja" lecturas={lecturasDeCierre} />').not.toContain("idBase={`bandeja-${f.id}`}");
+  });
+
+  it("la ficha no pide los pasos del manejo cuando la cobertura falló: un linaje de más de 64 generaciones se dice con su texto en vez de reventar", () => {
+    const ficha = sinComentarios(leer(PAGINA_FICHA));
+    // La condición (lo que hay entre la asignación y el `?` del ternario), no cualquier mención de `errorDeCobertura` en la ficha.
+    const condicion = bloque(ficha, "const pasosDelManejo =", "?");
+    expect(condicion, "los pasos del manejo se piden aunque la cobertura haya fallado").toContain("errorDeCobertura === null");
+    // Control del análisis: el detector distingue una condición que lo lleva de una que no.
+    expect(bloque("const pasosDelManejo =\n  puedeRegistrar && activeFermentation && errorDeCobertura === null\n  ? await x : null;", "const pasosDelManejo =", "?")).toContain("errorDeCobertura === null");
+    expect(bloque("const pasosDelManejo =\n  puedeRegistrar && activeFermentation\n  ? await x : null;", "const pasosDelManejo =", "?")).not.toContain("errorDeCobertura === null");
   });
 
   it("la casilla de cierre se llama como la leen las acciones", () => {
