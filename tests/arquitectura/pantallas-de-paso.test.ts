@@ -53,6 +53,39 @@ function camposOcultos(codigo: string): { nombre: string; valor: string }[] {
 const valoresOcultos = (codigo: string, nombre: string) => camposOcultos(codigo).filter((c) => c.nombre === nombre).map((c) => c.valor);
 /** La expresión que recibe la prop `nombre={…}` en una llamada JSX, o `undefined` si no la lleva. */
 const propDe = (llamada: string, nombre: string) => new RegExp(`\\b${nombre}=\\{([^}]*)\\}`).exec(llamada)?.[1]?.trim();
+/**
+ * Las llamadas JSX a `<nombre …>` de un código (ya sin comentarios): de cada `<nombre` al `/>` —o al `>`— que cierra SU etiqueta de apertura, contando llaves, de modo que
+ * un `/>` o un `>` dentro de una expresión `{…}` (o de una cadena entre comillas) no la corta. Lanza si no hay ninguna o si una no cierra: un guardia ciego no debe pasar.
+ * (Ronda R3 de T13D: `bloque(código, "<Nombre", "/>")` se corta en el primer `/>`, aunque sea el de una prop.)
+ */
+function llamadas(codigo: string, nombre: string): string[] {
+  const encontradas: string[] = [];
+  for (const m of codigo.matchAll(new RegExp(`<${nombre}(?![\\w.:-])`, "g"))) {
+    let profundidad = 0;
+    let fin = -1;
+    for (let i = m.index!; i < codigo.length; i++) {
+      const c = codigo[i]!;
+      if (c === "{") profundidad++;
+      else if (c === "}") profundidad--;
+      else if (profundidad === 0 && (c === '"' || c === "'")) {
+        i = codigo.indexOf(c, i + 1);
+        if (i < 0) break;
+      } else if (profundidad === 0 && c === "/" && codigo[i + 1] === ">") {
+        fin = i + 2;
+        break;
+      } else if (profundidad === 0 && c === ">") {
+        fin = i + 1;
+        break;
+      }
+    }
+    if (fin < 0) throw new Error(`la etiqueta <${nombre}…> no cierra: el guardia quedó ciego`);
+    encontradas.push(codigo.slice(m.index!, fin));
+  }
+  if (encontradas.length === 0) throw new Error(`no encuentro ninguna llamada a <${nombre}: el guardia quedó ciego`);
+  return encontradas;
+}
+/** El código de `export function nombre(` hasta el `export function` siguiente (o el final del archivo): un formulario de `ProcesoDelLote.tsx` o `MeasurementForm.tsx`. */
+const delFormulario = (codigo: string, nombre: string) => bloque(codigo, `export function ${nombre}(`, "\nexport function ");
 
 const TRACE = "app/components/traceability";
 const PAGINA_FICHA = "app/lots/[id]/page.tsx";
@@ -310,6 +343,98 @@ describe("las pantallas de paso", () => {
       const medicion = sinComentarios(leer(`${TRACE}/MeasurementForm.tsx`));
       expect(valoresOcultos(medicion, "fermentationRunId"), "la medición no manda la fermentación que recibe").toEqual(["fermentationRunId"]);
       expect(valoresOcultos(medicion, "dryingRunId"), "la medición no manda el secado que recibe").toEqual(["dryingRunId"]);
+    });
+  });
+
+  describe("los ids que la R2 dejó sueltos (ronda R3 de T13D): el proceso y el lote de cada formulario de la página del proceso, el lote de cada campo oculto y los ids de la medición", () => {
+    // Ronda R3 de T13D, hallazgo 3 (la misma clase que los hallazgos 2 de la R1 y de la R2: un id oculto, o la prop que lo alimenta, cuyo valor puede ser OTRO id `string` y compila).
+    // La R2 ató los 13 sitios de ids de corrida y declaró fuera, a propósito, los de esta ronda; la re-revisión midió que `value={lotId}` donde iba `lotProcessId`,
+    // `lotProcessId={lot.id}` en la llamada, `<BandejasDelSecado lotId={activeDrying.id}` o `storageAssignmentId={lot.id}` compilan (`tsc` 0 bytes) y dejaban todo en verde.
+    // Cada sitio se ata a la variable que debe ser, leyendo el código sin comentarios. El CIERRE de la clase —que un campo nuevo sin clasificar haga caer la prueba por su nombre—
+    // es el describe de abajo («cierre de la clase»); aquí están las aserciones de cada sitio con su mensaje.
+
+    it("control del análisis: `llamadas` corta cada etiqueta en SU `/>` aunque una prop lleve otro dentro, y no confunde un componente con otro de nombre parecido", () => {
+      const codigo =
+        '<A x={<B y={1} />} loteId={lot.id} /><AB loteId={otro.id} /><A\n  loteId={uno.id}\n  filas={filas.map((f) => ({ ...f, d: f.desde > 0 ? 1 : 2 }))}\n  etiqueta="a>b"\n  procesoId={abierto.id}\n/>';
+      const encontradas = llamadas(codigo, "A");
+      // Dos llamadas a «A» (la segunda repartida en varias líneas) y ninguna a «AB».
+      expect(encontradas).toHaveLength(2);
+      // La primera NO se corta en el `/>` de la prop `x`: llega a su propio cierre y lleva su `loteId`.
+      expect(propDe(encontradas[0]!, "loteId")).toBe("lot.id");
+      // La segunda lleva el `>` de una expresión y el de una cadena sin cortarse, y llega a su última prop.
+      expect(propDe(encontradas[1]!, "loteId")).toBe("uno.id");
+      expect(propDe(encontradas[1]!, "procesoId")).toBe("abierto.id");
+      // Sin ninguna llamada, o con una etiqueta que no cierra, lanza (un guardia ciego no pasa).
+      expect(() => llamadas(codigo, "NoExiste")).toThrow(/ciego/);
+      expect(() => llamadas("<A x={1}", "A")).toThrow(/ciego/);
+    });
+
+    it("ProcesoDelLote.tsx: cada formulario del proceso manda el proceso (lotProcessId) y el lote (lotId) que recibe, y el de abrir y el de devolver a secado mandan el lote", () => {
+      const proceso = sinComentarios(leer(`${TRACE}/ProcesoDelLote.tsx`));
+      for (const formulario of ["IntervencionForm", "CerrarProcesoForm", "CambiarObjetivoForm", "CambiarIntencionForm"]) {
+        const codigo = delFormulario(proceso, formulario);
+        expect(valoresOcultos(codigo, "lotProcessId"), `${formulario} no manda el proceso que recibe`).toEqual(["lotProcessId"]);
+        expect(valoresOcultos(codigo, "lotId"), `${formulario} no manda el lote que recibe`).toEqual(["lotId"]);
+      }
+      for (const formulario of ["AbrirProcesoForm", "DevolverASecadoForm"]) {
+        const codigo = delFormulario(proceso, formulario);
+        expect(valoresOcultos(codigo, "lotId"), `${formulario} no manda el lote que recibe`).toEqual(["lotId"]);
+        expect(valoresOcultos(codigo, "lotProcessId"), `${formulario} manda un proceso que no recibe`).toEqual([]);
+      }
+    });
+
+    it("la página del proceso: cada formulario recibe el proceso ABIERTO (abierto.id) y el lote de la página (lot.id)", () => {
+      const pagina = sinComentarios(leer(PAGINA_PROCESO));
+      for (const formulario of ["IntervencionForm", "CerrarProcesoForm", "CambiarObjetivoForm", "CambiarIntencionForm"]) {
+        const [llamada, ...otras] = llamadas(pagina, formulario);
+        expect(otras, `${formulario} se llama más de una vez`).toEqual([]);
+        expect(propDe(llamada!, "lotProcessId"), `${formulario} no recibe el proceso abierto`).toBe("abierto.id");
+        expect(propDe(llamada!, "lotId"), `${formulario} no recibe el lote de la página`).toBe("lot.id");
+      }
+      for (const formulario of ["AbrirProcesoForm", "DevolverASecadoForm"]) {
+        const [llamada, ...otras] = llamadas(pagina, formulario);
+        expect(otras, `${formulario} se llama más de una vez`).toEqual([]);
+        expect(propDe(llamada!, "lotId"), `${formulario} no recibe el lote de la página`).toBe("lot.id");
+      }
+    });
+
+    it("la ficha: las bandejas y la medición reciben el lote (lot.id), y la medición el almacenamiento ACTUAL (currentStorage)", () => {
+      const ficha = sinComentarios(leer(PAGINA_FICHA));
+      const [bandejas] = llamadas(ficha, "BandejasDelSecado");
+      expect(propDe(bandejas!, "lotId"), "las bandejas no reciben el lote de la ficha").toBe("lot.id");
+      const [medicion] = llamadas(ficha, "MeasurementForm");
+      expect(propDe(medicion!, "lotId"), "la medición no recibe el lote de la ficha").toBe("lot.id");
+      expect(propDe(medicion!, "storageAssignmentId"), "la medición no recibe el almacenamiento actual del lote").toBe("currentStorage?.id ?? null");
+    });
+
+    it("los campos ocultos lotId llevan el lote y no el id de una corrida: la ficha (el giro y el fin del secado), las bandejas (bajar, la última, mover y cargar), los dos formularios de la fermentación y la medición", () => {
+      const ficha = sinComentarios(leer(PAGINA_FICHA));
+      expect(valoresOcultos(bloque(ficha, "<form action={recordDryingTurnFormAction}", "</form>"), "lotId"), "el giro del secado no manda el lote").toEqual(["lot.id"]);
+      expect(valoresOcultos(bloque(ficha, "<form action={endDryingFormAction}", "</form>"), "lotId"), "terminar el secado no manda el lote").toEqual(["lot.id"]);
+      const bandejas = sinComentarios(leer(`${TRACE}/BandejasDelSecado.tsx`));
+      const formulariosDeBandejas: Record<string, string> = {
+        "bajar una bandeja": bloque(bandejas, '<form action={accionBajar} style={{ display: "inline" }}>', "</form>"),
+        "bajar la última": bloque(bandejas, '<form action={accionBajar} className="nn-form"', "</form>"),
+        mover: bloque(bandejas, "<form action={accionMover}", "</form>"),
+        cargar: bloque(bandejas, "<form action={accionCargar}", "</form>"),
+      };
+      for (const [cual, codigo] of Object.entries(formulariosDeBandejas)) {
+        expect(valoresOcultos(codigo, "lotId"), `${cual} no manda el lote que recibe el componente`).toEqual(["lotId"]);
+      }
+      for (const archivo of ["ManejoDeFermentacionForm.tsx", "TerminarFermentacionForm.tsx", "MeasurementForm.tsx"]) {
+        expect(valoresOcultos(sinComentarios(leer(`${TRACE}/${archivo}`)), "lotId"), `${archivo} no manda el lote que recibe`).toEqual(["lotId"]);
+      }
+    });
+
+    it("MeasurementForm: el almacenamiento, la inspección de la pasada, el instrumento y su modo llevan cada uno SU variable, y no la de otro", () => {
+      // `storageAssignmentId` es una prop (la alimenta la ficha, atada arriba); los otros tres son el estado del formulario (`instrumentId` y `modoId` salen de un
+      // `<select>` y de las props `instrumentoInicial`/`modoInicial`; `inspeccionDeLaPasada` de otro `<select>` o de lo que devuelve la acción). Cruzarlos compila —todos
+      // son `string`— y el servidor recibiría el id de un instrumento como el de un modo, o el de una zona como el de la inspección.
+      const medicion = sinComentarios(leer(`${TRACE}/MeasurementForm.tsx`));
+      expect(valoresOcultos(medicion, "storageAssignmentId"), "la medición no manda el almacenamiento que recibe").toEqual(["storageAssignmentId"]);
+      expect(valoresOcultos(medicion, "samplingEventId"), "la medición no manda la inspección de la pasada").toEqual(["inspeccionDeLaPasada"]);
+      expect(valoresOcultos(medicion, "instrumentId"), "la medición no manda el instrumento elegido").toEqual(["instrumentId"]);
+      expect(valoresOcultos(medicion, "instrumentModeId"), "la medición no manda el modo elegido").toEqual(["modoId"]);
     });
   });
 
