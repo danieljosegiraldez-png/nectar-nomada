@@ -54,16 +54,18 @@ const valoresOcultos = (codigo: string, nombre: string) => camposOcultos(codigo)
 /** La expresión que recibe la prop `nombre={…}` en una llamada JSX, o `undefined` si no la lleva. */
 const propDe = (llamada: string, nombre: string) => new RegExp(`\\b${nombre}=\\{([^}]*)\\}`).exec(llamada)?.[1]?.trim();
 /**
- * Las llamadas JSX a `<nombre …>` de un código (ya sin comentarios): de cada `<nombre` al `/>` —o al `>`— que cierra SU etiqueta de apertura, contando llaves, de modo que
- * un `/>` o un `>` dentro de una expresión `{…}` (o de una cadena entre comillas) no la corta. Lanza si no hay ninguna o si una no cierra: un guardia ciego no debe pasar.
- * (Ronda R3 de T13D: `bloque(código, "<Nombre", "/>")` se corta en el primer `/>`, aunque sea el de una prop.)
+ * Las etiquetas JSX `<nombre …>` de un código (ya sin comentarios), cada una con el índice donde empieza: de su `<nombre` al `/>` —o al `>`— que cierra SU apertura, contando llaves y
+ * comillas, de modo que un `/>` o un `>` dentro de una expresión `{…}` (o de una cadena entre comillas) no la corta. `[]` si no hay ninguna. Una etiqueta que está ENTERA dentro de una
+ * cadena de JS (`'<input … />'`, o con acento grave) es texto y no una etiqueta: no cuenta. Es la regla estrecha a propósito —la comilla pegada al `<` y la misma pegada al cierre—,
+ * porque una más ancha podría tomar un apóstrofo de prosa por una cadena y dejar el guardia ciego; lo que no encaja se cuenta (la orilla segura).
  */
-function llamadas(codigo: string, nombre: string): string[] {
-  const encontradas: string[] = [];
+function etiquetas(codigo: string, nombre: string): { texto: string; indice: number }[] {
+  const encontradas: { texto: string; indice: number }[] = [];
   for (const m of codigo.matchAll(new RegExp(`<${nombre}(?![\\w.:-])`, "g"))) {
+    const inicio = m.index!;
     let profundidad = 0;
     let fin = -1;
-    for (let i = m.index!; i < codigo.length; i++) {
+    for (let i = inicio; i < codigo.length; i++) {
       const c = codigo[i]!;
       if (c === "{") profundidad++;
       else if (c === "}") profundidad--;
@@ -79,10 +81,126 @@ function llamadas(codigo: string, nombre: string): string[] {
       }
     }
     if (fin < 0) throw new Error(`la etiqueta <${nombre}…> no cierra: el guardia quedó ciego`);
-    encontradas.push(codigo.slice(m.index!, fin));
+    const antes = codigo[inicio - 1];
+    if ((antes === "'" || antes === "`") && codigo[fin] === antes) continue;
+    encontradas.push({ texto: codigo.slice(inicio, fin), indice: inicio });
   }
+  return encontradas;
+}
+/** Las llamadas JSX a `<nombre …>`; lanza si no hay ninguna: un guardia ciego no debe pasar. */
+function llamadas(codigo: string, nombre: string): string[] {
+  const encontradas = etiquetas(codigo, nombre).map((e) => e.texto);
   if (encontradas.length === 0) throw new Error(`no encuentro ninguna llamada a <${nombre}: el guardia quedó ciego`);
   return encontradas;
+}
+
+/** El índice de la `}` que cierra la `{` de la posición `abre`. */
+function cierreDeLlave(texto: string, abre: number): number {
+  let profundidad = 0;
+  for (let i = abre; i < texto.length; i++) {
+    if (texto[i] === "{") profundidad++;
+    else if (texto[i] === "}" && --profundidad === 0) return i;
+  }
+  throw new Error("una llave no cierra: el guardia quedó ciego");
+}
+type Atributo = { nombre: string; valor: string; literal: boolean };
+/** ¿Es el valor un literal (cadena, número, booleano, null)? Lo que no lo es es una expresión: una variable, un acceso, una llamada. */
+const esLiteral = (valor: string) => /^(?:"[^"]*"|'[^']*'|`[^`$]*`|-?\d+(?:\.\d+)?|true|false|null|undefined)$/.test(valor);
+const sinComillas = (valor: string) => valor.replace(/^(["'`])(.*)\1$/s, (_todo, _comilla: string, texto: string) => texto);
+/**
+ * Los atributos de PRIMER nivel de una etiqueta de apertura: `nombre`, el `valor` (lo de dentro de `{…}` o lo de las comillas) y si es `literal`. Un atributo sin valor (`required`) es
+ * `true` literal; un `{...resto}` es un atributo llamado `...`. Lanza ante lo que no entiende: un guardia ciego no debe pasar.
+ */
+function atributos(etiqueta: string): Atributo[] {
+  const salida: Atributo[] = [];
+  let i = etiqueta.search(/\s/); // tras el nombre de la etiqueta
+  if (i < 0) return salida;
+  while (i < etiqueta.length) {
+    while (i < etiqueta.length && /\s/.test(etiqueta[i]!)) i++;
+    const resto = etiqueta.slice(i);
+    if (resto === "" || resto.startsWith(">") || resto.startsWith("/>")) break;
+    if (resto.startsWith("{")) {
+      const fin = cierreDeLlave(etiqueta, i);
+      salida.push({ nombre: "...", valor: etiqueta.slice(i + 1, fin).trim().replace(/^\.\.\./, ""), literal: false });
+      i = fin + 1;
+      continue;
+    }
+    const nombre = /^[\w:-]+/.exec(resto)?.[0];
+    if (nombre === undefined) throw new Error(`no entiendo el atributo «${resto.slice(0, 30)}»: el guardia quedó ciego`);
+    i += nombre.length;
+    if (etiqueta[i] !== "=") {
+      salida.push({ nombre, valor: "true", literal: true });
+      continue;
+    }
+    i += 1;
+    const c = etiqueta[i];
+    if (c === "{") {
+      const fin = cierreDeLlave(etiqueta, i);
+      const valor = etiqueta.slice(i + 1, fin).trim();
+      salida.push({ nombre, valor, literal: esLiteral(valor) });
+      i = fin + 1;
+    } else if (c === '"' || c === "'") {
+      const fin = etiqueta.indexOf(c, i + 1);
+      if (fin < 0) throw new Error(`una cadena no cierra en «${resto.slice(0, 30)}»: el guardia quedó ciego`);
+      salida.push({ nombre, valor: etiqueta.slice(i + 1, fin), literal: true });
+      i = fin + 1;
+    } else {
+      throw new Error(`no entiendo el valor del atributo «${nombre}»: el guardia quedó ciego`);
+    }
+  }
+  return salida;
+}
+
+/** Lo que el análisis halla: la expresión (o el literal) que lleva el campo o la prop, y si es un literal. */
+type Hallado = { valor: string; literal: boolean };
+/** Todos los `<input type="hidden">` de un código, en orden: su `name` (o `null` si no es una cadena literal o hay un `{...resto}`), su `value`, el contenedor (la función de primer nivel que lo contiene) y su número de aparición entre los del mismo nombre de ese contenedor. */
+function ocultosDe(codigo: string): (Hallado & { nombre: string | null; contenedor: string; n: number })[] {
+  const funciones = [...codigo.matchAll(/^(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s+(\w+)/gm)].map((m) => ({ nombre: m[1]!, indice: m.index! }));
+  const vistos = new Map<string, number>();
+  const hallados: (Hallado & { nombre: string | null; contenedor: string; n: number })[] = [];
+  for (const { texto, indice } of etiquetas(codigo, "input")) {
+    const a = atributos(texto);
+    const tipo = a.find((x) => x.nombre === "type");
+    if (tipo === undefined || sinComillas(tipo.valor) !== "hidden") continue;
+    const nombreAttr = a.find((x) => x.nombre === "name");
+    const nombre = nombreAttr !== undefined && nombreAttr.literal && !a.some((x) => x.nombre === "...") ? sinComillas(nombreAttr.valor) : null;
+    const valorAttr = a.find((x) => x.nombre === "value");
+    const contenedor = funciones.filter((f) => f.indice <= indice).at(-1)?.nombre ?? "(fuera de toda función)";
+    const clave = `${contenedor}\u0000${nombre ?? ""}`;
+    const n = (vistos.get(clave) ?? 0) + 1;
+    vistos.set(clave, n);
+    hallados.push({ nombre, valor: valorAttr?.valor ?? "(sin value)", literal: valorAttr?.literal ?? true, contenedor, n });
+  }
+  return hallados;
+}
+const TERMINA_EN_ID = /Id$/;
+/**
+ * Lo que la clase llama «un id oculto» en un código (ya sin comentarios): cada `<input type="hidden">` cuyo `name` termina en `Id` (o no se puede leer: no se sabe que NO lo sea) y cada
+ * prop `…Id` —o `{...resto}`— de una llamada a uno de `componentes`. La clave dice dónde está: `Contenedor › oculto nombre #n` y `<Componente>#k › prop` (la `k`-ésima llamada).
+ */
+function descubrir(codigo: string, componentes: readonly string[]): Map<string, Hallado> {
+  const hallados = new Map<string, Hallado>();
+  for (const o of ocultosDe(codigo)) {
+    if (o.nombre !== null && !TERMINA_EN_ID.test(o.nombre)) continue;
+    hallados.set(`${o.contenedor} › oculto ${o.nombre ?? "SIN NOMBRE LITERAL"} #${o.n}`, { valor: o.valor, literal: o.literal });
+  }
+  for (const componente of componentes) {
+    etiquetas(codigo, componente).forEach(({ texto }, k) => {
+      for (const a of atributos(texto)) {
+        if (a.nombre === "..." || TERMINA_EN_ID.test(a.nombre)) hallados.set(`<${componente}>#${k + 1} › ${a.nombre}`, { valor: a.valor, literal: a.literal });
+      }
+    });
+  }
+  return hallados;
+}
+/** Qué hay de mal entre lo hallado y lo que se declaró: sin clasificar (ni en la tabla ni en las exclusiones), filas de campos que ya no existen, filas con otra variable, y filas en las dos listas. */
+function clasificar(hallados: ReadonlyMap<string, Hallado>, tabla: ReadonlyMap<string, string>, exclusiones: ReadonlyMap<string, string>) {
+  return {
+    sinClasificar: [...hallados.keys()].filter((k) => !tabla.has(k) && !exclusiones.has(k)),
+    huerfanas: [...tabla.keys(), ...exclusiones.keys()].filter((k) => !hallados.has(k)),
+    distintas: [...tabla].filter(([k, esperado]) => hallados.has(k) && hallados.get(k)!.valor !== esperado).map(([k, esperado]) => `${k}: lleva «${hallados.get(k)!.valor}» y debería llevar «${esperado}»`),
+    enLasDos: [...tabla.keys()].filter((k) => exclusiones.has(k)),
+  };
 }
 /** El código de `export function nombre(` hasta el `export function` siguiente (o el final del archivo): un formulario de `ProcesoDelLote.tsx` o `MeasurementForm.tsx`. */
 const delFormulario = (codigo: string, nombre: string) => bloque(codigo, `export function ${nombre}(`, "\nexport function ");
@@ -435,6 +553,247 @@ describe("las pantallas de paso", () => {
       expect(valoresOcultos(medicion, "samplingEventId"), "la medición no manda la inspección de la pasada").toEqual(["inspeccionDeLaPasada"]);
       expect(valoresOcultos(medicion, "instrumentId"), "la medición no manda el instrumento elegido").toEqual(["instrumentId"]);
       expect(valoresOcultos(medicion, "instrumentModeId"), "la medición no manda el modo elegido").toEqual(["modoId"]);
+    });
+  });
+
+  describe("cierre de la clase (ronda R3 de T13D): cada campo oculto …Id y cada prop …Id que las pantallas pasan a un formulario está en la TABLA —con la variable que debe llevar— o en las EXCLUSIONES —con su razón—", () => {
+    // **Por qué existe.** La R2 ató 13 sitios de ids ocultos de corrida y la re-revisión encontró OTROS de la misma clase que había dejado fuera por decisión, no por defecto: cada
+    // ronda destapaba los siguientes. La regla de la casa pide cerrar la clase por construcción —«un guardia de clase DESCUBRE sus archivos, no los enumera»— y no atar de uno en uno otra
+    // vez. La clase: un id oculto —un `<input type="hidden" name="…Id">`, o la prop `…Id={…}` que una página o la ficha pasa a un formulario— cuyo valor puede ser OTRO id `string`: compila, y
+    // el servicio recibiría el id de un lote como el de un proceso, o el de una corrida como el de un lote. Aquí el análisis DESCUBRE todos y exige que cada uno esté clasificado: un campo
+    // nuevo sin clasificar, o una fila de la tabla de un campo que ya no está, hace caer la prueba por su nombre.
+    //
+    // **Qué mide, con números medidos con `grep` (y su control).** Archivos cubiertos: la ficha del lote y la página del proceso, y los cinco componentes que PR-B toca y que escriben
+    // o reciben esos ids (`BandejasDelSecado`, `ManejoDeFermentacionForm`, `TerminarFermentacionForm`, `MeasurementForm`, `ProcesoDelLote`). Campos ocultos: `grep -c 'type="hidden"'`
+    // da 4 (ficha) + 0 (proceso) + 9 + 2 + 2 + 12 + 10 = 39, y el extractor halla los mismos 39; de ellos 33 terminan en `Id` (ficha 4, bandejas 8, manejo 2, terminar 2, medición 7,
+    // proceso 10) y 6 no (`claveDeEnvio`, `esUltima`, `provenanceClass`, `variable`, `materialState`, `unit`: ver más abajo). Props `…Id`: las de las llamadas a los componentes
+    // exportados por esos cinco archivos —11 en la ficha (manejo 2, terminar 2, bandejas 2, medición 5) y 10 en la página del proceso (intervención 2, cerrar 2, cambiar intención 2,
+    // cambiar objetivo 2, devolver 1, abrir 1)—, 21 en total. Descubiertos 54; en la TABLA 53; en las EXCLUSIONES 1 (`selfPersonId` de la medición: preselecciona la opción de un
+    // `<select>` que el operario ve y cambia, no viaja oculto). Control de los números: el mismo `grep` sobre `BandejasDelSecado.tsx`, con sus 9 a la vista, da 9; y de las 36 líneas de
+    // la ficha con una prop `…Id={`, 9 (las 11 props) son llamadas a los cuatro componentes de arriba y 27 son de formularios que PR-B no toca (`PhotoUploadForm`, …), que quedan fuera; en la
+    // página del proceso son 8 líneas y todas son de sus seis formularios (las 10 props).
+    //
+    // **Fuera de alcance, dicho.** Los demás archivos de `app/` que PR-B no toca (hay unos 320 `type="hidden"` en todo `app/`; ver el hallazgo de la R2) no se barren aquí, ni las props
+    // de la ficha a formularios que PR-B no toca (`PhotoUploadForm`, `ProcesarMielForm`, …). **Su límite:** el análisis lee el código sin comentarios y ve los `<input type="hidden">`
+    // escritos en esos siete archivos; el que pinte OTRO componente (`<TimezoneOffsetField />`) no lo ve, y una etiqueta metida en una cadena de JS junto a más texto la cuenta (la orilla
+    // segura: sólo se descarta la que ocupa la cadena entera); lo que no entiende (`name={…}`, `{...resto}`, una llave sin cerrar) lo cuenta como no clasificado o lanza, nunca lo calla.
+    // Un componente nuevo con `…Id` en un archivo que PR-B no toca no entra solo: se añade su archivo a `ARCHIVOS_DE_COMPONENTES`.
+
+    const ARCHIVOS_DE_COMPONENTES = ["BandejasDelSecado.tsx", "ManejoDeFermentacionForm.tsx", "TerminarFermentacionForm.tsx", "MeasurementForm.tsx", "ProcesoDelLote.tsx"].map((f) => `${TRACE}/${f}`);
+    const ARCHIVOS_CUBIERTOS = [PAGINA_FICHA, PAGINA_PROCESO, ...ARCHIVOS_DE_COMPONENTES];
+    /** Los componentes que esos cinco archivos exportan: sus llamadas, en cualquiera de los siete archivos, son «un formulario» para la clase. */
+    const componentesExportados = (codigo: string) => [...codigo.matchAll(/^export (?:async )?function (\w+)\(/gm)].map((m) => m[1]!);
+
+    /** Para cada campo hallado: la variable que debe llevar. La clave es `archivo › lo que `descubrir` dice`. */
+    const TABLA_POR_ARCHIVO: Record<string, Record<string, string>> = {
+      [PAGINA_FICHA]: {
+        "LotDetailPage › oculto lotId #1": "lot.id", // el giro del secado
+        "LotDetailPage › oculto dryingRunId #1": "activeDrying.id",
+        "LotDetailPage › oculto lotId #2": "lot.id", // terminar el secado
+        "LotDetailPage › oculto dryingRunId #2": "activeDrying.id",
+        "<ManejoDeFermentacionForm>#1 › lotId": "lot.id",
+        "<ManejoDeFermentacionForm>#1 › fermentationRunId": "activeFermentation.id",
+        "<TerminarFermentacionForm>#1 › lotId": "lot.id",
+        "<TerminarFermentacionForm>#1 › fermentationRunId": "activeFermentation.id",
+        "<BandejasDelSecado>#1 › lotId": "lot.id",
+        "<BandejasDelSecado>#1 › dryingRunId": "activeDrying.id",
+        "<MeasurementForm>#1 › lotId": "lot.id",
+        "<MeasurementForm>#1 › fermentationRunId": "activeFermentation?.id ?? null",
+        "<MeasurementForm>#1 › dryingRunId": "activeDrying?.id ?? null",
+        "<MeasurementForm>#1 › storageAssignmentId": "currentStorage?.id ?? null",
+      },
+      [PAGINA_PROCESO]: {
+        "<IntervencionForm>#1 › lotProcessId": "abierto.id",
+        "<IntervencionForm>#1 › lotId": "lot.id",
+        "<CerrarProcesoForm>#1 › lotProcessId": "abierto.id",
+        "<CerrarProcesoForm>#1 › lotId": "lot.id",
+        "<CambiarIntencionForm>#1 › lotProcessId": "abierto.id",
+        "<CambiarIntencionForm>#1 › lotId": "lot.id",
+        "<CambiarObjetivoForm>#1 › lotProcessId": "abierto.id",
+        "<CambiarObjetivoForm>#1 › lotId": "lot.id",
+        "<DevolverASecadoForm>#1 › lotId": "lot.id",
+        "<AbrirProcesoForm>#1 › lotId": "lot.id",
+      },
+      [`${TRACE}/BandejasDelSecado.tsx`]: {
+        "BandejasDelSecado › oculto lotId #1": "lotId", // bajar una bandeja
+        "BandejasDelSecado › oculto dryingRunTrayId #1": "f.id",
+        "BandejasDelSecado › oculto lotId #2": "lotId", // bajar la última
+        "BandejasDelSecado › oculto dryingRunTrayId #2": "f.id",
+        "BandejasDelSecado › oculto lotId #3": "lotId", // mover
+        "BandejasDelSecado › oculto equipmentId #1": "f.equipmentId",
+        "BandejasDelSecado › oculto lotId #4": "lotId", // cargar
+        "BandejasDelSecado › oculto dryingRunId #1": "dryingRunId",
+      },
+      [`${TRACE}/ManejoDeFermentacionForm.tsx`]: {
+        "ManejoDeFermentacionForm › oculto lotId #1": "lotId",
+        "ManejoDeFermentacionForm › oculto fermentationRunId #1": "fermentationRunId",
+      },
+      [`${TRACE}/TerminarFermentacionForm.tsx`]: {
+        "TerminarFermentacionForm › oculto lotId #1": "lotId",
+        "TerminarFermentacionForm › oculto fermentationRunId #1": "fermentationRunId",
+      },
+      [`${TRACE}/MeasurementForm.tsx`]: {
+        "MeasurementForm › oculto lotId #1": "lotId",
+        "MeasurementForm › oculto fermentationRunId #1": "fermentationRunId",
+        "MeasurementForm › oculto dryingRunId #1": "dryingRunId",
+        "MeasurementForm › oculto storageAssignmentId #1": "storageAssignmentId",
+        "MeasurementForm › oculto samplingEventId #1": "inspeccionDeLaPasada", // estado del formulario: el `<select>` de la inspección o lo que devolvió la acción
+        "MeasurementForm › oculto instrumentId #1": "instrumentId", // estado del formulario: el `<select>` del instrumento
+        "MeasurementForm › oculto instrumentModeId #1": "modoId", // estado del formulario: el `<select>` del modo
+      },
+      [`${TRACE}/ProcesoDelLote.tsx`]: {
+        "AbrirProcesoForm › oculto lotId #1": "lotId",
+        "IntervencionForm › oculto lotProcessId #1": "lotProcessId",
+        "IntervencionForm › oculto lotId #1": "lotId",
+        "CerrarProcesoForm › oculto lotProcessId #1": "lotProcessId",
+        "CerrarProcesoForm › oculto lotId #1": "lotId",
+        "CambiarObjetivoForm › oculto lotProcessId #1": "lotProcessId",
+        "CambiarObjetivoForm › oculto lotId #1": "lotId",
+        "CambiarIntencionForm › oculto lotProcessId #1": "lotProcessId",
+        "CambiarIntencionForm › oculto lotId #1": "lotId",
+        "DevolverASecadoForm › oculto lotId #1": "lotId",
+      },
+    };
+    /** Lo que se descubre y NO es un id oculto de valor variable que haya que atar, con su razón. */
+    const EXCLUSIONES_POR_ARCHIVO: Record<string, Record<string, string>> = {
+      [PAGINA_FICHA]: {
+        "<MeasurementForm>#1 › selfPersonId": "preselecciona la opción de un <select> de personas (OpcionesDePersona) que el operario ve y puede cambiar: no viaja oculto, y una persona de más no es el id de un registro de la medición",
+      },
+    };
+    /** Los ocultos cuyo nombre NO termina en `Id`, con su razón: ninguno lleva el id de un registro. */
+    const OCULTOS_QUE_NO_SON_UN_ID: Record<string, string> = {
+      claveDeEnvio: "la clave de idempotencia del envío, no el id de un registro",
+      esUltima: "una bandera literal «1»",
+      provenanceClass: "el literal «measured_fact»",
+      variable: "el valor de un enumerado de la medición",
+      materialState: "el valor de un enumerado de la medición",
+      unit: "el valor de un enumerado de la medición",
+    };
+    const aplanar = (porArchivo: Record<string, Record<string, string>>) => new Map(Object.entries(porArchivo).flatMap(([archivo, filas]) => Object.entries(filas).map(([clave, v]) => [`${archivo} › ${clave}`, v] as const)));
+    const TABLA = aplanar(TABLA_POR_ARCHIVO);
+    const EXCLUSIONES = aplanar(EXCLUSIONES_POR_ARCHIVO);
+    const codigoDe = (archivo: string) => sinComentarios(leer(archivo));
+    /** Todo lo que el análisis descubre en los siete archivos, con el archivo delante de la clave. */
+    function descubiertosEnLosArchivosCubiertos() {
+      const componentes = ARCHIVOS_DE_COMPONENTES.flatMap((a) => componentesExportados(codigoDe(a)));
+      const hallados = new Map<string, Hallado>();
+      for (const archivo of ARCHIVOS_CUBIERTOS) for (const [clave, h] of descubrir(codigoDe(archivo), componentes)) hallados.set(`${archivo} › ${clave}`, h);
+      return { componentes, hallados };
+    }
+
+    it("control del análisis: halla un campo oculto …Id nuevo y lo da por sin clasificar, lee un id cruzado COMO cruzado, y no cuenta lo comentado, lo que no está oculto ni lo que no es un id", () => {
+      const falso = [
+        "export function Falso({ lotId, otroId }: Props) {",
+        "  return (",
+        "    <form>",
+        '      <input type="hidden" name="lotId" value={lotId} />',
+        '      <input type="hidden" name="otroId" value={otroId} />',
+        '      {/* <input type="hidden" name="comentadoId" value={x} /> */}',
+        '      <input type="text" name="visibleId" value={x} />',
+        '      <input type="hidden" name="bandera" value="1" />',
+        '      <input type="hidden" name="fijoId" value="abc" />',
+        '      <input type="hidden" {...campo} />',
+        '      <input type="hidden" name={nombre} value={y} />',
+        "      <Sub unId={y} otra=\"z\" fijaId=\"abc\" {...resto} />",
+        '      <Sub unId={w} />',
+        "      <Otro conId={q} />",
+        "    </form>",
+        "  );",
+        "}",
+        "const ejemplo = '<input type=\"hidden\" name=\"enCadenaId\" value={z} />';",
+      ].join("\n");
+      const hallados = descubrir(sinComentarios(falso), ["Sub"]);
+      // Lo que ve: los dos ocultos …Id y el de valor literal, los dos que no se pueden leer, y las props …Id (y el «...») de las dos llamadas a «Sub».
+      expect([...hallados.keys()]).toEqual([
+        "Falso › oculto lotId #1",
+        "Falso › oculto otroId #1",
+        "Falso › oculto fijoId #1",
+        "Falso › oculto SIN NOMBRE LITERAL #1",
+        "Falso › oculto SIN NOMBRE LITERAL #2",
+        "<Sub>#1 › unId",
+        "<Sub>#1 › fijaId",
+        "<Sub>#1 › ...",
+        "<Sub>#2 › unId",
+      ]);
+      // No cuenta: el comentado, el que no está oculto, el que no termina en Id (`bandera`), la etiqueta que es sólo una cadena de JS, ni la prop de un componente que no es de los cubiertos.
+      for (const ajeno of ["comentadoId", "visibleId", "bandera", "enCadenaId", "conId"]) expect([...hallados.keys()].join("|"), ajeno).not.toContain(ajeno);
+      // Un id cruzado se LEE como cruzado, y un literal como literal.
+      expect(hallados.get("Falso › oculto otroId #1")).toEqual({ valor: "otroId", literal: false });
+      expect(hallados.get("Falso › oculto fijoId #1")).toEqual({ valor: "abc", literal: true });
+      // El control que tiene que salir distinto: con la tabla que sólo conoce «lotId», lo demás cuenta como NO clasificado (el campo extra, el de valor literal, los que no se leen, las props).
+      const tabla = new Map([["Falso › oculto lotId #1", "lotId"]]);
+      const sola = clasificar(hallados, tabla, new Map());
+      expect(sola.sinClasificar).toEqual([
+        "Falso › oculto otroId #1",
+        "Falso › oculto fijoId #1",
+        "Falso › oculto SIN NOMBRE LITERAL #1",
+        "Falso › oculto SIN NOMBRE LITERAL #2",
+        "<Sub>#1 › unId",
+        "<Sub>#1 › fijaId",
+        "<Sub>#1 › ...",
+        "<Sub>#2 › unId",
+      ]);
+      expect(sola.huerfanas).toEqual([]);
+      // Con el campo en la tabla y el literal en las exclusiones, ese par deja de contar; una fila de un campo que no existe cuenta como huérfana; una con otra variable, como distinta.
+      const mas = clasificar(hallados, new Map([...tabla, ["Falso › oculto otroId #1", "otroId"], ["Falso › oculto desaparecidoId #1", "x"]]), new Map([["Falso › oculto fijoId #1", "literal"]]));
+      expect(mas.sinClasificar).not.toContain("Falso › oculto otroId #1");
+      expect(mas.sinClasificar).not.toContain("Falso › oculto fijoId #1");
+      expect(mas.huerfanas).toEqual(["Falso › oculto desaparecidoId #1"]);
+      expect(mas.distintas).toEqual([]);
+      expect(clasificar(hallados, new Map([["Falso › oculto lotId #1", "lot.id"]]), new Map()).distintas).toEqual(["Falso › oculto lotId #1: lleva «lotId» y debería llevar «lot.id»"]);
+      expect(clasificar(hallados, tabla, new Map([["Falso › oculto lotId #1", "x"]])).enLasDos).toEqual(["Falso › oculto lotId #1"]);
+      // `atributos` lee las expresiones con llaves y las cadenas con `>` sin cortarse, y lanza ante lo que no entiende.
+      expect(atributos('<A a={f({ b: 1 })} t="x>y" lleno {...r} />').map((x) => [x.nombre, x.valor, x.literal])).toEqual([["a", "f({ b: 1 })", false], ["t", "x>y", true], ["lleno", "true", true], ["...", "r", false]]);
+      expect(() => atributos("<A a={1 />")).toThrow(/ciego/);
+    });
+
+    it("ningún campo oculto …Id ni prop …Id de un formulario queda sin clasificar: cada uno está en la TABLA o en las EXCLUSIONES", () => {
+      const { componentes, hallados } = descubiertosEnLosArchivosCubiertos();
+      // Control: el análisis vio los formularios (los componentes de los cinco archivos) y vio campos. Sin esto, «ninguno sin clasificar» se lee igual que «no miré».
+      expect(componentes.length, "el análisis no halló los componentes exportados").toBeGreaterThanOrEqual(11);
+      expect(hallados.size, "el análisis no halló campos").toBeGreaterThan(0);
+      expect(clasificar(hallados, TABLA, EXCLUSIONES).sinClasificar, "campos …Id sin clasificar: añádelos a la TABLA con la variable que deben llevar, o a las EXCLUSIONES con su razón").toEqual([]);
+    });
+
+    it("ninguna fila de la tabla ni de las exclusiones habla de un campo que ya no existe, y ninguna está en las dos listas", () => {
+      const { hallados } = descubiertosEnLosArchivosCubiertos();
+      const c = clasificar(hallados, TABLA, EXCLUSIONES);
+      expect(c.huerfanas, "filas de campos que ya no están en el código").toEqual([]);
+      expect(c.enLasDos, "filas en la tabla y en las exclusiones a la vez").toEqual([]);
+    });
+
+    it("cada fila de la TABLA lleva la variable que debe ser: el id del lote, de la corrida, del proceso, de la bandeja o del equipo de SU formulario, y no el de otro", () => {
+      const { hallados } = descubiertosEnLosArchivosCubiertos();
+      // Control: la tabla se comparó con algo (si no, «ninguna distinta» sería una lista vacía de comparar nada).
+      expect([...TABLA.keys()].filter((k) => hallados.has(k)).length).toBe(TABLA.size);
+      expect(clasificar(hallados, TABLA, EXCLUSIONES).distintas, "campos que llevan otra variable que la de la tabla").toEqual([]);
+    });
+
+    it("los campos ocultos cuyo nombre NO termina en Id son exactamente los que se leyeron: ninguno es un id con otro nombre", () => {
+      const noId = new Set<string>();
+      for (const archivo of ARCHIVOS_CUBIERTOS) for (const o of ocultosDe(codigoDe(archivo))) if (o.nombre !== null && !TERMINA_EN_ID.test(o.nombre)) noId.add(o.nombre);
+      expect([...noId].sort(), "un campo oculto nuevo cuyo nombre no termina en Id: ¿lleva el id de un registro?").toEqual(Object.keys(OCULTOS_QUE_NO_SON_UN_ID).sort());
+    });
+
+    it("el análisis no se deja ningún type=\"hidden\" en los siete archivos: su recuento propio, por texto, coincide con el del extractor", () => {
+      // El recuento por texto es un segundo método a propósito: una expresión regular sobre `type="hidden"` (sin las etiquetas que son sólo una cadena de JS), contra el extractor de etiquetas.
+      const sinEnCadena = (codigo: string) => codigo.replace(/(['`])<input\b[\s\S]*?\/>\1/g, "");
+      const ocultosPorTexto = (codigo: string) => (sinEnCadena(codigo).match(/type=\s*\{?\s*["'`]hidden["'`]/g) ?? []).length;
+      for (const archivo of ARCHIVOS_CUBIERTOS) {
+        const codigo = codigoDe(archivo);
+        expect(ocultosDe(codigo).length, `${archivo}: el extractor y el recuento por texto no coinciden`).toBe(ocultosPorTexto(codigo));
+      }
+      // Controles: el recuento por texto ve campos de verdad (4 en la ficha, 9 en las bandejas)…
+      expect(ocultosPorTexto(codigoDe(PAGINA_FICHA))).toBe(4);
+      expect(ocultosPorTexto(codigoDe(`${TRACE}/BandejasDelSecado.tsx`))).toBe(9);
+      // …coinciden ante lo que los dos entienden (un oculto de verdad, y uno que es sólo una cadena de JS)…
+      const normal = '<input type="hidden" name="aId" value={a} />';
+      const enCadena = "const e = '<input type=\"hidden\" name=\"bId\" value={b} />';";
+      expect([ocultosPorTexto(normal), ocultosDe(normal).length]).toEqual([1, 1]);
+      expect([ocultosPorTexto(enCadena), ocultosDe(enCadena).length]).toEqual([0, 0]);
+      // …y DISCREPAN ante un oculto que el extractor no ve (un componente propio con `type="hidden"`): ahí el guardia cae en vez de callar.
+      const ajeno = '<CampoOculto type="hidden" name="cId" value={c} />';
+      expect([ocultosPorTexto(ajeno), ocultosDe(ajeno).length]).toEqual([1, 0]);
     });
   });
 
