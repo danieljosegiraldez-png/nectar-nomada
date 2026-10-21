@@ -37,6 +37,22 @@ function bloque(fuente: string, desde: string, hasta: string): string {
   return fuente.slice(i, j < 0 ? undefined : j);
 }
 const nombresEn = (fuente: string, patron: RegExp) => new Set([...fuente.matchAll(patron)].map((m) => m[1]!));
+/** Los campos ocultos de un trozo de código (con los comentarios ya quitados): el `name` y la expresión de su `value={…}`, en orden. Uno de `value="literal"` no cuenta (no lleva un id). */
+function camposOcultos(codigo: string): { nombre: string; valor: string }[] {
+  const campos: { nombre: string; valor: string }[] = [];
+  for (const m of codigo.matchAll(/<input\b([\s\S]*?)\/>/g)) {
+    const atributos = m[1]!;
+    if (!/\btype="hidden"/.test(atributos)) continue;
+    const nombre = /\bname="(\w+)"/.exec(atributos)?.[1];
+    const valor = /\bvalue=\{([^}]*)\}/.exec(atributos)?.[1];
+    if (nombre !== undefined && valor !== undefined) campos.push({ nombre, valor: valor.trim() });
+  }
+  return campos;
+}
+/** Lo que lleva como `value` el campo oculto `nombre`: una expresión por cada aparición (lo normal es una sola). */
+const valoresOcultos = (codigo: string, nombre: string) => camposOcultos(codigo).filter((c) => c.nombre === nombre).map((c) => c.valor);
+/** La expresión que recibe la prop `nombre={…}` en una llamada JSX, o `undefined` si no la lleva. */
+const propDe = (llamada: string, nombre: string) => new RegExp(`\\b${nombre}=\\{([^}]*)\\}`).exec(llamada)?.[1]?.trim();
 
 const TRACE = "app/components/traceability";
 const PAGINA_FICHA = "app/lots/[id]/page.tsx";
@@ -229,6 +245,72 @@ describe("las pantallas de paso", () => {
     expect("<ManejoDeFermentacionForm lotId={lot.id} fermentationRunId={lot.id} pasos={pasosDelManejo} />").not.toMatch(manejo);
     const secado = /<LecturasDeCierre idBase="sec" lecturas=\{lecturasParaCerrarSecado\}\s*\/>/;
     expect('<LecturasDeCierre idBase="sec" lecturas={lecturasParaCerrarFermentacion} />').not.toMatch(secado);
+  });
+
+  describe("los campos ocultos que llevan el id de una corrida, de una bandeja o de un equipo: cada uno lleva el de SU corrida o SU fila, no el del lote ni el de otra", () => {
+    // Ronda R2 de T13D, hallazgo 2 (la misma clase que el hallazgo 2 de la R1). Ninguna prueba renderiza la ficha ni los formularios de las bandejas, y todos esos ids son
+    // `string`: `tsc` no ve un `value={lot.id}` donde iba `value={activeDrying.id}`, y el servicio recibiría el id de un lote como si fuera una corrida (o el de una bandeja
+    // como si fuera un equipo). Se ata cada campo a la variable que debe ser, leyendo el código sin comentarios. Son 13 sitios, enumerados con `grep` sobre los cinco archivos
+    // que los escriben o los alimentan: 5 en la ficha (2 campos y 3 props), 4 en las bandejas, 2 en los formularios de la fermentación y 2 en el de la medición.
+    // Fuera quedan, a propósito: los `lotId` (el id del lote, no de una corrida), `esUltima` (un literal), los campos de la medición que no son de una corrida
+    // (`storageAssignmentId`, `samplingEventId`, `instrumentId`) y los cuatro `lotProcessId` de `ProcesoDelLote.tsx` (la página del proceso, no la ficha ni las bandejas).
+
+    it("control del análisis: lee el value de cada campo oculto y de cada prop, lee un id cruzado COMO cruzado, y no cuenta lo comentado, lo que no está oculto ni un literal", () => {
+      expect(valoresOcultos('<input type="hidden" name="dryingRunId" value={activeDrying.id} />', "dryingRunId")).toEqual(["activeDrying.id"]);
+      // Un id cruzado se LEE como cruzado: es lo que hace caer a las aserciones de abajo (el control que tiene que salir distinto).
+      expect(valoresOcultos('<input type="hidden" name="dryingRunId" value={lot.id} />', "dryingRunId")).toEqual(["lot.id"]);
+      // Con los atributos en otro orden y repartidos en varias líneas, también.
+      expect(valoresOcultos('<input\n  value={f.id}\n  name="dryingRunTrayId"\n  type="hidden"\n/>', "dryingRunTrayId")).toEqual(["f.id"]);
+      // Dentro de un condicional, como en la medición.
+      expect(valoresOcultos('{dryingRunId ? <input type="hidden" name="dryingRunId" value={dryingRunId} /> : null}', "dryingRunId")).toEqual(["dryingRunId"]);
+      // No cuentan: un campo comentado (la aserción se hace sobre el código sin comentarios), uno que no está oculto, uno de valor literal, ni el de otro nombre.
+      expect(valoresOcultos(sinComentarios('{/* <input type="hidden" name="dryingRunId" value={activeDrying.id} /> */}'), "dryingRunId")).toEqual([]);
+      expect(valoresOcultos('<input type="text" name="dryingRunId" value={activeDrying.id} />', "dryingRunId")).toEqual([]);
+      expect(valoresOcultos('<input type="hidden" name="esUltima" value="1" />', "esUltima")).toEqual([]);
+      expect(valoresOcultos('<input type="hidden" name="lotId" value={lot.id} />', "dryingRunId")).toEqual([]);
+      // Una prop: lee la expresión entera (también la que lleva `?.` y `??`), y una ausente es `undefined`.
+      expect(propDe("<Bandejas lotId={lot.id} dryingRunId={activeDrying.id} />", "dryingRunId")).toBe("activeDrying.id");
+      expect(propDe("<Medicion dryingRunId={activeDrying?.id ?? null} />", "dryingRunId")).toBe("activeDrying?.id ?? null");
+      expect(propDe("<Bandejas lotId={lot.id} />", "dryingRunId")).toBeUndefined();
+    });
+
+    it("la ficha: el giro y el fin del secado mandan la corrida ABIERTA, y las bandejas y la medición reciben el id de la corrida que les toca", () => {
+      const ficha = sinComentarios(leer(PAGINA_FICHA));
+      const giro = bloque(ficha, "<form action={recordDryingTurnFormAction}", "</form>");
+      const finDelSecado = bloque(ficha, "<form action={endDryingFormAction}", "</form>");
+      expect(valoresOcultos(giro, "dryingRunId"), "el giro del secado no manda la corrida abierta").toEqual(["activeDrying.id"]);
+      expect(valoresOcultos(finDelSecado, "dryingRunId"), "terminar el secado no manda la corrida abierta").toEqual(["activeDrying.id"]);
+      // Las props con que la ficha llama a quienes escriben el id en un campo oculto (las de los dos formularios de la fermentación las ata el guardia de arriba).
+      expect(propDe(bloque(ficha, "<BandejasDelSecado", "/>"), "dryingRunId"), "las bandejas no reciben la corrida del secado abierto").toBe("activeDrying.id");
+      const medicion = bloque(ficha, "<MeasurementForm", "/>");
+      expect(propDe(medicion, "fermentationRunId"), "la medición no recibe la fermentación abierta").toBe("activeFermentation?.id ?? null");
+      expect(propDe(medicion, "dryingRunId"), "la medición no recibe el secado abierto").toBe("activeDrying?.id ?? null");
+    });
+
+    it("BandejasDelSecado: bajar manda la bandeja de SU fila (también la última), mover el equipo de SU fila y cargar la corrida que recibe", () => {
+      const bandejas = sinComentarios(leer(`${TRACE}/BandejasDelSecado.tsx`));
+      const bajar = bloque(bandejas, '<form action={accionBajar} style={{ display: "inline" }}>', "</form>");
+      const bajarLaUltima = bloque(bandejas, '<form action={accionBajar} className="nn-form"', "</form>");
+      const mover = bloque(bandejas, "<form action={accionMover}", "</form>");
+      const cargar = bloque(bandejas, "<form action={accionCargar}", "</form>");
+      expect(valoresOcultos(bajar, "dryingRunTrayId"), "bajar una bandeja no manda la bandeja de su fila").toEqual(["f.id"]);
+      expect(valoresOcultos(bajarLaUltima, "dryingRunTrayId"), "bajar la última bandeja no manda la bandeja de su fila").toEqual(["f.id"]);
+      expect(valoresOcultos(mover, "equipmentId"), "mover no manda el equipo de su fila").toEqual(["f.equipmentId"]);
+      expect(valoresOcultos(cargar, "dryingRunId"), "cargar una bandeja no manda la corrida que recibe el componente").toEqual(["dryingRunId"]);
+    });
+
+    it("los formularios de la fermentación mandan la corrida que reciben: el manejo y el fin", () => {
+      for (const formulario of ["ManejoDeFermentacionForm.tsx", "TerminarFermentacionForm.tsx"]) {
+        const codigo = sinComentarios(leer(`${TRACE}/${formulario}`));
+        expect(valoresOcultos(codigo, "fermentationRunId"), `${formulario} no manda la corrida que recibe`).toEqual(["fermentationRunId"]);
+      }
+    });
+
+    it("MeasurementForm: la fermentación y el secado de la medición llevan la corrida que recibe cada uno, no la del otro", () => {
+      const medicion = sinComentarios(leer(`${TRACE}/MeasurementForm.tsx`));
+      expect(valoresOcultos(medicion, "fermentationRunId"), "la medición no manda la fermentación que recibe").toEqual(["fermentationRunId"]);
+      expect(valoresOcultos(medicion, "dryingRunId"), "la medición no manda el secado que recibe").toEqual(["dryingRunId"]);
+    });
   });
 
   it("la ficha ofrece los formularios de registro que esta tarea reescribe —manejo y fin de fermentación, fin de secado— y lee lo que les hace falta sólo si quien mira puede registrar (R17)", () => {
