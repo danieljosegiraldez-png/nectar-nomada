@@ -153,36 +153,50 @@ function atributos(etiqueta: string): Atributo[] {
 
 /** Lo que el análisis halla: la expresión (o el literal) que lleva el campo o la prop, y si es un literal. */
 type Hallado = { valor: string; literal: boolean };
-/** Todos los `<input type="hidden">` de un código, en orden: su `name` (o `null` si no es una cadena literal o hay un `{...resto}`), su `value`, el contenedor (la función de primer nivel que lo contiene) y su número de aparición entre los del mismo nombre de ese contenedor. */
-function ocultosDe(codigo: string): (Hallado & { nombre: string | null; contenedor: string; n: number })[] {
+type InputDeCampo = Hallado & { nombre: string | null; contenedor: string; n: number; tipo: "hidden" | "incierto" };
+/**
+ * Los `<input>` de un código que SON un campo oculto (`type` literal «hidden») o PODRÍAN serlo (`incierto`: su `type` no es un literal —`type={t}`, `type={String("hidden")}`— o lleva un
+ * `{...resto}` que podría traer uno), en orden: su `name` (o `null` si no es una cadena literal o hay un `{...resto}`), su `value`, el contenedor (la función de primer nivel que lo contiene) y
+ * su número de aparición entre los del mismo tipo, contenedor y nombre. Un `<input type="text">` literal no es ni lo uno ni lo otro. **Lo que no puede leer lo devuelve como `incierto`, no lo calla.**
+ */
+function inputsOcultosODudosos(codigo: string): InputDeCampo[] {
   const funciones = [...codigo.matchAll(/^(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s+(\w+)/gm)].map((m) => ({ nombre: m[1]!, indice: m.index! }));
   const vistos = new Map<string, number>();
-  const hallados: (Hallado & { nombre: string | null; contenedor: string; n: number })[] = [];
+  const hallados: InputDeCampo[] = [];
   for (const { texto, indice } of etiquetas(codigo, "input")) {
     const a = atributos(texto);
-    const tipo = a.find((x) => x.nombre === "type");
-    if (tipo === undefined || sinComillas(tipo.valor) !== "hidden") continue;
+    const tipoAttr = a.find((x) => x.nombre === "type");
+    const conResto = a.some((x) => x.nombre === "...");
+    const esOculto = tipoAttr !== undefined && tipoAttr.literal && sinComillas(tipoAttr.valor) === "hidden";
+    // Un `type` que no es un literal, o un `{...resto}` sin un `type="hidden"` literal que lo preceda, puede esconder un campo oculto: se cuenta (la orilla segura).
+    const esDudoso = !esOculto && ((tipoAttr !== undefined && !tipoAttr.literal) || conResto);
+    if (!esOculto && !esDudoso) continue;
+    const tipo = esOculto ? "hidden" : "incierto";
     const nombreAttr = a.find((x) => x.nombre === "name");
-    const nombre = nombreAttr !== undefined && nombreAttr.literal && !a.some((x) => x.nombre === "...") ? sinComillas(nombreAttr.valor) : null;
+    const nombre = nombreAttr !== undefined && nombreAttr.literal && !conResto ? sinComillas(nombreAttr.valor) : null;
     const valorAttr = a.find((x) => x.nombre === "value");
     const contenedor = funciones.filter((f) => f.indice <= indice).at(-1)?.nombre ?? "(fuera de toda función)";
-    const clave = `${contenedor}\u0000${nombre ?? ""}`;
+    const clave = `${tipo}\u0000${contenedor}\u0000${nombre ?? ""}`;
     const n = (vistos.get(clave) ?? 0) + 1;
     vistos.set(clave, n);
-    hallados.push({ nombre, valor: valorAttr?.valor ?? "(sin value)", literal: valorAttr?.literal ?? true, contenedor, n });
+    hallados.push({ nombre, valor: valorAttr?.valor ?? "(sin value)", literal: valorAttr?.literal ?? true, contenedor, n, tipo });
   }
   return hallados;
 }
+/** Todos los `<input type="hidden">` de un código, en orden (los de `type` dudoso no están: los cuenta `descubrir` como no clasificados). */
+const ocultosDe = (codigo: string) => inputsOcultosODudosos(codigo).filter((i) => i.tipo === "hidden");
 const TERMINA_EN_ID = /Id$/;
 /**
- * Lo que la clase llama «un id oculto» en un código (ya sin comentarios): cada `<input type="hidden">` cuyo `name` termina en `Id` (o no se puede leer: no se sabe que NO lo sea) y cada
- * prop `…Id` —o `{...resto}`— de una llamada a uno de `componentes`. La clave dice dónde está: `Contenedor › oculto nombre #n` y `<Componente>#k › prop` (la `k`-ésima llamada).
+ * Lo que la clase llama «un id oculto» en un código (ya sin comentarios): cada `<input type="hidden">` cuyo `name` termina en `Id` (o no se puede leer: no se sabe que NO lo sea), cada `<input>` de
+ * `type` dudoso (no literal, o con un `{...resto}`) en esas mismas condiciones, y cada prop `…Id` —o `{...resto}`— de una llamada a uno de `componentes`. La clave dice dónde está:
+ * `Contenedor › oculto nombre #n`, `Contenedor › input de type NO LITERAL nombre #n` y `<Componente>#k › prop` (la `k`-ésima llamada).
  */
 function descubrir(codigo: string, componentes: readonly string[]): Map<string, Hallado> {
   const hallados = new Map<string, Hallado>();
-  for (const o of ocultosDe(codigo)) {
+  for (const o of inputsOcultosODudosos(codigo)) {
     if (o.nombre !== null && !TERMINA_EN_ID.test(o.nombre)) continue;
-    hallados.set(`${o.contenedor} › oculto ${o.nombre ?? "SIN NOMBRE LITERAL"} #${o.n}`, { valor: o.valor, literal: o.literal });
+    const que = o.tipo === "hidden" ? "oculto" : "input de type NO LITERAL";
+    hallados.set(`${o.contenedor} › ${que} ${o.nombre ?? "SIN NOMBRE LITERAL"} #${o.n}`, { valor: o.valor, literal: o.literal });
   }
   for (const componente of componentes) {
     etiquetas(codigo, componente).forEach(({ texto }, k) => {
@@ -204,6 +218,86 @@ function clasificar(hallados: ReadonlyMap<string, Hallado>, tabla: ReadonlyMap<s
 }
 /** El código de `export function nombre(` hasta el `export function` siguiente (o el final del archivo): un formulario de `ProcesoDelLote.tsx` o `MeasurementForm.tsx`. */
 const delFormulario = (codigo: string, nombre: string) => bloque(codigo, `export function ${nombre}(`, "\nexport function ");
+
+/** ¿Lo que sigue a un `=` (o a `export default`) es una función: `function`, una flecha (`(…) =>`, `x =>`, con `async` o con tipo de retorno) o una función envuelta en `memo`/`forwardRef`/`lazy`? */
+function empiezaFuncion(resto: string): boolean {
+  if (/^\s*(?:async\s+)?function\b/.test(resto) || /^\s*(?:React\.)?(?:memo|forwardRef|lazy)\s*[<(]/.test(resto)) return true;
+  const sinAsync = resto.replace(/^\s*async\s+/, "");
+  if (/^\s*\w+\s*=>/.test(sinAsync)) return true;
+  const abre = sinAsync.search(/\S/);
+  if (abre < 0 || sinAsync[abre] !== "(") return false;
+  let profundidad = 0;
+  for (let i = abre; i < sinAsync.length; i++) {
+    if (sinAsync[i] === "(") profundidad++;
+    else if (sinAsync[i] === ")" && --profundidad === 0) return /^\s*(?::[^=]*?)?=>/.test(sinAsync.slice(i + 1));
+  }
+  return false;
+}
+type ExportDeValor = { nombre: string; componente: boolean };
+/**
+ * Todo lo que un código (ya sin comentarios) exporta como VALOR, en cualquier estilo, y si es un componente: `export function`, `export async function`, con genéricos (`function X<T>(`),
+ * `export default function X(`, `export const|let|var X = …` con una función, una flecha, `memo(…)`, `forwardRef(…)` o `lazy(…)`, y `export class X` son componentes (si tienen nombre); lo demás que
+ * se exporta —`export const X = 5`, `export enum`, `export { a, b as c }`, `export default X`, `export * from`— es `componente: false`, y lo que ni siquiera se entiende se devuelve así, con un
+ * nombre que lo dice, y no se calla. `export type`, `export interface` y `export declare` no son valores y no están.
+ *
+ * **Su límite, dicho:** reconoce la forma del inicializador, no su contenido (una función envuelta en una función propia —`export const X = conAlgo(() => …)`— sale `componente: false`, y quien
+ * la exporta tiene que decir qué es); un tipo de variable con `;` dentro (`export const X: { a: number; b: string } = …`) sale `componente: false`; y una cadena multilínea con un `export` al
+ * inicio de línea contaría como un export más. Los tres fallan hacia pedir una razón, nunca hacia no mirar.
+ */
+function exportesDeValor(codigo: string): ExportDeValor[] {
+  const salida: ExportDeValor[] = [];
+  for (const m of codigo.matchAll(/^export\s+/gm)) {
+    const resto = codigo.slice(m.index! + m[0].length);
+    if (/^(?:type|interface|declare)\b/.test(resto)) continue;
+    let r: RegExpExecArray | null;
+    if ((r = /^default\s+(?:async\s+)?function\b\s*\*?\s*(\w+)/.exec(resto)) || (r = /^default\s+class\s+(\w+)/.exec(resto))) {
+      salida.push({ nombre: r[1]!, componente: true });
+    } else if (/^default\b/.test(resto)) {
+      // Una exportación por defecto sin nombre (`export default function (`, `export default memo(…)`, `export default X`): no tiene un nombre con el que llamarla.
+      salida.push({ nombre: "default", componente: false });
+    } else if ((r = /^\{([^}]*)\}/.exec(resto))) {
+      for (const parte of r[1]!.split(",")) {
+        const nombre = parte.trim().split(/\s+as\s+/).at(-1)!.trim();
+        if (nombre !== "") salida.push({ nombre, componente: false });
+      }
+    } else if ((r = /^\*(?:\s+as\s+(\w+))?/.exec(resto))) {
+      salida.push({ nombre: r[1] ?? "*", componente: false });
+    } else if ((r = /^(?:async\s+)?function\b\s*\*?\s*(\w+)/.exec(resto)) || (r = /^(?:abstract\s+)?class\s+(\w+)/.exec(resto))) {
+      salida.push({ nombre: r[1]!, componente: true });
+    } else if ((r = /^(?:const\s+)?enum\s+(\w+)/.exec(resto))) {
+      salida.push({ nombre: r[1]!, componente: false });
+    } else if ((r = /^(?:const|let|var)\s+(\w+)/.exec(resto))) {
+      const trasElNombre = resto.slice(r[0].length, r[0].length + 400);
+      const igual = /^\s*(?::[^;]*?)?=(?![>=])/.exec(trasElNombre);
+      salida.push({ nombre: r[1]!, componente: igual !== null && empiezaFuncion(trasElNombre.slice(igual[0].length)) });
+    } else {
+      salida.push({ nombre: `(NO ENTIENDO: ${resto.slice(0, 30).split("\n")[0]})`, componente: false });
+    }
+  }
+  return salida;
+}
+/**
+ * Qué hay de mal entre los exports de VALOR de un archivo de componentes y lo que se declaró: cada uno tiene que ser un componente que alguien llama (`hayLlamada`) o estar en `noComponentes` con su
+ * razón (la clave es `archivo › nombre`); y una fila de `noComponentes` de un export que ya no existe es huérfana. Un componente que NADIE llama en los archivos cubiertos es justo el que podría llamar,
+ * con un id, una pantalla que este guardia no lee: se le pide su razón.
+ */
+function clasificarExports(
+  archivo: string,
+  exportes: readonly ExportDeValor[],
+  hayLlamada: (nombre: string) => boolean,
+  noComponentes: Readonly<Record<string, string>>,
+) {
+  const sinClasificar: string[] = [];
+  for (const e of exportes) {
+    const clave = `${archivo} › ${e.nombre}`;
+    if (clave in noComponentes) continue;
+    if (!e.componente) sinClasificar.push(`${clave} (no es un componente que se reconozca)`);
+    else if (!hayLlamada(e.nombre)) sinClasificar.push(`${clave} (es un componente que ninguna llamada de los archivos cubiertos usa)`);
+  }
+  const vistos = new Set(exportes.map((e) => `${archivo} › ${e.nombre}`));
+  const huerfanas = Object.keys(noComponentes).filter((k) => k.startsWith(`${archivo} › `) && !vistos.has(k));
+  return { sinClasificar, huerfanas };
+}
 
 const TRACE = "app/components/traceability";
 const PAGINA_FICHA = "app/lots/[id]/page.tsx";
@@ -403,8 +497,9 @@ describe("las pantallas de paso", () => {
     // `string`: `tsc` no ve un `value={lot.id}` donde iba `value={activeDrying.id}`, y el servicio recibiría el id de un lote como si fuera una corrida (o el de una bandeja
     // como si fuera un equipo). Se ata cada campo a la variable que debe ser, leyendo el código sin comentarios. Son 13 sitios, enumerados con `grep` sobre los cinco archivos
     // que los escriben o los alimentan: 5 en la ficha (2 campos y 3 props), 4 en las bandejas, 2 en los formularios de la fermentación y 2 en el de la medición.
-    // Fuera quedan, a propósito: los `lotId` (el id del lote, no de una corrida), `esUltima` (un literal), los campos de la medición que no son de una corrida
+    // Fuera quedaron, a propósito, en esta R2: los `lotId` (el id del lote, no de una corrida), `esUltima` (un literal), los campos de la medición que no son de una corrida
     // (`storageAssignmentId`, `samplingEventId`, `instrumentId`) y los cuatro `lotProcessId` de `ProcesoDelLote.tsx` (la página del proceso, no la ficha ni las bandejas).
+    // **La R3 los ató todos** (el describe de abajo, «los ids que la R2 dejó sueltos», y el «cierre de la clase» del final): esta nota cuenta qué ató la R2, no lo que hoy queda suelto.
 
     it("control del análisis: lee el value de cada campo oculto y de cada prop, lee un id cruzado COMO cruzado, y no cuenta lo comentado, lo que no está oculto ni un literal", () => {
       expect(valoresOcultos('<input type="hidden" name="dryingRunId" value={activeDrying.id} />', "dryingRunId")).toEqual(["activeDrying.id"]);
@@ -577,12 +672,24 @@ describe("las pantallas de paso", () => {
     // de la ficha a formularios que PR-B no toca (`PhotoUploadForm`, `ProcesarMielForm`, …). **Su límite:** el análisis lee el código sin comentarios y ve los `<input type="hidden">`
     // escritos en esos siete archivos; el que pinte OTRO componente (`<TimezoneOffsetField />`) no lo ve, y una etiqueta metida en una cadena de JS junto a más texto la cuenta (la orilla
     // segura: sólo se descarta la que ocupa la cadena entera); lo que no entiende (`name={…}`, `{...resto}`, una llave sin cerrar) lo cuenta como no clasificado o lanza, nunca lo calla.
-    // Un componente nuevo con `…Id` en un archivo que PR-B no toca no entra solo: se añade su archivo a `ARCHIVOS_DE_COMPONENTES`.
+    // **Ronda R4 (preludio de la Parte E):** esa frase no era exacta para un `<input type={t} name="aId" …/>` —el `type` no literal se descartaba sin decir nada—; ahora un `<input>` de `type`
+    // no literal, o con un `{...resto}` y sin un `type="hidden"` literal, cuyo `name` termine en `Id` (o no se pueda leer) cuenta como NO clasificado (`input de type NO LITERAL`), y el que se
+    // acepte a propósito va a las EXCLUSIONES con su razón. **Su límite:** un `<input>` de `type` no literal cuyo `name` NO termina en `Id` no se mira (no es un id); y el recuento por texto de
+    // abajo sólo cuenta los `type="hidden"` escritos con literal, así que lo dudoso lo ve el extractor y no ese recuento. Medido (sonda aproximada que corta cada `<input` en su primer `/>`; control: halla los
+    // mismos 39 `type="hidden"`): de los 51 `<input` de los siete archivos, 0 tienen un `type` no literal y 0 un `{...resto}`; hoy esta regla no dispara en código real, sólo en sus controles.
+    // Un componente nuevo con `…Id` en un archivo que PR-B no toca no entra solo: se añade su archivo a `ARCHIVOS_DE_COMPONENTES`. **Y los componentes se descubren por TODOS los estilos de export de
+    // valor** (`exportesDeValor`: `export function`, `async`, genéricos, `default`, `const` con función, flecha, `memo`, `forwardRef` o `lazy`, y `class`), no sólo por `export function`: el control
+    // «cada export de valor» (más abajo) exige que todo lo que esos cinco archivos exportan sea un componente que alguna llamada de los siete archivos usa, o esté en `NO_COMPONENTES` con su razón.
 
     const ARCHIVOS_DE_COMPONENTES = ["BandejasDelSecado.tsx", "ManejoDeFermentacionForm.tsx", "TerminarFermentacionForm.tsx", "MeasurementForm.tsx", "ProcesoDelLote.tsx"].map((f) => `${TRACE}/${f}`);
     const ARCHIVOS_CUBIERTOS = [PAGINA_FICHA, PAGINA_PROCESO, ...ARCHIVOS_DE_COMPONENTES];
-    /** Los componentes que esos cinco archivos exportan: sus llamadas, en cualquiera de los siete archivos, son «un formulario» para la clase. */
-    const componentesExportados = (codigo: string) => [...codigo.matchAll(/^export (?:async )?function (\w+)\(/gm)].map((m) => m[1]!);
+    /** Los componentes que esos cinco archivos exportan, en cualquier estilo de export: sus llamadas, en cualquiera de los siete archivos, son «un formulario» para la clase. */
+    const componentesExportados = (codigo: string) => exportesDeValor(codigo).filter((e) => e.componente).map((e) => e.nombre);
+    /**
+     * Lo que los archivos de componentes exportan como valor y NO es un componente que alguna llamada de los siete archivos use, con su razón. La clave es `archivo › nombre`. Hoy no hay ninguno: los once
+     * exports de los cinco archivos son `export function` de un formulario que la ficha o la página del proceso llaman (o, `PasosYMotivoDeLaLibre`, que llama `AbrirProcesoForm` en su mismo archivo).
+     */
+    const NO_COMPONENTES: Record<string, string> = {};
 
     /** Para cada campo hallado: la variable que debe llevar. La clave es `archivo › lo que `descubrir` dice`. */
     const TABLA_POR_ARCHIVO: Record<string, Record<string, string>> = {
@@ -747,6 +854,101 @@ describe("las pantallas de paso", () => {
       expect(() => atributos("<A a={1 />")).toThrow(/ciego/);
     });
 
+    it("control del análisis (R4): un <input> de type NO literal —o con {...resto} y sin un type=\"hidden\" literal— cuyo name termina en Id (o no se lee) cuenta como NO clasificado; type={\"hidden\"} se lee como oculto", () => {
+      const falso = [
+        "export function Falso({ t, a }: Props) {",
+        "  return (",
+        "    <form>",
+        '      <input type={t} name="uno" value={a} />', // el name no termina en Id: no es un id, no se mira
+        '      <input type={t} name="unoId" value={a} />',
+        '      <input type={String("hidden")} name="dosId" value={a} />',
+        '      <input type={"hidden"} name="tresId" value={a} />',
+        '      <input name="cuatroId" {...resto} />',
+        '      <input type="text" name="cincoId" value={a} />', // un literal que no es hidden: no es un campo oculto
+        '      <input name="seisId" value={a} />', // sin type: es un campo de texto
+        '      <input type="text" name="sieteId" {...resto} />',
+        "      <input type={t} {...resto} />",
+        "      <input type={t} name={nombre} />",
+        "    </form>",
+        "  );",
+        "}",
+      ].join("\n");
+      const codigo = sinComentarios(falso);
+      const hallados = descubrir(codigo, []);
+      expect([...hallados.keys()]).toEqual([
+        "Falso › input de type NO LITERAL unoId #1",
+        "Falso › input de type NO LITERAL dosId #1",
+        "Falso › oculto tresId #1",
+        "Falso › input de type NO LITERAL SIN NOMBRE LITERAL #1",
+        "Falso › input de type NO LITERAL SIN NOMBRE LITERAL #2",
+        "Falso › input de type NO LITERAL SIN NOMBRE LITERAL #3",
+        "Falso › input de type NO LITERAL SIN NOMBRE LITERAL #4",
+      ]);
+      // Ni el de name sin Id, ni el literal «text», ni el que no lleva type, están entre lo hallado.
+      for (const ajeno of ["uno #", "cincoId", "seisId"]) expect([...hallados.keys()].join("|"), ajeno).not.toContain(ajeno);
+      // `type={"hidden"}` es un oculto de verdad y lo ve el recuento de campos ocultos; los dudosos NO son «ocultos» (los cuenta aparte `descubrir`).
+      expect(ocultosDe(codigo).map((o) => o.nombre)).toEqual(["tresId"]);
+      // El control que tiene que salir distinto: con la tabla que sólo conoce «tresId», los seis dudosos quedan sin clasificar; con uno aceptado a propósito en las exclusiones, deja de contar.
+      const tabla = new Map([["Falso › oculto tresId #1", "a"]]);
+      expect(clasificar(hallados, tabla, new Map()).sinClasificar).toHaveLength(6);
+      const aceptado = clasificar(hallados, tabla, new Map([["Falso › input de type NO LITERAL unoId #1", "type decidido por el servidor, no por el operario"]]));
+      expect(aceptado.sinClasificar).toHaveLength(5);
+      expect(aceptado.sinClasificar).not.toContain("Falso › input de type NO LITERAL unoId #1");
+    });
+
+    it("control del análisis (R4): `exportesDeValor` ve TODOS los estilos de export de valor y no cuenta tipos, comentarios ni lo que no se exporta; `clasificarExports` pide su razón a lo que no es un componente que alguien llama", () => {
+      const falso = [
+        "export function A() { return null; }",
+        "export async function B() { return null; }",
+        "export function C<T>({ x }: { x: T }) { return null; }",
+        "export default function D() { return null; }",
+        "export const E = () => null;",
+        "export const F = async (a: number, { b }: { b: () => void }): Promise<void> => {};",
+        "export const G = function () { return null; };",
+        "export const H = memo(function H() { return null; });",
+        "export const I = React.forwardRef<HTMLDivElement, P>((p, r) => null);",
+        "export class J {}",
+        "export const Zz: (a: number) => void = (a) => {};",
+        "export const K = 5;",
+        "export const L: Record<string, number> = {};",
+        "export enum M { a }",
+        "export { N, O as P };",
+        "export default Q;",
+        'export * from "./x";',
+        "export type R = string;",
+        "export interface S {}",
+        "export type { U };",
+        "const noExportada = () => null;",
+        "// export function Comentada() {}",
+      ].join("\n");
+      const exportes = exportesDeValor(sinComentarios(falso));
+      expect(exportes.map((e) => `${e.nombre}${e.componente ? "*" : ""}`)).toEqual(["A*", "B*", "C*", "D*", "E*", "F*", "G*", "H*", "I*", "J*", "Zz*", "K", "L", "M", "N", "P", "default", "*"]);
+      // Sin ninguna llamada a «Zz», el componente que nadie usa y todo lo que no es un componente quedan sin clasificar (en el orden del archivo); los demás componentes, llamados, no.
+      const sinLlamar = clasificarExports("X.tsx", exportes, (n) => n !== "Zz", {});
+      expect(sinLlamar.sinClasificar.map((s) => s.split(" (")[0])).toEqual(["X.tsx › Zz", "X.tsx › K", "X.tsx › L", "X.tsx › M", "X.tsx › N", "X.tsx › P", "X.tsx › default", "X.tsx › *"]);
+      // Control: si se llama a «Zz», sale de la lista, y lo que no es un componente sigue pidiendo su razón.
+      expect(clasificarExports("X.tsx", exportes, () => true, {}).sinClasificar).toHaveLength(7);
+      // Una razón escrita lo clasifica (K sale); una fila de un export que ya no existe es huérfana; la de otro archivo no se mira.
+      const conRazon = clasificarExports("X.tsx", exportes, () => true, { "X.tsx › K": "una constante", "X.tsx › Fantasma": "ya no existe", "Y.tsx › Otro": "de otro archivo" });
+      expect(conRazon.sinClasificar.map((s) => s.split(" (")[0])).not.toContain("X.tsx › K");
+      expect(conRazon.huerfanas).toEqual(["X.tsx › Fantasma"]);
+      // Lo que no entiende no lo calla.
+      expect(exportesDeValor("export =x;")).toEqual([{ nombre: "(NO ENTIENDO: =x;)", componente: false }]);
+    });
+
+    it("cada export de VALOR de los cinco archivos de componentes es un componente que alguna llamada de los siete archivos usa, o está en NO_COMPONENTES con su razón: ninguno escapa por su estilo de export", () => {
+      let vistos = 0;
+      for (const archivo of ARCHIVOS_DE_COMPONENTES) {
+        const exportes = exportesDeValor(codigoDe(archivo));
+        vistos += exportes.length;
+        const c = clasificarExports(archivo, exportes, (n) => ARCHIVOS_CUBIERTOS.some((a) => etiquetas(codigoDe(a), n).length > 0), NO_COMPONENTES);
+        expect(c.sinClasificar, `${archivo}: exports de valor sin clasificar —un componente nuevo que ninguna pantalla cubierta llama podría llamarlo, con un id, una que este guardia no lee—: añádelo a NO_COMPONENTES con su razón, o llámalo desde la ficha o la página del proceso`).toEqual([]);
+        expect(c.huerfanas, `${archivo}: filas de NO_COMPONENTES de un export que ya no existe`).toEqual([]);
+      }
+      // Control: el análisis vio los exports (los once formularios de los cinco archivos como mínimo), y no una lista vacía que «no incumple» nada.
+      expect(vistos, "el análisis no halló los exports de valor").toBeGreaterThanOrEqual(11);
+    });
+
     it("ningún campo oculto …Id ni prop …Id de un formulario queda sin clasificar: cada uno está en la TABLA o en las EXCLUSIONES", () => {
       const { componentes, hallados } = descubiertosEnLosArchivosCubiertos();
       // Control: el análisis vio los formularios (los componentes de los cinco archivos) y vio campos. Sin esto, «ninguno sin clasificar» se lee igual que «no miré».
@@ -783,9 +985,23 @@ describe("las pantallas de paso", () => {
         const codigo = codigoDe(archivo);
         expect(ocultosDe(codigo).length, `${archivo}: el extractor y el recuento por texto no coinciden`).toBe(ocultosPorTexto(codigo));
       }
-      // Controles: el recuento por texto ve campos de verdad (4 en la ficha, 9 en las bandejas)…
-      expect(ocultosPorTexto(codigoDe(PAGINA_FICHA))).toBe(4);
-      expect(ocultosPorTexto(codigoDe(`${TRACE}/BandejasDelSecado.tsx`))).toBe(9);
+      // Controles: el recuento por texto de cada archivo es lo que las tablas DECLARAN —las filas «oculto» de la TABLA y de las EXCLUSIONES de ese archivo, más los ocultos cuyo nombre no termina en Id
+      // (que se piden por su nombre en OCULTOS_QUE_NO_SON_UN_ID)—, y no un número escrito a mano: un oculto nuevo y clasificado cambia UN sitio, su fila, y no esta prueba. (R4: antes eran un 4 para la
+      // ficha y un 9 para las bandejas fijos aquí, así que añadir un oculto legítimo hacía caer DOS pruebas.)
+      const filasOcultas = (archivo: string) =>
+        [TABLA_POR_ARCHIVO, EXCLUSIONES_POR_ARCHIVO].flatMap((tabla) => Object.keys(tabla[archivo] ?? {})).filter((k) => k.includes(" › oculto ")).length;
+      const noTerminanEnId = (codigo: string) => ocultosDe(codigo).filter((o) => o.nombre !== null && !TERMINA_EN_ID.test(o.nombre)).length;
+      for (const archivo of ARCHIVOS_CUBIERTOS) {
+        const codigo = codigoDe(archivo);
+        expect(ocultosPorTexto(codigo), `${archivo}: el recuento por texto no es lo que declaran la TABLA, las EXCLUSIONES y los ocultos que no son un id`).toBe(filasOcultas(archivo) + noTerminanEnId(codigo));
+      }
+      // …y no es una suma de ceros: la ficha y las bandejas tienen alguno, y en total hay más que los de un solo archivo.
+      expect(ocultosPorTexto(codigoDe(PAGINA_FICHA))).toBeGreaterThan(0);
+      expect(ocultosPorTexto(codigoDe(`${TRACE}/BandejasDelSecado.tsx`))).toBeGreaterThan(0);
+      expect(ARCHIVOS_CUBIERTOS.reduce((suma, a) => suma + ocultosPorTexto(codigoDe(a)), 0)).toBeGreaterThan(ocultosPorTexto(codigoDe(`${TRACE}/MeasurementForm.tsx`)));
+      // Control del análisis: el derivado DISCREPA con una tabla que no declara un oculto que el código sí tiene (sin esto, «coincide» no distinguiría una tabla completa de una incompleta).
+      expect(filasOcultas("un-archivo-que-la-tabla-no-conoce.tsx")).toBe(0);
+      expect(filasOcultas(PAGINA_FICHA)).toBeGreaterThan(0);
       // …coinciden ante lo que los dos entienden (un oculto de verdad, y uno que es sólo una cadena de JS)…
       const normal = '<input type="hidden" name="aId" value={a} />';
       const enCadena = "const e = '<input type=\"hidden\" name=\"bId\" value={b} />';";
