@@ -37,17 +37,15 @@ function bloque(fuente: string, desde: string, hasta: string): string {
   return fuente.slice(i, j < 0 ? undefined : j);
 }
 const nombresEn = (fuente: string, patron: RegExp) => new Set([...fuente.matchAll(patron)].map((m) => m[1]!));
-/** Los campos ocultos de un trozo de código (con los comentarios ya quitados): el `name` y la expresión de su `value={…}`, en orden. Uno de `value="literal"` no cuenta (no lleva un id). */
+/**
+ * Los campos ocultos de un trozo de código (con los comentarios ya quitados): el `name` y la expresión de su `value={…}`, en orden. Uno de `value="literal"` no cuenta (no lleva un id).
+ * Lo lee el MISMO extractor que el cierre de la clase (`ocultosDe`), no una expresión regular propia: antes `type={"hidden"}` —el mismo campo, escrito con llaves— lo veía el cierre pero no
+ * esta lectura, y las aserciones de cada sitio caían diciendo «no manda el lote» ante un oculto que sí lo mandaba (ronda R4, el flip del preludio lo midió).
+ */
 function camposOcultos(codigo: string): { nombre: string; valor: string }[] {
-  const campos: { nombre: string; valor: string }[] = [];
-  for (const m of codigo.matchAll(/<input\b([\s\S]*?)\/>/g)) {
-    const atributos = m[1]!;
-    if (!/\btype="hidden"/.test(atributos)) continue;
-    const nombre = /\bname="(\w+)"/.exec(atributos)?.[1];
-    const valor = /\bvalue=\{([^}]*)\}/.exec(atributos)?.[1];
-    if (nombre !== undefined && valor !== undefined) campos.push({ nombre, valor: valor.trim() });
-  }
-  return campos;
+  return ocultosDe(codigo)
+    .filter((o) => o.nombre !== null && !o.literal)
+    .map((o) => ({ nombre: o.nombre!, valor: o.valor.trim() }));
 }
 /** Lo que lleva como `value` el campo oculto `nombre`: una expresión por cada aparición (lo normal es una sola). */
 const valoresOcultos = (codigo: string, nombre: string) => camposOcultos(codigo).filter((c) => c.nombre === nombre).map((c) => c.valor);
