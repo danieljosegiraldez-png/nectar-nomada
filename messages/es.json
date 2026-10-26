@@ -2211,7 +2211,11 @@
     "avisoRecepcion_paso_de_recepcion_sin_banda": "El paso {seq} (recepción) de la receta no trae límite de Brix, ni mínimo ni máximo: ese paso no compara nada.",
     "avisoRecepcionReducido_recepcion_sin_brix": "Alguna recepción de la que viene este lote, y que no puedes ver, no tiene Brix medido, y la receta lo pide {forma, select, entre {entre {minimo} y {maximo}} minimo {de {minimo} o más} other {de {maximo} o menos}}.",
     "avisoRecepcionReducido_brix_fuera_de_la_banda": "Alguna recepción de la que viene este lote, y que no puedes ver, quedó fuera de la banda de Brix que pide la receta, {forma, select, entre {entre {minimo} y {maximo}} minimo {de {minimo} o más} other {de {maximo} o menos}}.",
-    "processDeviationShown": "desviación: {motivo}"
+    "processDeviationShown": "desviación: {motivo}",
+    "convertirLibreHeading": "Convertir esta receta Libre en una receta de la organización",
+    "convertirLibreHelp": "Copia los pasos que planeaste a una receta nueva, en borrador, para que la edites y la publiques. Si marcaste lecturas al terminar una corrida o al registrar un manejo, el borrador las propone como el fin de ese paso cuando se sabe hacia dónde iba la medida; lo demás lo decides tú.",
+    "convertirLibreNombreLabel": "Nombre de la receta nueva",
+    "convertirLibreButton": "Convertir en receta"
   },
   "Apiary": {
     "artefactosHeading": "Artefactos puestos",

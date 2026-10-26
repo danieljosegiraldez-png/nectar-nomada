@@ -2211,7 +2211,11 @@
     "avisoRecepcion_paso_de_recepcion_sin_banda": "Step {seq} (reception) of the recipe has no Brix limit, neither minimum nor maximum: that step compares nothing.",
     "avisoRecepcionReducido_recepcion_sin_brix": "Some reception this lot comes from, which you cannot see, has no measured Brix, and the recipe asks for it {forma, select, entre {between {minimo} and {maximo}} minimo {at {minimo} or more} other {at {maximo} or less}}.",
     "avisoRecepcionReducido_brix_fuera_de_la_banda": "Some reception this lot comes from, which you cannot see, fell outside the Brix band the recipe asks for, {forma, select, entre {between {minimo} and {maximo}} minimo {at {minimo} or more} other {at {maximo} or less}}.",
-    "processDeviationShown": "deviation: {motivo}"
+    "processDeviationShown": "deviation: {motivo}",
+    "convertirLibreHeading": "Turn this free-form recipe into an organization recipe",
+    "convertirLibreHelp": "Copies the steps you planned into a new draft recipe for you to edit and publish. If you ticked readings when finishing a run or recording a handling, the draft proposes them as the end of that step when it is known which way the measurement was heading; the rest is up to you.",
+    "convertirLibreNombreLabel": "Name of the new recipe",
+    "convertirLibreButton": "Turn into a recipe"
   },
   "Apiary": {
     "artefactosHeading": "Fitted equipment",

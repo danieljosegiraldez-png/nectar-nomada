@@ -7,7 +7,7 @@ import { useTranslations } from "next-intl";
  *
  * Opcional, y por eso no se marca ninguna de antemano: «el borrador sólo propone como fin esas lecturas, y nunca deduce un umbral de una lectura
  * que nadie marcó». Una casilla por lectura, todas con el nombre `lecturasDeCierre`, que es el que leen las TRES puertas que terminan una
- * corrida (`endFermentationAction`, `endDryingFormAction` y `bajarBandejaAction`). Quien lo pinta decide QUÉ lecturas ofrece
+ * corrida (`endFermentationAction`, `endDryingFormAction` y `bajarBandejaAction`) y, desde la Parte E, el manejo del proceso (`registrarIntervencionAction`). Quien lo pinta decide QUÉ lecturas ofrece
  * (`lecturasParaMarcar`) y las trae con su etiqueta ya hecha, en la zona horaria del sitio.
  */
 export function LecturasDeCierre({ idBase, lecturas }: { idBase: string; lecturas: readonly { id: string; etiqueta: string }[] }) {

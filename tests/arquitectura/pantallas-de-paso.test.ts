@@ -609,6 +609,16 @@ describe("las pantallas de paso", () => {
       }
     });
 
+    it("ConvertirLibre.tsx y la página del proceso: el formulario de convertir manda el proceso y el lote que recibe, y la página le da el proceso que se convierte (p.id) y el lote (lot.id)", () => {
+      const formulario = sinComentarios(leer(`${TRACE}/ConvertirLibre.tsx`));
+      expect(valoresOcultos(formulario, "lotProcessId"), "ConvertirLibreForm no manda el proceso que recibe").toEqual(["lotProcessId"]);
+      expect(valoresOcultos(formulario, "lotId"), "ConvertirLibreForm no manda el lote que recibe").toEqual(["lotId"]);
+      const [llamada, ...otras] = llamadas(sinComentarios(leer(PAGINA_PROCESO)), "ConvertirLibreForm");
+      expect(otras, "ConvertirLibreForm se llama más de una vez").toEqual([]);
+      expect(propDe(llamada!, "lotProcessId"), "ConvertirLibreForm no recibe el proceso que se convierte").toBe("p.id");
+      expect(propDe(llamada!, "lotId"), "ConvertirLibreForm no recibe el lote de la página").toBe("lot.id");
+    });
+
     it("la ficha: las bandejas y la medición reciben el lote (lot.id), y la medición el almacenamiento ACTUAL (currentStorage)", () => {
       const ficha = sinComentarios(leer(PAGINA_FICHA));
       const [bandejas] = llamadas(ficha, "BandejasDelSecado");
@@ -656,15 +666,15 @@ describe("las pantallas de paso", () => {
     // el servicio recibiría el id de un lote como el de un proceso, o el de una corrida como el de un lote. Aquí el análisis DESCUBRE todos y exige que cada uno esté clasificado: un campo
     // nuevo sin clasificar, o una fila de la tabla de un campo que ya no está, hace caer la prueba por su nombre.
     //
-    // **Qué mide, con números medidos con `grep` (y su control).** Archivos cubiertos: la ficha del lote y la página del proceso, y los cinco componentes que PR-B toca y que escriben
-    // o reciben esos ids (`BandejasDelSecado`, `ManejoDeFermentacionForm`, `TerminarFermentacionForm`, `MeasurementForm`, `ProcesoDelLote`). Campos ocultos: `grep -c 'type="hidden"'`
-    // da 4 (ficha) + 0 (proceso) + 9 + 2 + 2 + 12 + 10 = 39, y el extractor halla los mismos 39; de ellos 33 terminan en `Id` (ficha 4, bandejas 8, manejo 2, terminar 2, medición 7,
-    // proceso 10) y 6 no (`claveDeEnvio`, `esUltima`, `provenanceClass`, `variable`, `materialState`, `unit`: ver más abajo). Props `…Id`: las de las llamadas a los componentes
-    // exportados por esos cinco archivos —11 en la ficha (manejo 2, terminar 2, bandejas 2, medición 5) y 10 en la página del proceso (intervención 2, cerrar 2, cambiar intención 2,
-    // cambiar objetivo 2, devolver 1, abrir 1)—, 21 en total. Descubiertos 54; en la TABLA 53; en las EXCLUSIONES 1 (`selfPersonId` de la medición: preselecciona la opción de un
-    // `<select>` que el operario ve y cambia, no viaja oculto). Control de los números: el mismo `grep` sobre `BandejasDelSecado.tsx`, con sus 9 a la vista, da 9; y de las 36 líneas de
-    // la ficha con una prop `…Id={`, 9 (las 11 props) son llamadas a los cuatro componentes de arriba y 27 son de formularios que PR-B no toca (`PhotoUploadForm`, …), que quedan fuera; en la
-    // página del proceso son 8 líneas y todas son de sus seis formularios (las 10 props).
+    // **Qué mide, con números medidos con `grep` (y su control).** Archivos cubiertos: la ficha del lote y la página del proceso, y los seis componentes que PR-B toca y que escriben
+    // o reciben esos ids (`BandejasDelSecado`, `ManejoDeFermentacionForm`, `TerminarFermentacionForm`, `MeasurementForm`, `ProcesoDelLote` y, desde la Parte E, `ConvertirLibre`). Campos
+    // ocultos: `grep -c 'type="hidden"'` da 4 (ficha) + 0 (proceso) + 9 + 2 + 2 + 12 + 10 + 2 = 41, y el extractor halla los mismos 41; de ellos 35 terminan en `Id` (ficha 4, bandejas 8,
+    // manejo 2, terminar 2, medición 7, proceso 10, convertir 2) y 6 no (`claveDeEnvio`, `esUltima`, `provenanceClass`, `variable`, `materialState`, `unit`: ver más abajo). Props `…Id`: las de las
+    // llamadas a los componentes exportados por esos seis archivos —11 en la ficha (manejo 2, terminar 2, bandejas 2, medición 5) y 12 en la página del proceso (intervención 2, cerrar 2,
+    // cambiar intención 2, cambiar objetivo 2, devolver 1, abrir 1, convertir 2)—, 23 en total. Descubiertos 58; en la TABLA 57; en las EXCLUSIONES 1 (`selfPersonId` de la medición:
+    // preselecciona la opción de un `<select>` que el operario ve y cambia, no viaja oculto). Control de los números: el mismo `grep` sobre `BandejasDelSecado.tsx`, con sus 9 a la vista, da 9; y
+    // de las 36 líneas de la ficha con una prop `…Id={`, 9 (las 11 props) son llamadas a los cuatro componentes de arriba y 27 son de formularios que PR-B no toca (`PhotoUploadForm`, …), que
+    // quedan fuera; en la página del proceso son 9 líneas y todas son de sus siete formularios (las 12 props). (Antes de la Parte E: 39 ocultos, 33 en `Id`, 21 props, 54 descubiertos, 53 en la TABLA.)
     //
     // **Fuera de alcance, dicho.** Los demás archivos de `app/` que PR-B no toca (hay unos 320 `type="hidden"` en todo `app/`; ver el hallazgo de la R2) no se barren aquí, ni las props
     // de la ficha a formularios que PR-B no toca (`PhotoUploadForm`, `ProcesarMielForm`, …). **Su límite:** el análisis lee el código sin comentarios y ve los `<input type="hidden">`
@@ -679,7 +689,7 @@ describe("las pantallas de paso", () => {
     // valor** (`exportesDeValor`: `export function`, `async`, genéricos, `default`, `const` con función, flecha, `memo`, `forwardRef` o `lazy`, y `class`), no sólo por `export function`: el control
     // «cada export de valor» (más abajo) exige que todo lo que esos cinco archivos exportan sea un componente que alguna llamada de los siete archivos usa, o esté en `NO_COMPONENTES` con su razón.
 
-    const ARCHIVOS_DE_COMPONENTES = ["BandejasDelSecado.tsx", "ManejoDeFermentacionForm.tsx", "TerminarFermentacionForm.tsx", "MeasurementForm.tsx", "ProcesoDelLote.tsx"].map((f) => `${TRACE}/${f}`);
+    const ARCHIVOS_DE_COMPONENTES = ["BandejasDelSecado.tsx", "ManejoDeFermentacionForm.tsx", "TerminarFermentacionForm.tsx", "MeasurementForm.tsx", "ProcesoDelLote.tsx", "ConvertirLibre.tsx"].map((f) => `${TRACE}/${f}`);
     const ARCHIVOS_CUBIERTOS = [PAGINA_FICHA, PAGINA_PROCESO, ...ARCHIVOS_DE_COMPONENTES];
     /** Los componentes que esos cinco archivos exportan, en cualquier estilo de export: sus llamadas, en cualquiera de los siete archivos, son «un formulario» para la clase. */
     const componentesExportados = (codigo: string) => exportesDeValor(codigo).filter((e) => e.componente).map((e) => e.nombre);
@@ -718,6 +728,9 @@ describe("las pantallas de paso", () => {
         "<CambiarObjetivoForm>#1 › lotId": "lot.id",
         "<DevolverASecadoForm>#1 › lotId": "lot.id",
         "<AbrirProcesoForm>#1 › lotId": "lot.id",
+        // Parte E: la oferta de convertir recibe el proceso TERMINADO que cubre al lote (el de la iteración de la cadena, que la condición iguala a `ultimo`), no el abierto: no hay.
+        "<ConvertirLibreForm>#1 › lotProcessId": "p.id",
+        "<ConvertirLibreForm>#1 › lotId": "lot.id",
       },
       [`${TRACE}/BandejasDelSecado.tsx`]: {
         "BandejasDelSecado › oculto lotId #1": "lotId", // bajar una bandeja
@@ -757,6 +770,10 @@ describe("las pantallas de paso", () => {
         "CambiarIntencionForm › oculto lotProcessId #1": "lotProcessId",
         "CambiarIntencionForm › oculto lotId #1": "lotId",
         "DevolverASecadoForm › oculto lotId #1": "lotId",
+      },
+      [`${TRACE}/ConvertirLibre.tsx`]: {
+        "ConvertirLibreForm › oculto lotProcessId #1": "lotProcessId",
+        "ConvertirLibreForm › oculto lotId #1": "lotId",
       },
     };
     /** Lo que se descubre y NO es un id oculto de valor variable que haya que atar, con su razón. */
@@ -1089,5 +1106,41 @@ describe("las pantallas de paso", () => {
     expect(componente).toContain("TRAMOS_DE_MUCILAGO.map");
     expect(componente).not.toContain("mucilagoQuitadoPct");
     expect(leer("lib/recetas/pasosDelFormulario.ts")).not.toContain("mucilagoQuitadoPct");
+  });
+
+  it("el manejo del proceso ofrece las lecturas de cierre —las que lee su página, no una lista vacía escrita a mano— y su acción las lee (la cuarta puerta de la tarea 11)", () => {
+    const formulario = sinComentarios(bloque(leer(`${TRACE}/ProcesoDelLote.tsx`), "export function IntervencionForm(", "/**\n * Cerrar el proceso"));
+    expect(formulario.length, "el formulario de manejo vino vacío").toBeGreaterThan(200);
+    expect(formulario, "el manejo no ofrece <LecturasDeCierre con las lecturas que recibe").toMatch(/<LecturasDeCierre[^>]*\blecturas=\{lecturas\}/);
+    const accion = sinComentarios(bloque(leer("app/actions/traceability.ts"), "export async function registrarIntervencionAction(", "export async function cerrarProcesoAction("));
+    expect(accion, "la acción del manejo no lee las lecturas marcadas").toContain("lecturasDeCierre: lecturasDelFormulario(formData)");
+    // La página las pide al registro de ESTE manejo y se las da al formulario, ya con su etiqueta (no una lista escrita a mano).
+    const pagina = sinComentarios(leer(PAGINA_PROCESO));
+    expect(pagina, "la página no pide las lecturas del manejo").toContain('lecturasParaMarcar(user.userAccountId, lot.id, { registro: "lotProcessIntervention" })');
+    expect(propDe(llamadas(pagina, "IntervencionForm")[0]!, "lecturas"), "la página no le da al manejo las lecturas que leyó").toBe("lecturasDelManejo");
+    expect(pagina).toContain("const lecturasDelManejo = lecturas.map(");
+    // Control del análisis: el detector distingue las lecturas que se reciben de una lista vacía escrita a mano.
+    expect('<LecturasDeCierre idBase="i" lecturas={lecturas} />').toMatch(/<LecturasDeCierre[^>]*\blecturas=\{lecturas\}/);
+    expect('<LecturasDeCierre idBase="i" lecturas={[]} />').not.toMatch(/<LecturasDeCierre[^>]*\blecturas=\{lecturas\}/);
+  });
+
+  it("la oferta de convertir manda los campos que lee su acción, y la página la pinta sólo con puedeConvertirLibre, una vez y en el proceso que cubre al lote", () => {
+    const formulario = sinComentarios(leer(`${TRACE}/ConvertirLibre.tsx`));
+    const accion = sinComentarios(bloque(leer("app/actions/traceability.ts"), "export async function convertirLibreAction(", "export async function cambiarObjetivoAction("));
+    for (const campo of ["lotProcessId", "lotId", "nombre"]) {
+      expect(formulario, `el formulario no manda «${campo}»`).toContain(`name="${campo}"`);
+      expect(accion, `la acción no lee «${campo}»`).toContain(`formData.get("${campo}")`);
+    }
+    // Control: el bloque de la acción se leyó entero y es el de convertir.
+    expect(accion).toContain("convertirLibre(user.userAccountId");
+    const pagina = sinComentarios(leer(PAGINA_PROCESO));
+    expect(pagina).toContain("puedeConvertirLibre(user.userAccountId");
+    // Sólo se pinta si `puedeConvertirLibre` lo dijo (`convertible`), y en el proceso que cubre al lote: si no, saldría en cada proceso de la cadena.
+    expect(pagina, "la oferta no depende de `convertible` o no es sólo del último proceso").toMatch(/\{convertible && ultimo !== null && p\.id === ultimo\.id \? <ConvertirLibreForm /);
+    // Control del análisis: el patrón distingue la condición completa de una a la que le falta una parte.
+    const condicion = /\{convertible && ultimo !== null && p\.id === ultimo\.id \? <ConvertirLibreForm /;
+    expect("{convertible && ultimo !== null && p.id === ultimo.id ? <ConvertirLibreForm lotProcessId={p.id} />").toMatch(condicion);
+    expect("{ultimo !== null && p.id === ultimo.id ? <ConvertirLibreForm lotProcessId={p.id} />").not.toMatch(condicion);
+    expect("{convertible && ultimo !== null ? <ConvertirLibreForm lotProcessId={p.id} />").not.toMatch(condicion);
   });
 });

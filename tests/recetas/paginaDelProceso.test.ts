@@ -32,6 +32,8 @@ const dep = vi.hoisted(() => ({
   planear: vi.fn(),
   avisos: vi.fn(),
   bodega: vi.fn(),
+  lecturas: vi.fn(),
+  puedeConvertir: vi.fn(),
 }));
 
 vi.mock("next-intl/server", async () => {
@@ -69,6 +71,11 @@ vi.mock("../../lib/recetas/paraLasPantallas", async (original) => ({
   pasosParaElegir: dep.pasos,
   opcionesParaPlanear: dep.planear,
   avisosParaLaPagina: dep.avisos,
+  lecturasParaMarcar: dep.lecturas,
+}));
+vi.mock("../../lib/recetas/convertir", async (original) => ({
+  ...(await original<typeof import("../../lib/recetas/convertir")>()),
+  puedeConvertirLibre: dep.puedeConvertir,
 }));
 vi.mock("../../app/actions/traceability", () => ({
   abrirProcesoAction: async () => ({}),
@@ -77,6 +84,7 @@ vi.mock("../../app/actions/traceability", () => ({
   cerrarProcesoAction: async () => ({}),
   devolverASecadoAction: async () => ({}),
   registrarIntervencionAction: async () => ({}),
+  convertirLibreAction: async () => ({}),
 }));
 
 const { default: ProcesoDeLotePage } = await import("../../app/lots/[id]/process/page");
@@ -199,6 +207,8 @@ beforeEach(() => {
   dep.planear.mockResolvedValue(opcionesLibre);
   dep.avisos.mockResolvedValue([]);
   dep.bodega.mockResolvedValue(null);
+  dep.lecturas.mockResolvedValue([]);
+  dep.puedeConvertir.mockResolvedValue(false);
 });
 
 describe("la página del proceso — abrir exige receta", () => {
@@ -242,7 +252,7 @@ describe("la página del proceso — abrir exige receta", () => {
   it("quien no ve el lote recibe un 404 y la página no lee nada de lo nuevo (rechazo de quien NO debe, Ruling INV)", async () => {
     dep.resumen.mockRejectedValue(new TraceabilityAccessError("not_found"));
     await expect(pintar()).rejects.toMatchObject({ digest: expect.stringContaining("404") });
-    for (const lectura of [dep.cobertura, dep.recetas, dep.planear, dep.pasos, dep.avisos]) expect(lectura).not.toHaveBeenCalled();
+    for (const lectura of [dep.cobertura, dep.recetas, dep.planear, dep.pasos, dep.avisos, dep.lecturas, dep.puedeConvertir]) expect(lectura).not.toHaveBeenCalled();
     // Control, la respuesta contraria: quien sí ve el lote carga la página y la cobertura se lee.
     dep.resumen.mockImplementation(async (_cuenta: string, id: string) => ({ id, lotCode: "L-1" }));
     expect(await pintar()).toContain(T.processHeading);
@@ -462,5 +472,121 @@ describe("la página del proceso — el manejo con su paso", () => {
     expect(html).not.toContain("demucilage");
     // Control: con el «cómo» declarado, la línea dice el «cómo» —como hasta ahora—.
     expect(html).toContain("2026-03-02 · agua_limpia");
+  });
+});
+
+describe("la página del proceso — las lecturas que motivaron un manejo (tarea 11, §5.3)", () => {
+  /** Una lectura tal como la ofrece `lecturasParaMarcar`: el valor ya es un número. */
+  const lectura = (extra: Record<string, unknown> = {}) => ({
+    id: "m1",
+    variable: "moisture",
+    valor: 12.3,
+    unidad: "%",
+    occurredAt: new Date("2026-03-02T15:30:00Z"),
+    ...extra,
+  });
+
+  it("el formulario de manejo ofrece, como casillas, las lecturas que `lecturasParaMarcar` dice —en su orden: las más recientes primero—", async () => {
+    dep.cobertura.mockResolvedValue(cobertura("abierto", proceso()));
+    dep.lecturas.mockResolvedValue([lectura({ id: "m2", valor: 11.8, occurredAt: new Date("2026-03-03T09:00:00Z") }), lectura()]);
+    const html = await pintar();
+    expect(dep.lecturas).toHaveBeenCalledWith("cuenta-de-prueba", "lote-1", { registro: "lotProcessIntervention" });
+    const casillas = [...html.matchAll(/<input[^>]*type="checkbox"[^>]*>/g)].map((m) => m[0]);
+    expect(casillas).toHaveLength(2);
+    expect(casillas.every((c) => c.includes('name="lecturasDeCierre"'))).toBe(true);
+    expect(casillas.map((c) => /value="([^"]*)"/.exec(c)?.[1])).toEqual(["m2", "m1"]);
+    expect(html).toContain("moisture 12.3 % · ");
+  });
+
+  it("no se leen para quien no puede usar el formulario, ni con un proceso que quien mira no ve", async () => {
+    dep.cobertura.mockResolvedValue(cobertura("abierto", proceso()));
+    dep.puedeGestionarProceso.mockResolvedValue(false);
+    const sinPermiso = await pintar();
+    expect(dep.lecturas).not.toHaveBeenCalled();
+    expect(sinPermiso).not.toContain('name="lecturasDeCierre"');
+    dep.puedeGestionarProceso.mockResolvedValue(true);
+    dep.cobertura.mockResolvedValue(cobertura("abierto", { oculto: true as const, abierto: true, bloqueadoAlEntrar: false }));
+    await pintar();
+    expect(dep.lecturas).not.toHaveBeenCalled();
+    // Control: con permiso y el proceso a la vista, sí se leen, una vez.
+    dep.cobertura.mockResolvedValue(cobertura("abierto", proceso()));
+    await pintar();
+    expect(dep.lecturas).toHaveBeenCalledTimes(1);
+  });
+
+  it("sin lecturas dice que no hay y no pinta casillas", async () => {
+    dep.cobertura.mockResolvedValue(cobertura("abierto", proceso()));
+    const html = await pintar();
+    expect(html).toContain(T.lecturasDeCierreNinguna);
+    expect(html).not.toContain('name="lecturasDeCierre"');
+  });
+});
+
+describe("la página del proceso — la oferta de convertir la Libre en receta (tarea 11, §5.3)", () => {
+  const terminado = () => ({
+    ...cobertura("abierto", proceso({ endedAt: new Date("2026-03-20T12:00:00Z"), humedadDeCierre: decimal(11), diferenciaContraObjetivo: -0.5 })),
+    estado: "cerrado" as const,
+  });
+
+  it("con un proceso terminado que `puedeConvertirLibre` acepta, ofrece pedir el nombre de la receta nueva", async () => {
+    dep.cobertura.mockResolvedValue(terminado());
+    dep.puedeConvertir.mockResolvedValue(true);
+    const html = await pintar();
+    expect(dep.puedeConvertir).toHaveBeenCalledWith("cuenta-de-prueba", "proc-1");
+    expect(html).toContain(T.convertirLibreHeading);
+    expect(/<input([^>]*)name="nombre"([^>]*)>/.exec(html)?.[0]).toMatch(/\brequired\b/);
+    expect(html).toContain('value="proc-1"');
+    // Control: si no puede (no es Libre, ya se convirtió, no tiene el permiso de autoría, no ve el lote del proceso), no se pinta ni se explica.
+    dep.puedeConvertir.mockResolvedValue(false);
+    const sin = await pintar();
+    expect(sin).not.toContain(T.convertirLibreHeading);
+    expect(sin).not.toContain('name="nombre"');
+  });
+
+  it("no se pregunta por un proceso abierto ni por uno que vive en un lote que quien mira no ve", async () => {
+    dep.cobertura.mockResolvedValue(cobertura("abierto", proceso()));
+    await pintar();
+    expect(dep.puedeConvertir).not.toHaveBeenCalled();
+    dep.cobertura.mockResolvedValue({ ...cobertura("abierto", { oculto: true as const, abierto: false, bloqueadoAlEntrar: false }), estado: "cerrado" as const });
+    await pintar();
+    expect(dep.puedeConvertir).not.toHaveBeenCalled();
+    // Control: con uno terminado y a la vista sí se pregunta, una vez.
+    dep.cobertura.mockResolvedValue(terminado());
+    await pintar();
+    expect(dep.puedeConvertir).toHaveBeenCalledTimes(1);
+  });
+
+  it("la oferta no depende de gestionar el lote (C8): quien escribe recetas y sólo lo VE la recibe, y sigue sin ningún otro formulario", async () => {
+    dep.cobertura.mockResolvedValue(terminado());
+    dep.puedeGestionarLote.mockResolvedValue(false);
+    dep.puedeConvertir.mockResolvedValue(true);
+    const html = await pintar();
+    expect(dep.puedeConvertir).toHaveBeenCalledWith("cuenta-de-prueba", "proc-1");
+    expect(html).toContain(T.convertirLibreHeading);
+    expect(/<input([^>]*)name="nombre"([^>]*)>/.exec(html)?.[0]).toMatch(/\brequired\b/);
+    // Control: la cuenta de este render NO gestiona el lote (la página lo dice) y no recibe el formulario de abrir un proceso.
+    expect(html).toContain(T.soloLecturaEnEsteLote);
+    expect(html).not.toContain('name="processRecipeVersionId"');
+    // Control: si el servicio no se lo acepta, no se le pinta.
+    dep.puedeConvertir.mockResolvedValue(false);
+    expect(await pintar()).not.toContain(T.convertirLibreHeading);
+  });
+
+  it("con dos procesos en la cadena, la oferta sale UNA vez y para el que cubre al lote —el último—, no para su antecesor", async () => {
+    const cerrado = (extra: Record<string, unknown>) => proceso({ endedAt: new Date("2026-03-20T12:00:00Z"), humedadDeCierre: decimal(11), diferenciaContraObjetivo: -0.5, ...extra });
+    const antecesor = cerrado({ id: "proc-0", sequenceOrder: 1 });
+    const vigente = cerrado({ id: "proc-1", sequenceOrder: 2 });
+    dep.cobertura.mockResolvedValue({ ...cobertura("abierto", vigente), estado: "cerrado" as const, cadena: [antecesor, vigente] });
+    dep.puedeConvertir.mockResolvedValue(true);
+    const html = await pintar();
+    // Se pregunta por el vigente y por ningún otro.
+    expect(dep.puedeConvertir).toHaveBeenCalledTimes(1);
+    expect(dep.puedeConvertir).toHaveBeenCalledWith("cuenta-de-prueba", "proc-1");
+    expect(html.split(T.convertirLibreHeading!).length - 1, "la oferta salió más de una vez").toBe(1);
+    expect(html).toMatch(/name="lotProcessId" value="proc-1"/);
+    expect(html).not.toMatch(/name="lotProcessId" value="proc-0"/);
+    // Control: la cadena se pintó entera —los dos procesos están en la página—, así que el «una vez» no es una página con uno solo.
+    expect(html).toContain("Proceso 1");
+    expect(html).toContain("Proceso 2");
   });
 });

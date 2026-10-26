@@ -15,6 +15,7 @@ import {
 import { OPCION_LIBRE, type OpcionesParaPlanear, type PasosParaElegir } from "../../../lib/recetas/pasosDelFormulario";
 import { ElegirPaso } from "./ElegirPaso";
 import { PasosPlaneados } from "./PasosPlaneados";
+import { LecturasDeCierre } from "./LecturasDeCierre";
 
 const inicial: TraceabilityActionState = {};
 
@@ -180,19 +181,22 @@ export function AbrirProcesoForm({
  * Parte 2a, tarea 13 (§4.1, decisión de Daniel del 2026-10-03): **el acto es el tipo de paso.** El despulpado y el lavado no tenían con qué registrarse
  * —los catálogos de manejo son ejes, no actos—, así que ahora el formulario deja elegir el paso de la receta (que trae su tipo) o, sin paso, declarar el
  * acto; y el valor de catálogo pasa a ser el «cómo», opcional. Con paso, el servicio toma el tipo del paso; sin paso bajo una receta con pasos es una
- * desviación y pide su motivo (`ElegirPaso`).
+ * desviación y pide su motivo (`ElegirPaso`). Y (commit 5, tarea 11 §5.3) deja marcar las lecturas que lo motivaron: la cuarta puerta de `lecturasDeCierre`.
  */
 export function IntervencionForm({
   lotProcessId,
   lotId,
   opciones,
   paso,
+  lecturas,
 }: {
   lotProcessId: string;
   lotId: string;
   opciones: OpcionSimple[];
   /** Los pasos que un manejo puede cumplir y los actos que se pueden declarar (los tipos de la tarea 8); `null` si no se leyeron. */
   paso: PasosParaElegir | null;
+  /** Las lecturas que se pueden marcar como las que motivaron el manejo (`lecturasParaMarcar`), con su etiqueta ya hecha. */
+  lecturas: { id: string; etiqueta: string }[];
 }) {
   const [estado, accion, pending] = useActionState(registrarIntervencionAction, inicial);
   const t = useTranslations("Traceability");
@@ -224,6 +228,7 @@ export function IntervencionForm({
         <label htmlFor="i-notes">{t("notesLabel")}</label>
         <input id="i-notes" name="notes" type="text" />
       </div>
+      <LecturasDeCierre idBase="i" lecturas={lecturas} />
       {estado.error ? (
         <p className="nn-error" role="alert">
           {estado.error}

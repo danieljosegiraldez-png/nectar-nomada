@@ -55,6 +55,12 @@ const CALCULOS_SIN_LOS_QUE_LA_COLA_NO_EXISTE = [
   // Los dos que `paraLasPantallas.ts` y la acción de abrir consumen dentro de `lib/recetas`, con la ruta con que los importan (`./avance`, `recetas/libre`): ése es el texto que se busca.
   { modulo: "./avance", simbolo: "avanceDelProceso", quePasaSiNadieLoLlama: "nadie propone el siguiente paso de la receta: el avance está calculado y probado y no llega a ninguna pantalla" },
   { modulo: "recetas/libre", simbolo: "parecidoDeLaLibre", quePasaSiNadieLoLlama: "el rechazo de una Libre parecida a una publicada no dice CUÁL: el operario no sabe qué receta usar en su lugar" },
+  // **Añadido el 2026-10-24 (Parte 2a, tarea 13, commit 5), cuando las tareas 10 y 11 dejaron la pantalla de lo suyo a ésta.** La tarea 11 calcula, guarda y
+  // convierte, y dijo que no pinta nada; si ninguna pantalla lo pide, el operario no puede marcar lo que motivó un manejo ni convertir su Libre, y ninguna otra
+  // compuerta lo notaría: sus pruebas pasan.
+  { modulo: "recetas/convertir", simbolo: "convertirLibre", quePasaSiNadieLoLlama: "una receta Libre terminada por humedad no se puede convertir en receta: lo que la ejecución enseñó se pierde" },
+  { modulo: "recetas/convertir", simbolo: "puedeConvertirLibre", quePasaSiNadieLoLlama: "la oferta de convertir se pintaría a quien el servicio va a rechazar, o a nadie" },
+  { modulo: "recetas/lecturasDeCierre", simbolo: "marcarLecturasDeCierre", quePasaSiNadieLoLlama: "terminar una corrida o registrar un manejo ignora las lecturas que el operario marcó" },
 ] as const;
 
 /**

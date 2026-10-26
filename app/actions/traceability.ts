@@ -39,6 +39,7 @@ import { claveDeErrorDeProceso } from "../../lib/traceability/errorDeProceso";
 import { claveDeErrorParaLaFicha } from "../../lib/recetas/errorParaLaFicha";
 import { parecidoDeLaLibre } from "../../lib/recetas/libre";
 import { camposDePaso, lecturasDelFormulario, libreDelFormulario } from "../../lib/recetas/pasosDelFormulario";
+import { convertirLibre } from "../../lib/recetas/convertir";
 import { RecipeError, claveDeErrorDeReceta } from "../../lib/recetas/errorDeReceta";
 import { agregarPaso, actualizarPaso, quitarPaso, moverPaso, publicarVersion } from "../../lib/recetas/pasos";
 import { crearRecetaEnBorrador, nuevaVersionBorrador, derivarReceta } from "../../lib/recetas/versiones";
@@ -2721,6 +2722,39 @@ export async function abrirProcesoAction(
   redirect(`/lots/${lotId}/process`);
 }
 
+/**
+ * Convertir la receta Libre de un proceso terminado en una receta de la organización — Parte 2a, tarea 13 (commit 5), diseño §5.3 y tarea 11.
+ *
+ * El servicio (`convertirLibre`) decide todo: el permiso (`view` sobre el lote del proceso —no `manage`: convertir es un acto de autoría que lee el proceso, C8— y la autoría de recetas de su
+ * organización, `exigeAutoriaDeReceta`: el permiso del Coffee Process Manager, V16), que el proceso haya terminado por humedad, que sea de una Libre y que no se haya convertido ya, y el nombre
+ * (`nombre_requerido`, `nombre_repetido`). Aquí sólo se leen los dos campos y se traduce lo que rechaza. Vuelve a la receta nueva, que nace en borrador: es donde se edita lo que la ejecución
+ * enseñó (tarea 14). Con `?ok=convertida`: el editor de la 14 (en `main` con el PR-A) lo lee y dice que la receta viene de una Libre. `redirect` lanza, así que va fuera del `try`.
+ */
+export async function convertirLibreAction(
+  _prevState: TraceabilityActionState,
+  formData: FormData,
+): Promise<TraceabilityActionState> {
+  const user = await getCurrentUser();
+  if (!user) redirect("/login");
+  const t = await getTranslations("Traceability");
+
+  const lotId = String(formData.get("lotId") ?? "");
+  let recetaNueva: string;
+  try {
+    const convertida = await convertirLibre(user.userAccountId, {
+      lotProcessId: String(formData.get("lotProcessId") ?? ""),
+      nombre: String(formData.get("nombre") ?? ""),
+    });
+    recetaNueva = convertida.recipeId;
+  } catch (error) {
+    return { error: await friendlyError(t, error) };
+  }
+
+  revalidatePath(`/lots/${lotId}/process`);
+  revalidatePath("/recipes");
+  redirect(`/recipes/${recetaNueva}?ok=convertida`);
+}
+
 export async function cambiarObjetivoAction(
   _prevState: TraceabilityActionState,
   formData: FormData,
@@ -2786,6 +2820,9 @@ export async function registrarIntervencionAction(
       // El acto (`stepTypeValueId`), el paso y el motivo los decide `exigePasoCoherente` dentro de la transacción de `registrarIntervencion`.
       catalogValueId: emptyToNull(formData.get("catalogValueId")),
       ...actoDelManejo,
+      // Parte 2a, tarea 13 (commit 5; §5.3 y tarea 11): las lecturas que el operario marcó como las que motivaron el manejo, una vez cada una. El servicio las marca en la
+      // misma transacción y rechaza (`lectura_de_cierre_ajena`, `lectura_reemplazada`) las que no son vigentes y del lote del proceso o de un descendiente, desde que el proceso empezó.
+      lecturasDeCierre: lecturasDelFormulario(formData),
       occurredAt: new Date(),
       notes: emptyToNull(formData.get("notes")),
     });

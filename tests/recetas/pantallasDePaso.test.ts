@@ -45,6 +45,10 @@ const deps = vi.hoisted(() => ({
   termina: async function endFermentationAction() {
     return {};
   },
+  /** La tercera, la de convertir la Libre (Parte E): distinguible de las otras dos por identidad y por nombre, por la misma razón. */
+  convierte: async function convertirLibreAction() {
+    return {};
+  },
 }));
 vi.mock("react", async (importOriginal) => {
   const real = await importOriginal<typeof import("react")>();
@@ -66,6 +70,7 @@ vi.mock("next-intl", async () => {
 vi.mock("../../app/actions/traceability", () => ({
   recordFermentationInterventionAction: deps.manejo,
   endFermentationAction: deps.termina,
+  convertirLibreAction: deps.convierte,
 }));
 
 const { ElegirPaso } = await import("../../app/components/traceability/ElegirPaso");
@@ -73,6 +78,7 @@ const { LecturasDeCierre } = await import("../../app/components/traceability/Lec
 const { FilaDeLaLibre, filaPlaneadaVacia, PasosPlaneados, SelectorDeMucilago } = await import("../../app/components/traceability/PasosPlaneados");
 const { ManejoDeFermentacionForm } = await import("../../app/components/traceability/ManejoDeFermentacionForm");
 const { TerminarFermentacionForm } = await import("../../app/components/traceability/TerminarFermentacionForm");
+const { ConvertirLibreForm } = await import("../../app/components/traceability/ConvertirLibre");
 const { PasosYMotivoDeLaLibre } = await import("../../app/components/traceability/ProcesoDelLote");
 
 const T = es.Traceability as Record<string, string>;
@@ -604,6 +610,31 @@ describe("TerminarFermentacionForm — terminar una fermentación", () => {
   });
 });
 
+describe("ConvertirLibreForm — convertir la Libre de un proceso terminado en una receta, diseño §5.3", () => {
+  it("pide el nombre de la receta nueva —obligatorio— y lleva el proceso y el lote ocultos", () => {
+    const html = pintar(ConvertirLibreForm, { lotProcessId: "proc-9", lotId: "lote-1" });
+    const nombre = /<input([^>]*)name="nombre"([^>]*)>/.exec(html);
+    expect(nombre?.[0]).toMatch(/\brequired\b/);
+    expect(html).toContain('name="lotProcessId"');
+    expect(html).toContain('value="proc-9"');
+    expect(html).toContain('name="lotId"');
+    expect(html).toContain(T.convertirLibreHeading);
+    expect(html).toContain(T.convertirLibreHelp);
+    expect(html).toContain(T.convertirLibreButton);
+    // Control: es un formulario con su botón de envío, y en el primer render no pinta ningún error.
+    expect(html).toMatch(/<button[^>]*type="submit"/);
+    expect(html).not.toContain('role="alert"');
+  });
+
+  it("ConvertirLibreForm: la etiqueta del nombre apunta al id de su control, y cada proceso tiene el suyo", () => {
+    exigirEtiquetasLigadas(pintar(ConvertirLibreForm, { lotProcessId: "proc-9", lotId: "lote-1" }), 1);
+    // El id del campo lleva el del proceso: dos formularios en una página (una cadena con dos procesos) no repetirían id.
+    const idDelNombre = (proceso: string) => /<input[^>]*\bid="([^"]*)"[^>]*name="nombre"/.exec(pintar(ConvertirLibreForm, { lotProcessId: proceso, lotId: "lote-1" }))?.[1];
+    expect(idDelNombre("proc-9"), "el campo del nombre no lleva id").toBeTruthy();
+    expect(idDelNombre("proc-9")).not.toBe(idDelNombre("proc-10"));
+  });
+});
+
 /**
  * **Ida y vuelta.** Las pruebas de arriba miran lo que cada componente pinta; ésta, que lo que MANDA es lo que sus lectores del `FormData` entienden. Se pinta el componente, se arma el
  * `FormData` de su HTML como lo haría un navegador (`formDataDeHtml`, con sus propias pruebas) y se le da a `camposDePaso`, `lecturasDelFormulario` o `libreDelFormulario`, o se compara
@@ -736,14 +767,19 @@ describe("los formularios nuevos — atados a su acción, y con el error que ell
   };
   const PROPS_TERMINAR = { lotId: "lote-1", fermentationRunId: "f1", lecturas: [] };
   const PROPS_MANEJO = { lotId: "lote-1", fermentationRunId: "f1", pasos: datos({ pasos: [], tipos: [] }) };
+  const PROPS_CONVERTIR = { lotProcessId: "proc-9", lotId: "lote-1" };
 
   it("control del análisis: las dos acciones simuladas son distintas, y el <form> de cada componente lleva el action de su useActionState", () => {
     expect(deps.manejo).not.toBe(deps.termina);
+    expect(deps.convierte).not.toBe(deps.termina);
+    expect(deps.convierte).not.toBe(deps.manejo);
     expect(deps.manejo.name).toBe("recordFermentationInterventionAction");
     expect(deps.termina.name).toBe("endFermentationAction");
+    expect(deps.convierte.name).toBe("convertirLibreAction");
     for (const [nombre, r] of [
       ["TerminarFermentacionForm", pintarYLigar(TerminarFermentacionForm, PROPS_TERMINAR)],
       ["ManejoDeFermentacionForm", pintarYLigar(ManejoDeFermentacionForm, PROPS_MANEJO)],
+      ["ConvertirLibreForm", pintarYLigar(ConvertirLibreForm, PROPS_CONVERTIR)],
     ] as const) {
       expect(r.llamadasAUseActionState, `${nombre}: una llamada a useActionState`).toBe(1);
       expect(r.url, `${nombre}: el <form> no lleva el action que le da useActionState`).toMatch(/^\/__accion\/\d+$/);
@@ -761,6 +797,21 @@ describe("los formularios nuevos — atados a su acción, y con el error que ell
     const { accion } = pintarYLigar(ManejoDeFermentacionForm, PROPS_MANEJO);
     expect(accion).toBe(deps.manejo);
     expect(accion).not.toBe(deps.termina);
+  });
+
+  it("ConvertirLibreForm queda atado a convertirLibreAction, y no a la de terminar ni a la del manejo", () => {
+    const { accion } = pintarYLigar(ConvertirLibreForm, PROPS_CONVERTIR);
+    expect(accion).toBe(deps.convierte);
+    expect(accion).not.toBe(deps.termina);
+    expect(accion).not.toBe(deps.manejo);
+  });
+
+  it("ConvertirLibreForm pinta el error que devuelve su acción, con role=alert y su frase (un nombre repetido, ya convertida); sin error no pinta ninguna alerta", () => {
+    const frase = "Ya hay una receta con ese nombre en la organización.";
+    expect(alerta(pintarYLigar(ConvertirLibreForm, PROPS_CONVERTIR, { error: frase }).html)).toBe(frase);
+    // Control: con el estado vacío (el inicial) o sin texto de error no hay alerta que enseñar.
+    expect(pintarYLigar(ConvertirLibreForm, PROPS_CONVERTIR).html).not.toContain('role="alert"');
+    expect(pintarYLigar(ConvertirLibreForm, PROPS_CONVERTIR, {}).html).not.toContain('role="alert"');
   });
 
   it("TerminarFermentacionForm pinta el error que devuelve su acción, con role=alert y su frase; sin error no pinta ninguna alerta", () => {

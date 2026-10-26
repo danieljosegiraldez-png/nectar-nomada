@@ -37,7 +37,9 @@ import {
   LotProcessError,
 } from "../../../../lib/traceability/lotProcess";
 import { listRecipeVersionsForLot } from "../../../../lib/traceability/processTargets";
-import { avisosParaLaPagina, opcionesParaPlanear, pasosParaElegir, type AvisoParaLaPagina } from "../../../../lib/recetas/paraLasPantallas";
+import { avisosParaLaPagina, lecturasParaMarcar, opcionesParaPlanear, pasosParaElegir, type AvisoParaLaPagina } from "../../../../lib/recetas/paraLasPantallas";
+import { puedeConvertirLibre } from "../../../../lib/recetas/convertir";
+import { mostrarInstante } from "../../../../lib/time/mostrarInstante";
 import { getCurrentStorageAssignment } from "../../../../lib/traceability/storage";
 import {
   AbrirProcesoForm,
@@ -47,6 +49,7 @@ import {
   DevolverASecadoForm,
   IntervencionForm,
 } from "../../../components/traceability/ProcesoDelLote";
+import { ConvertirLibreForm } from "../../../components/traceability/ConvertirLibre";
 
 export const dynamic = "force-dynamic";
 
@@ -104,6 +107,20 @@ export default async function ProcesoDeLotePage({ params }: { params: Promise<{ 
       // Los pasos de un manejo, sólo para quien puede registrarlo; los avisos de la recepción, sólo con un proceso que quien mira ve (R7).
       pasos: puedeGestionarElAbierto ? await pasosParaElegir(user.userAccountId, lot.id, "lotProcessIntervention") : null,
       avisos: cobertura.vigente && !cobertura.vigente.oculto ? await avisosParaLaPagina(user.userAccountId, lot.id) : [],
+      // Parte 2a, tarea 13 (commit 5; §5.3 y tarea 11): las lecturas que se pueden marcar al registrar un manejo —las que `lecturasCandidatasDeCierre` define para el
+      // proceso que cubre al lote: la misma definición con la que el servicio valida—, sólo para quien puede usar el formulario. `lecturasParaMarcar` pide ver el
+      // lote, quita lo de lotes que quien mira no ve y devuelve las más recientes primero.
+      lecturas:
+        puedeGestionarElAbierto && cobertura.vigente && !cobertura.vigente.oculto
+          ? await lecturasParaMarcar(user.userAccountId, lot.id, { registro: "lotProcessIntervention" })
+          : [],
+      // La oferta de convertir la Libre del proceso que cubre al lote, si terminó. `puedeConvertirLibre` dice LO MISMO que el servicio (ver el lote del proceso —no gestionarlo: C8—, la autoría
+      // de recetas de su organización —el permiso del Coffee Process Manager—, terminado por humedad, Libre y sin conversión previa); no se pregunta por uno abierto ni por uno
+      // que quien mira no ve. No depende de `puedeGestionar`: quien escribe recetas y sólo ve el lote también la ve.
+      convertible:
+        cobertura.vigente && !cobertura.vigente.oculto && cobertura.vigente.endedAt !== null
+          ? await puedeConvertirLibre(user.userAccountId, cobertura.vigente.id)
+          : false,
     };
   } catch (error) {
     if (error instanceof LotProcessError) {
@@ -121,7 +138,7 @@ export default async function ProcesoDeLotePage({ params }: { params: Promise<{ 
     }
     throw error;
   }
-  const { cobertura, puede, puedeDevolver, puedeGestionarElAbierto, recetas, libre, pasos, avisos } = cargado;
+  const { cobertura, puede, puedeDevolver, puedeGestionarElAbierto, recetas, libre, pasos, avisos, lecturas, convertible } = cargado;
   const { intervenciones, mediciones, grados, estadosDeCereza, motivosDeDevolucion, tiposDePasoDeIntervencion } = cargado.opciones;
 
   // Parte 1, R7: el proceso que CUBRE al lote, que puede vivir en un ancestro. Una mezcla no tiene vigente.
@@ -145,6 +162,11 @@ export default async function ProcesoDeLotePage({ params }: { params: Promise<{ 
   const enBodega = (await getCurrentStorageAssignment(user.userAccountId, lot.id)) !== null;
 
   const fecha = (d: Date | null) => (d === null ? "—" : d.toISOString().slice(0, 10));
+  // Las lecturas que se pueden marcar, con su etiqueta ya hecha. `getLotSummary` no trae la zona del sitio: se usa la de siempre (`mostrarInstante` sin zona).
+  const lecturasDelManejo = lecturas.map((l) => ({
+    id: l.id,
+    etiqueta: `${l.variable} ${l.valor} ${l.unidad} · ${mostrarInstante(l.occurredAt, null)}`,
+  }));
   // Los parámetros de la banda de Brix de la receta, como los pide cada texto de aviso: `forma` dice cuáles de los dos límites existen, y el que no existe viaja
   // en blanco. Es el contrato que `tests/recetas/pantallasDePaso.test.ts` (tabla PARAMETROS) prueba en es y en.
   const bandaDelAviso = ({ min, max }: { min: number | null; max: number | null }) => ({
@@ -262,6 +284,9 @@ export default async function ProcesoDeLotePage({ params }: { params: Promise<{ 
             </p>
           ) : null}
 
+          {/* Parte 2a, tarea 13 (commit 5; §5.3): terminó, y su Libre se puede convertir en una receta de la organización; el nombre lo pone quien convierte. */}
+          {convertible && ultimo !== null && p.id === ultimo.id ? <ConvertirLibreForm lotProcessId={p.id} lotId={lot.id} /> : null}
+
           {p.interventions.length > 0 ? (
             <ul>
               {p.interventions.map((i) => (
@@ -298,6 +323,7 @@ export default async function ProcesoDeLotePage({ params }: { params: Promise<{ 
               lotId={lot.id}
               opciones={intervenciones}
               paso={pasos === null ? null : { ...pasos, tipos: tiposDePasoDeIntervencion }}
+              lecturas={lecturasDelManejo}
             />
           </section>
 

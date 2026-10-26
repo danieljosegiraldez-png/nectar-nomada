@@ -27,6 +27,7 @@ const dep = vi.hoisted(() => ({
   intervencion: vi.fn(),
   bajar: vi.fn(),
   parecido: vi.fn(),
+  convertir: vi.fn(),
 }));
 vi.mock("../../lib/auth/session", () => ({ getCurrentUser: dep.user }));
 vi.mock("../../lib/traceability/fermentation", async (original) => ({
@@ -53,6 +54,10 @@ vi.mock("../../lib/recetas/libre", async (original) => ({
   ...(await original<typeof import("../../lib/recetas/libre")>()),
   parecidoDeLaLibre: dep.parecido,
 }));
+vi.mock("../../lib/recetas/convertir", async (original) => ({
+  ...(await original<typeof import("../../lib/recetas/convertir")>()),
+  convertirLibre: dep.convertir,
+}));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("next/navigation", () => ({
   redirect: (ruta: string) => {
@@ -68,6 +73,7 @@ vi.mock("next-intl/server", () => ({
 
 import {
   abrirProcesoAction,
+  convertirLibreAction,
   endDryingFormAction,
   endFermentationAction,
   recordFermentationInterventionAction,
@@ -101,6 +107,7 @@ beforeEach(() => {
   for (const m of [dep.empezarFermentacion, dep.manejo, dep.terminarFermentacion, dep.empezarSecado, dep.terminarSecado, dep.abrir, dep.intervencion, dep.bajar]) {
     m.mockResolvedValue({});
   }
+  dep.convertir.mockResolvedValue({ recipeId: "receta-nueva", versionId: "version-nueva", pasos: 3, finesPropuestos: 0, sinDireccion: [] });
 });
 
 describe("startFermentationAction — el paso, el tipo y el motivo", () => {
@@ -163,6 +170,26 @@ describe("registrarIntervencionAction — el acto es el tipo de paso", () => {
   it("un manejo sin acto sale con su frase", async () => {
     dep.intervencion.mockRejectedValueOnce(new LotProcessError("intervencion_sin_acto"));
     await expect(registrarIntervencionAction({}, form({ lotProcessId: "p1", lotId: "lote-1" }))).resolves.toEqual({ error: "error_proceso_intervencion_sin_acto" });
+  });
+
+  it("lleva las lecturas marcadas, una vez cada una, y [] si no se marcó ninguna (la cuarta puerta de la tarea 11)", async () => {
+    const marcadas = form({ lotProcessId: "p1", lotId: "lote-1", catalogValueId: "cat-1", lecturasDeCierre: ["m1", "m2", "m1"] });
+    await expect(registrarIntervencionAction({}, marcadas)).rejects.toThrow("redirect:/lots/lote-1/process");
+    expect(entrada(dep.intervencion)).toMatchObject({ lecturasDeCierre: ["m1", "m2"] });
+    dep.intervencion.mockClear();
+    await expect(registrarIntervencionAction({}, form({ lotProcessId: "p1", lotId: "lote-1", catalogValueId: "cat-1" }))).rejects.toThrow("redirect:/lots/lote-1/process");
+    expect(entrada(dep.intervencion)).toMatchObject({ lecturasDeCierre: [] });
+  });
+
+  it("una lectura que ya no vale sale con su frase: reemplazada por una corrección, o ajena", async () => {
+    dep.intervencion.mockRejectedValueOnce(new LotProcessError("lectura_reemplazada"));
+    await expect(registrarIntervencionAction({}, form({ lotProcessId: "p1", lotId: "lote-1", catalogValueId: "cat-1", lecturasDeCierre: "m1" }))).resolves.toEqual({
+      error: "error_proceso_lectura_reemplazada",
+    });
+    dep.intervencion.mockRejectedValueOnce(new LotProcessError("lectura_de_cierre_ajena"));
+    await expect(registrarIntervencionAction({}, form({ lotProcessId: "p1", lotId: "lote-1", catalogValueId: "cat-1", lecturasDeCierre: "m9" }))).resolves.toEqual({
+      error: "error_proceso_lectura_de_cierre_ajena",
+    });
   });
 });
 
@@ -382,6 +409,43 @@ describe("bajarBandejaAction — la tercera puerta de cierre", () => {
   });
 });
 
+describe("convertirLibreAction — la oferta de convertir la Libre de un proceso terminado en receta (diseño §5.3)", () => {
+  const convertir = (extra: Record<string, string> = {}) => form({ lotProcessId: "p1", lotId: "lote-1", nombre: "  Lavado de la finca  ", ...extra });
+
+  it("lleva el proceso y el nombre, y vuelve a la receta nueva —un borrador: es donde se edita— con `?ok=convertida`, que su editor lee", async () => {
+    await expect(convertirLibreAction({}, convertir())).rejects.toThrow("redirect:/recipes/receta-nueva?ok=convertida");
+    // El servicio recorta el nombre y lo decide (`nombre_requerido`, `nombre_repetido`): la acción no lo toca.
+    expect(entrada(dep.convertir)).toMatchObject({ lotProcessId: "p1", nombre: "  Lavado de la finca  " });
+  });
+
+  it("un rechazo de la receta sale como una frase y no como un 500; sin el permiso de autoría sale la suya", async () => {
+    dep.convertir.mockRejectedValueOnce(new RecipeError("nombre_repetido"));
+    await expect(convertirLibreAction({}, convertir())).resolves.toEqual({ error: "error_receta_nombre_repetido" });
+    dep.convertir.mockRejectedValueOnce(new RecipeError("ya_convertida"));
+    await expect(convertirLibreAction({}, convertir())).resolves.toEqual({ error: "error_receta_ya_convertida" });
+    dep.convertir.mockRejectedValueOnce(new RecipeError("sin_permiso_de_autoria"));
+    await expect(convertirLibreAction({}, convertir())).resolves.toEqual({ error: "error_receta_sin_permiso_de_autoria" });
+  });
+
+  it("quien no ve el lote del proceso recibe la frase del acceso y la acción no sigue: ni revalida ni redirige (el servicio pide `view` sobre el lote del proceso)", async () => {
+    dep.convertir.mockRejectedValueOnce(new TraceabilityAccessError("not_found"));
+    vi.mocked(revalidatePath).mockClear();
+    await expect(convertirLibreAction({}, convertir())).resolves.toEqual({ error: "error_access|not_found" });
+    expect(revalidatePath).not.toHaveBeenCalled();
+    // Control, la respuesta contraria: sin rechazo la misma entrada sigue hasta el final —revalida y redirige a la receta nueva.
+    await expect(convertirLibreAction({}, convertir())).rejects.toThrow("redirect:/recipes/receta-nueva?ok=convertida");
+    expect(revalidatePath).toHaveBeenCalled();
+  });
+
+  it("sin sesión manda a entrar sin llamar al servicio, y lo que no tiene frase propia sigue subiendo", async () => {
+    dep.user.mockResolvedValueOnce(null);
+    await expect(convertirLibreAction({}, convertir())).rejects.toThrow("redirect:/login");
+    expect(dep.convertir).not.toHaveBeenCalled();
+    dep.convertir.mockRejectedValueOnce(new Error("boom"));
+    await expect(convertirLibreAction({}, convertir())).rejects.toThrow("boom");
+  });
+});
+
 // ── Ruling INV (registro, 2026-10-04): la protección no es un comentario ──────────────────────────────────────────────────────────────────────────────────────────
 // Cada acción que esta tarea escribe o cambia toca datos de un lote o de una receta, y por eso lleva su prueba de rechazo de quien NO debe, con su control. La autorización
 // es del SERVICIO (`requireLotAccess`, `exigePasoCoherente`…: sus pruebas con base viven en las tareas 7, 8, 10 y 11); lo que ESTA capa puede hacer mal, y aquí se fija, son dos
@@ -398,6 +462,7 @@ describe("quien no puede, no consigue nada (Ruling INV)", () => {
     { nombre: "endFermentationAction", llamar: () => endFermentationAction({}, form({ ...lote, fermentationRunId: "f1", outputLotCode: "L-2" })), servicio: dep.terminarFermentacion, error: { error: "error_access|forbidden" } },
     { nombre: "abrirProcesoAction", llamar: () => abrirProcesoAction({}, form({ ...lote, intent: "probar", targetMoisturePct: "11.5", processRecipeVersionId: "v1" })), servicio: dep.abrir, error: { error: "error_access|forbidden" } },
     { nombre: "bajarBandejaAction", llamar: () => bajarBandejaAction({}, form({ ...lote, dryingRunTrayId: "t1" })), servicio: dep.bajar, error: { error: "sin_acceso" } },
+    { nombre: "convertirLibreAction", llamar: () => convertirLibreAction({}, form({ ...lote, lotProcessId: "p1", nombre: "Lavado de la finca" })), servicio: dep.convertir, error: { error: "error_access|forbidden" } },
   ];
   // El resultado de una acción que SÍ llegó al final: unas redirigen (el redirect simulado lanza) y otras devuelven su estado. Para el control sólo importa que el servicio fue llamado.
   const hastaElFinal = (llamar: () => Promise<unknown>) => llamar().then(() => undefined, () => undefined);
@@ -439,7 +504,7 @@ describe("quien no puede, no consigue nada (Ruling INV)", () => {
         (estado) => ({ estado }),
         (redireccion: Error) => ({ redireccion: redireccion.message }),
       );
-      const termino = "redireccion" in sale ? sale.redireccion.startsWith("redirect:/lots/lote-1") : JSON.stringify(sale.estado) === "{}";
+      const termino = "redireccion" in sale ? /^redirect:\/(lots\/lote-1|recipes\/)/.test(sale.redireccion) : JSON.stringify(sale.estado) === "{}";
       expect(termino, `${nombre} no terminó con el servicio en verde: ${JSON.stringify(sale)}`).toBe(true);
       expect(revalidatePath, `${nombre} no revalidó tras un éxito`).toHaveBeenCalled();
     }
