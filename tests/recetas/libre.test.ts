@@ -852,6 +852,38 @@ describe("Parte 2a, §5.2 — el control de parecido", () => {
     expect((await abrirLibre(l, libre(conVacia))).processRecipeVersionId, "control: la Libre con una fila vacía de más no abrió").toBeTruthy();
   }, 90000);
 
+  it("un modo de secado que no es de DryingEnvironment se rechaza con valor_de_otro_catalogo ANTES de la base: ni un 500 de Prisma ni una Libre a medias —en la Libre y en el editor— (AUD-1, hallazgo 6)", async () => {
+    // `libreDelFormulario` castea el modo de secado sin validarlo («lo rechaza el servicio»), pero el servicio no lo miraba: un `pasos[0][modoSecado]=zzz` forjado llegaba hasta el enum de
+    // Prisma dentro de la transacción de `abrirProceso` y salía como un 500. Se valida contra `AMBIENTES_DE_SECADO`, como ya hacía el lector del editor (`elegirONulo`).
+    const l = await lote("AUD1-H6");
+    const antes = await libresDeLaOrg();
+    const secado = await valorDe("tipo_paso", "drying");
+    const formulario = (modo: string) => {
+      const f = new FormData();
+      f.append("processRecipeVersionId", OPCION_LIBRE);
+      f.append("pasos[0][stepTypeValueId]", secado);
+      f.append("pasos[0][modoSecado]", modo);
+      return f;
+    };
+    const libre = (modo: string) => libreDelFormulario(formulario(modo))!;
+    // Fila patrón: el valor forjado SÍ llega al servicio tal cual (si el lector lo hubiera descartado, el rechazo de abajo sería del lector y no del servicio).
+    expect(libre("zzz").pasos[0]!.modoSecado, "control: el lector no pasó el valor forjado").toBe("zzz");
+    for (const forjado of ["zzz", "AFRICAN_BED_OUTDOOR", "african bed", "'; drop table lot; --"]) {
+      await rechaza(abrirLibre(l, libre(forjado)), "valor_de_otro_catalogo");
+    }
+    expect(await libresDeLaOrg(), "un rechazo dejó una receta Libre").toBe(antes);
+    expect(await procesosDe(l), "un rechazo dejó un proceso").toBe(0);
+    // El editor (agregarPaso) pasa por el mismo `validarPaso`: el servicio lo rechaza aunque quien llama no sea el lector del formulario.
+    const borrador = await crearRecetaEnBorrador(autor, { name: `LIBRE modo de secado ${RUN}`, organizationId: orgId });
+    await rechaza(agregarPaso(autor, { recipeVersionId: borrador.versionId, despuesDeSeq: null, paso: { stepTypeValueId: secado, modoSecado: "zzz" as never } }), "valor_de_otro_catalogo");
+    // Control: un valor del enum abre, y se guarda tal cual; en el editor también.
+    const abierta = await abrirLibre(l, libre("african_bed_outdoor"));
+    const guardado = await prisma.processRecipeStep.findFirstOrThrow({ where: { recipeVersionId: abierta.processRecipeVersionId! }, select: { modoSecado: true } });
+    expect(guardado.modoSecado, "control: el valor válido no se guardó").toBe("african_bed_outdoor");
+    const creado = await agregarPaso(autor, { recipeVersionId: borrador.versionId, despuesDeSeq: null, paso: { stepTypeValueId: secado, modoSecado: "african_bed_outdoor" } });
+    pasosCreados.push(creado.id);
+  }, 90000);
+
   it("cada diferencia de identidad evita el parecido; lo que no es identidad no la evita", async () => {
     const lav = await receta("Lavado 21,5", await lavado(21.5));
     const l = await lote("P3");

@@ -162,8 +162,8 @@ function filaDeLaLibre(formData: FormData, i: number): PasoEditable | null {
   const fuenteMicrobianaValueId = enBlanco(campo("fuenteMicrobianaValueId"));
   const medioValueId = enBlanco(campo("medioValueId"));
   const fisicoValueId = enBlanco(campo("fisicoValueId"));
-  // Sin validar a propósito (como todo lo demás de aquí): el `<select>` sólo ofrece los valores de `DryingEnvironment`, y lo que
-  // llegue de un envío forjado lo rechaza el servicio.
+  // Sin validar a propósito (como todo lo demás de aquí): el `<select>` sólo ofrece los valores de `DryingEnvironment`, y lo que llegue de un envío forjado lo rechaza el servicio
+  // (`validarPaso`, que desde AUD-1 hallazgo 6 SÍ lo mira: `valor_de_otro_catalogo`).
   const modoSecado = enBlanco(campo("modoSecado")) as PasoEditable["modoSecado"];
   const vacia =
     stepTypeValueId === null && intencion === null && !opcional && horasSugeridas === null && estadoFrutoValueId === null && mucilagoObjetivo === null &&

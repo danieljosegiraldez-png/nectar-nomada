@@ -38,6 +38,7 @@ import type {
 } from "../../generated/prisma/client";
 import { recordAuditEvent } from "../audit";
 import { requireLotAccess, TraceabilityAccessError } from "../traceability/lots";
+import { AMBIENTES_DE_SECADO } from "../traceability/secadoForm";
 import { validateTargets } from "../traceability/processTargets";
 import { boundsFor } from "../traceability/units";
 import { exigeAutoriaDeReceta, puedeAutoriaDeReceta } from "./autoria";
@@ -245,6 +246,9 @@ function validarPaso(tipo: TipoDePaso, paso: PasoCompleto): void {
     if (paso[campo] != null && !ejes.includes(eje)) throw new RecipeError("eje_no_aplica");
   }
   if (paso.adiciones.length > 0 && !ejes.includes("adiciones")) throw new RecipeError("eje_no_aplica");
+  // AUD-1, hallazgo 6: el modo de secado es un enum de la base (`DryingEnvironment`). `libreDelFormulario` lo castea sin validar y decía «lo rechaza el servicio», pero el servicio no
+  // lo miraba: un valor forjado llegaba a Prisma dentro de la transacción de abrir y salía como un 500. El mismo código que el lector del editor (`elegirONulo`).
+  if (paso.modoSecado != null && !(AMBIENTES_DE_SECADO as readonly string[]).includes(paso.modoSecado)) throw new RecipeError("valor_de_otro_catalogo");
 
   // I9: **`NaN` compara falso con todo**, así que `t < min || t > max` lo deja pasar: la temperatura es donde se colaba, y una
   // cantidad infinita pasa `cantidad > 0` y revienta después, en la base (`numeric(12,4)`). Las horas y las humedades ya fallaban
