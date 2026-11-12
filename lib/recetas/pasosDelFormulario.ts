@@ -28,12 +28,19 @@ import type { TipoDePaso } from "./vocabulario";
 export const OPCION_LIBRE = "libre";
 
 /**
- * Cuántas filas de pasos se leen como mucho: una fila sin tipo corta el recorrido, y esto sólo impide que un envío forjado lo alargue sin fin.
+ * Cuántas filas de pasos admite una Libre: la pantalla desactiva «Añadir paso» al llegar (`PasosPlaneados`) y el servicio rechaza más con `libre_demasiados_pasos`.
  * **Este módulo no declara el número, lo re-exporta** (R22): es el mismo con el que el servicio de la receta Libre (`validarPasosPlaneados`, tarea 10)
  * rechaza una Libre con más pasos, y vive en `parecido.ts`, puro como éste —un componente de cliente lo importa sin arrastrar Prisma—. Dos
  * declaraciones iguales hoy son dos números distintos mañana: `tests/arquitectura/pasos-planeados-un-solo-camino.test.ts` (tarea 10) cae si vuelve la segunda.
  */
 export { MAX_PASOS_PLANEADOS };
+
+/**
+ * Cuántos ÍNDICES de fila se recorren como mucho (AUD-1, hallazgo 4): el doble del tope. La pantalla numera sus filas de 0 a n-1 sin huecos, así que un formulario de verdad
+ * nunca llega a esto; sirve para que un envío forjado —con miles de filas o con una fila en el índice 10 000 000— cueste una cota y no lo que traiga. Deja sitio para filas
+ * vacías de en medio sin gastar el tope de filas: lo que cuenta contra `MAX_PASOS_PLANEADOS` son las filas que SE LEEN, no los índices.
+ */
+const INDICES_QUE_SE_RECORREN = 2 * MAX_PASOS_PLANEADOS;
 
 /** Un paso de la receta del proceso que un formulario puede ofrecer. */
 export interface PasoParaElegir {
@@ -138,37 +145,64 @@ export interface LibreDelFormulario {
 }
 
 /**
+ * La fila `i` de los pasos de la Libre, o `null` si está VACÍA DEL TODO: sin tipo, sin horas, sin intención, sin ninguno de los ejes y sin «opcional». Una fila con CUALQUIER
+ * otra cosa escrita no es vacía aunque no tenga tipo: llega con el tipo en blanco (`""`) y es el servicio quien la rechaza (`tipo_de_paso_desconocido`), en vez de que
+ * desaparezca. Un `0` de mucílago, un número ilegible (`NaN`) o la casilla «opcional» marcada cuentan como escritos.
+ */
+function filaDeLaLibre(formData: FormData, i: number): PasoEditable | null {
+  const campo = (nombre: string) => formData.get(`pasos[${i}][${nombre}]`);
+  const stepTypeValueId = enBlanco(campo("stepTypeValueId"));
+  const intencion = enBlanco(campo("intencion"));
+  const opcional = campo("opcional") === "on";
+  const horasSugeridas = numeroODeNada(campo("horasSugeridas"));
+  const estadoFrutoValueId = enBlanco(campo("estadoFrutoValueId"));
+  const mucilagoObjetivo = numeroODeNada(campo("mucilagoObjetivo"));
+  const oxigenoValueId = enBlanco(campo("oxigenoValueId"));
+  const temperaturaValueId = enBlanco(campo("temperaturaValueId"));
+  const fuenteMicrobianaValueId = enBlanco(campo("fuenteMicrobianaValueId"));
+  const medioValueId = enBlanco(campo("medioValueId"));
+  const fisicoValueId = enBlanco(campo("fisicoValueId"));
+  // Sin validar a propósito (como todo lo demás de aquí): el `<select>` sólo ofrece los valores de `DryingEnvironment`, y lo que
+  // llegue de un envío forjado lo rechaza el servicio.
+  const modoSecado = enBlanco(campo("modoSecado")) as PasoEditable["modoSecado"];
+  const vacia =
+    stepTypeValueId === null && intencion === null && !opcional && horasSugeridas === null && estadoFrutoValueId === null && mucilagoObjetivo === null &&
+    oxigenoValueId === null && temperaturaValueId === null && fuenteMicrobianaValueId === null && medioValueId === null && fisicoValueId === null && modoSecado === null;
+  if (vacia) return null;
+  return {
+    stepTypeValueId: stepTypeValueId ?? "",
+    intencion,
+    opcional,
+    horasSugeridas,
+    estadoFrutoValueId,
+    mucilagoObjetivo,
+    oxigenoValueId,
+    temperaturaValueId,
+    fuenteMicrobianaValueId,
+    medioValueId,
+    fisicoValueId,
+    modoSecado,
+  };
+}
+
+/**
  * La receta Libre que trae el formulario de abrir un proceso, o `null` si el operario no eligió «Libre» (diseño §5.2).
  *
- * Los pasos llegan como `pasos[0][stepTypeValueId]`, `pasos[0][horasSugeridas]`… porque la cuenta no se sabe de antemano. Se recorren
- * los índices hasta que uno viene sin tipo, en vez de fiarse de un campo de cuenta que un envío truncado dejaría mal
- * (`parseTargetRows`, el mismo criterio). Cada fila lleva sólo los campos que el formulario sabe pedir: lo demás de un `PasoEditable`
- * (rango de temperatura, volteo, humedad, adiciones, fines, metas) es del editor de la tarea 14. Los nombres de campo son los que
+ * Los pasos llegan como `pasos[0][stepTypeValueId]`, `pasos[0][horasSugeridas]`… porque la cuenta no se sabe de antemano. Se recorren los índices (hasta
+ * `INDICES_QUE_SE_RECORREN`), en vez de fiarse de un campo de cuenta que un envío truncado dejaría mal (`parseTargetRows`, el mismo criterio). Cada fila lleva sólo los campos que el
+ * formulario sabe pedir: lo demás de un `PasoEditable` (rango de temperatura, volteo, humedad, adiciones, fines, metas) es del editor de la tarea 14. Los nombres de campo son los que
  * `PasosPlaneados.tsx` escribe; `tests/arquitectura/pantallas-de-paso.test.ts` ata los dos lados.
+ *
+ * **Nada desaparece sin aviso** (AUD-1, hallazgo 4). Antes el recorrido paraba en la primera fila sin tipo y en `MAX_PASOS_PLANEADOS`: lo que venía después se perdía sin
+ * decirlo, y `libre_demasiados_pasos` no se alcanzaba nunca desde la pantalla. Ahora sólo se salta una fila vacía del todo (`filaDeLaLibre`); una fila con algo escrito y sin tipo llega
+ * al servicio y cae por `tipo_de_paso_desconocido`; y el recorrido lee hasta UNA fila más que el tope, que es lo que hace falta para que el servicio diga `libre_demasiados_pasos`.
  */
 export function libreDelFormulario(formData: FormData): LibreDelFormulario | null {
   if (formData.get("processRecipeVersionId") !== OPCION_LIBRE) return null;
   const pasos: PasoEditable[] = [];
-  for (let i = 0; i < MAX_PASOS_PLANEADOS; i++) {
-    const campo = (nombre: string) => formData.get(`pasos[${i}][${nombre}]`);
-    const stepTypeValueId = enBlanco(campo("stepTypeValueId"));
-    if (stepTypeValueId === null) break;
-    pasos.push({
-      stepTypeValueId,
-      intencion: enBlanco(campo("intencion")),
-      opcional: campo("opcional") === "on",
-      horasSugeridas: numeroODeNada(campo("horasSugeridas")),
-      estadoFrutoValueId: enBlanco(campo("estadoFrutoValueId")),
-      mucilagoObjetivo: numeroODeNada(campo("mucilagoObjetivo")),
-      oxigenoValueId: enBlanco(campo("oxigenoValueId")),
-      temperaturaValueId: enBlanco(campo("temperaturaValueId")),
-      fuenteMicrobianaValueId: enBlanco(campo("fuenteMicrobianaValueId")),
-      medioValueId: enBlanco(campo("medioValueId")),
-      fisicoValueId: enBlanco(campo("fisicoValueId")),
-      // Sin validar a propósito (como todo lo demás de aquí): el `<select>` sólo ofrece los valores de `DryingEnvironment`, y lo que
-      // llegue de un envío forjado lo rechaza el servicio.
-      modoSecado: enBlanco(campo("modoSecado")) as PasoEditable["modoSecado"],
-    });
+  for (let i = 0; i < INDICES_QUE_SE_RECORREN && pasos.length <= MAX_PASOS_PLANEADOS; i++) {
+    const fila = filaDeLaLibre(formData, i);
+    if (fila !== null) pasos.push(fila);
   }
   return { pasos, motivoDeLibre: enBlanco(formData.get("motivoDeLibre")) };
 }

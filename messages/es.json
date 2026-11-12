@@ -2177,6 +2177,7 @@
     "libreStepsHeading": "Pasos planeados",
     "libreStepsHelp": "En orden y a grandes rasgos: el tipo de paso y lo esencial de lo que lo define. No se improvisa sobre la marcha: se define y se ejecuta.",
     "libreAddStep": "Añadir paso",
+    "libreAddStepMax": "Llegaste al máximo de {max} pasos: no se pueden añadir más a una receta Libre.",
     "libreRemoveStep": "Quitar este paso",
     "libreStepNumber": "Paso {n}",
     "libreStepTypeLabel": "Tipo de paso",

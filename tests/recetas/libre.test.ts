@@ -55,6 +55,7 @@ import { LotProcessError } from "../../lib/traceability/errorDeProceso";
 import { exigeAutoriaDeReceta } from "../../lib/recetas/autoria";
 import { RecipeError } from "../../lib/recetas/errorDeReceta";
 import { parecidoDeLaLibre, type LibreAlAbrir } from "../../lib/recetas/libre";
+import { libreDelFormulario, OPCION_LIBRE } from "../../lib/recetas/pasosDelFormulario";
 import { MAX_INTENCION_EN_EL_NOMBRE, MAX_PASOS_PLANEADOS, nombreDeLaLibre } from "../../lib/recetas/parecido";
 import { agregarPaso, escribirPasosPlaneados, normalizarPasosPlaneados, publicarVersion, validarPasosPlaneados, type PasoEditable } from "../../lib/recetas/pasos";
 import { EJES_POR_TIPO_DE_PASO, FASE_DEL_TIPO, type TipoDePaso } from "../../lib/recetas/vocabulario";
@@ -816,6 +817,40 @@ describe("Parte 2a, §5.2 — el control de parecido", () => {
     const [vacio] = normalizarPasosPlaneados([{ stepTypeValueId: id(1), oxigenoValueId: " ", medioValueId: "" }]);
     expect([vacio!.oxigenoValueId, vacio!.medioValueId]).toEqual([null, null]);
   });
+
+  it("la fila 101 de la pantalla llega al servicio y se rechaza con libre_demasiados_pasos; una fila con algo escrito y sin tipo, con tipo_de_paso_desconocido —ninguna desaparece— (AUD-1, hallazgo 4)", async () => {
+    // La pantalla añadía filas sin tope y `libreDelFormulario` cortaba en el tope y en la primera fila sin tipo: la fila 101 desaparecía sin aviso y
+    // `libre_demasiados_pasos` era inalcanzable desde la interfaz. Aquí el camino ENTERO, del FormData al servicio.
+    const l = await lote("AUD1-H4");
+    const antes = await libresDeLaOrg();
+    const pulping = await valorDe("tipo_paso", "pulping");
+    const formulario = (filas: number, extra: Record<string, string> = {}) => {
+      const f = new FormData();
+      f.append("processRecipeVersionId", OPCION_LIBRE);
+      for (let i = 0; i < filas; i++) f.append(`pasos[${i}][stepTypeValueId]`, pulping);
+      for (const [k, v] of Object.entries(extra)) f.append(k, v);
+      return f;
+    };
+    const libre = (f: FormData) => libreDelFormulario(f)!;
+    // Control: exactamente el tope llega entero y la pregunta contesta (no coincide con nada).
+    expect(libre(formulario(MAX_PASOS_PLANEADOS)).pasos, "control: el tope no llegó entero").toHaveLength(MAX_PASOS_PLANEADOS);
+    expect(await parecidoDeLaLibre(gestor, { lotId: l, pasos: libre(formulario(MAX_PASOS_PLANEADOS)).pasos }), "control: la pregunta no contestó con el tope").toBeNull();
+    // Una más llega, y el servicio —la pregunta y la apertura— la rechaza; no queda nada escrito.
+    expect(libre(formulario(MAX_PASOS_PLANEADOS + 1)).pasos, "la fila 101 desapareció antes de llegar al servicio").toHaveLength(MAX_PASOS_PLANEADOS + 1);
+    await rechaza(parecidoDeLaLibre(gestor, { lotId: l, pasos: libre(formulario(MAX_PASOS_PLANEADOS + 1)).pasos }), "libre_demasiados_pasos");
+    await rechaza(abrirLibre(l, libre(formulario(MAX_PASOS_PLANEADOS + 1))), "libre_demasiados_pasos");
+    expect(await libresDeLaOrg(), "el rechazo dejó una receta Libre").toBe(antes);
+    expect(await procesosDe(l), "el rechazo dejó un proceso").toBe(0);
+    // Una fila con intención y el tipo en blanco (detrás de una fila buena) llega y cae por su causa, no se pierde.
+    const sinTipo = formulario(1, { "pasos[1][stepTypeValueId]": "", "pasos[1][intencion]": "se me olvidó elegir el tipo" });
+    expect(libre(sinTipo).pasos.map((p) => p.stepTypeValueId), "la fila sin tipo desapareció").toEqual([pulping, ""]);
+    await rechaza(abrirLibre(l, libre(sinTipo)), "tipo_de_paso_desconocido");
+    expect(await libresDeLaOrg(), "el rechazo dejó una receta Libre").toBe(antes);
+    // Control: la fila vacía del todo no estorba (se salta) y la Libre abre.
+    const conVacia = formulario(1, { "pasos[1][stepTypeValueId]": "" });
+    expect(libre(conVacia).pasos, "control: la fila vacía no se saltó").toHaveLength(1);
+    expect((await abrirLibre(l, libre(conVacia))).processRecipeVersionId, "control: la Libre con una fila vacía de más no abrió").toBeTruthy();
+  }, 90000);
 
   it("cada diferencia de identidad evita el parecido; lo que no es identidad no la evita", async () => {
     const lav = await receta("Lavado 21,5", await lavado(21.5));

@@ -22,12 +22,14 @@ import {
   camposDePaso,
   lecturasDelFormulario,
   libreDelFormulario,
+  MAX_PASOS_PLANEADOS,
   OPCION_LIBRE,
   type OpcionesParaPlanear,
   type PasoParaElegir,
   type PasosParaElegir,
 } from "../../lib/recetas/pasosDelFormulario";
 import { aTexto, campos, formDataDeHtml } from "../helpers/htmlDePrueba";
+import { sinComentarios } from "../helpers/sinComentarios";
 import { traductorDePrueba } from "../helpers/traductorDePrueba";
 
 const deps = vi.hoisted(() => ({
@@ -75,7 +77,7 @@ vi.mock("../../app/actions/traceability", () => ({
 
 const { ElegirPaso } = await import("../../app/components/traceability/ElegirPaso");
 const { LecturasDeCierre } = await import("../../app/components/traceability/LecturasDeCierre");
-const { FilaDeLaLibre, filaPlaneadaVacia, PasosPlaneados, SelectorDeMucilago } = await import("../../app/components/traceability/PasosPlaneados");
+const { AnadirPasoDeLaLibre, FilaDeLaLibre, filaPlaneadaVacia, PasosPlaneados, SelectorDeMucilago } = await import("../../app/components/traceability/PasosPlaneados");
 const { ManejoDeFermentacionForm } = await import("../../app/components/traceability/ManejoDeFermentacionForm");
 const { TerminarFermentacionForm } = await import("../../app/components/traceability/TerminarFermentacionForm");
 const { ConvertirLibreForm } = await import("../../app/components/traceability/ConvertirLibre");
@@ -329,6 +331,38 @@ describe("PasosPlaneados — los pasos de la receta Libre", () => {
     for (const tramo of TRAMOS_DE_MUCILAGO) {
       expect((en.Traceability as Record<string, string>)[`libreMucilagoTramo_${tramo}`], `falta libreMucilagoTramo_${tramo} en en.json`).toBeTruthy();
     }
+  });
+
+  it("el botón «Añadir paso» se desactiva al llegar a MAX_PASOS_PLANEADOS y dice por qué, en los dos idiomas (AUD-1, hallazgo 4)", () => {
+    // La pantalla añadía filas sin tope y el servidor cortaba: la fila 101 desaparecía sin aviso. El tope es el mismo número que el del servicio (se importa, no se copia).
+    const botonDe = (html: string) => /<button\b[^>]*>/.exec(html)?.[0] ?? "";
+    // Control: con una fila menos que el tope el botón sirve y no hay frase.
+    const casiLleno = pintar(AnadirPasoDeLaLibre, { cuantas: MAX_PASOS_PLANEADOS - 1, anadir: () => {} });
+    expect(botonDe(casiLleno), "control: no hay botón").toContain("type=\"button\"");
+    expect(botonDe(casiLleno), "el botón está desactivado con una fila de margen").not.toMatch(/\bdisabled\b/);
+    expect(casiLleno).toContain(T.libreAddStep);
+    expect(casiLleno).not.toContain(traductorDePrueba("Traceability")("libreAddStepMax", { max: MAX_PASOS_PLANEADOS }));
+    // En el tope: desactivado, y la frase con el número que el servicio hace cumplir.
+    const lleno = pintar(AnadirPasoDeLaLibre, { cuantas: MAX_PASOS_PLANEADOS, anadir: () => {} });
+    expect(botonDe(lleno), "el botón sigue activo en el tope").toMatch(/\bdisabled\b/);
+    expect(lleno).toContain(traductorDePrueba("Traceability")("libreAddStepMax", { max: MAX_PASOS_PLANEADOS }));
+    expect(traductorDePrueba("Traceability")("libreAddStepMax", { max: MAX_PASOS_PLANEADOS })).toContain(String(MAX_PASOS_PLANEADOS));
+    // Los dos idiomas traen la frase (la misma clave y el mismo parámetro).
+    expect(traductorDePrueba("Traceability", "en")("libreAddStepMax", { max: MAX_PASOS_PLANEADOS })).toContain(String(MAX_PASOS_PLANEADOS));
+    // Por encima del tope (un estado imposible, pero la pantalla no debe fiarse): también desactivado.
+    expect(botonDe(pintar(AnadirPasoDeLaLibre, { cuantas: MAX_PASOS_PLANEADOS + 1, anadir: () => {} }))).toMatch(/\bdisabled\b/);
+    // Y el primer render de la pantalla (una fila) lo tiene activo.
+    const primero = pintar(PasosPlaneados, { opciones: opcionesLibre });
+    expect(botonDe(primero.slice(primero.lastIndexOf("<button"))), "control: el primer render no trae el botón de añadir al final").toContain(T.libreAddStep === "" ? "" : "type=\"button\"");
+    expect(botonDe(primero.slice(primero.lastIndexOf("<button")))).not.toMatch(/\bdisabled\b/);
+  });
+
+  it("PasosPlaneados le pasa al botón cuántas filas hay, y el tope es el que se importa (no hay un 100 escrito en la pantalla)", () => {
+    const fuente = sinComentarios(readFileSync("app/components/traceability/PasosPlaneados.tsx", "utf8"));
+    expect(fuente, "el botón no recibe filas.length").toMatch(/<AnadirPasoDeLaLibre[^>]*cuantas=\{filas\.length\}/);
+    expect(fuente, "la pantalla no importa MAX_PASOS_PLANEADOS").toMatch(/import\s*\{[^}]*\bMAX_PASOS_PLANEADOS\b[^}]*\}\s*from\s*"[^"]*pasosDelFormulario"/);
+    expect(fuente, "la pantalla declara su propio tope").not.toMatch(/\bconst\s+MAX_PASOS_PLANEADOS\s*=/);
+    expect(fuente, "la pantalla lleva un tope escrito a mano").not.toMatch(/length\s*>=?\s*\d{2,}/);
   });
 
   it("PasosPlaneados: cada etiqueta de la fila apunta al id de un control de su mismo HTML (tipo, horas, intención y «opcional»)", () => {

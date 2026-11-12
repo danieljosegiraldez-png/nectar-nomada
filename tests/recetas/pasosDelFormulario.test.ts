@@ -132,7 +132,7 @@ describe("libreDelFormulario — la receta Libre se define antes de ejecutarse, 
     expect(libre?.motivoDeLibre).toBe("no es un lavado");
   });
 
-  it("se detiene en la primera fila sin tipo: lo que venga después no entra", () => {
+  it("una fila VACÍA del todo se salta y la que viene después SÍ se lee (AUD-1, hallazgo 4: antes la primera fila sin tipo cortaba el recorrido y lo que seguía desaparecía)", () => {
     const libre = libreDelFormulario(
       formulario({
         processRecipeVersionId: OPCION_LIBRE,
@@ -141,7 +141,44 @@ describe("libreDelFormulario — la receta Libre se define antes de ejecutarse, 
         "pasos[2][stepTypeValueId]": "t-3",
       }),
     );
-    expect(libre?.pasos.map((p) => p.stepTypeValueId)).toEqual(["t-1"]);
+    expect(libre?.pasos.map((p) => p.stepTypeValueId)).toEqual(["t-1", "t-3"]);
+    // Control: «vacía del todo» es TODO en blanco, también lo que no es el tipo (espacios sueltos incluidos).
+    const conEspacios = libreDelFormulario(
+      formulario({
+        processRecipeVersionId: OPCION_LIBRE,
+        "pasos[0][stepTypeValueId]": "t-1",
+        "pasos[1][stepTypeValueId]": "  ",
+        "pasos[1][intencion]": "   ",
+        "pasos[1][horasSugeridas]": " ",
+        "pasos[1][mucilagoObjetivo]": "",
+        "pasos[2][stepTypeValueId]": "t-3",
+      }),
+    );
+    expect(conEspacios?.pasos.map((p) => p.stepTypeValueId)).toEqual(["t-1", "t-3"]);
+  });
+
+  it("una fila con ALGO escrito y sin tipo no es vacía: llega al servicio con el tipo en blanco —para que caiga por tipo_de_paso_desconocido— y no desaparece", () => {
+    // Un campo cada vez: ninguno cuenta como «vacío». El `0` del mucílago es un valor (un lavado), y la casilla «opcional» marcada también.
+    const solos: readonly (readonly [string, string])[] = [
+      ["intencion", "fiebre"], ["horasSugeridas", "18"], ["opcional", "on"], ["mucilagoObjetivo", "0"], ["modoSecado", "open_patio"],
+      ["estadoFrutoValueId", "ef-1"], ["oxigenoValueId", "ox-1"], ["temperaturaValueId", "tem-1"], ["fuenteMicrobianaValueId", "fm-1"],
+      ["medioValueId", "me-1"], ["fisicoValueId", "fi-1"],
+    ];
+    for (const [campo, valor] of solos) {
+      const libre = libreDelFormulario(
+        formulario({
+          processRecipeVersionId: OPCION_LIBRE,
+          "pasos[0][stepTypeValueId]": "t-1",
+          "pasos[1][stepTypeValueId]": "",
+          [`pasos[1][${campo}]`]: valor,
+          "pasos[2][stepTypeValueId]": "t-3",
+        }),
+      );
+      expect(libre?.pasos.map((p) => p.stepTypeValueId), `una fila con sólo «${campo}» y sin tipo desapareció`).toEqual(["t-1", "", "t-3"]);
+    }
+    // Y la fila sin tipo conserva lo que sí escribió (es lo que el mensaje de error del servicio tendrá delante).
+    const conIntencion = libreDelFormulario(formulario({ processRecipeVersionId: OPCION_LIBRE, "pasos[0][intencion]": "sólo esto" }));
+    expect(conIntencion?.pasos).toMatchObject([{ stepTypeValueId: "", intencion: "sólo esto" }]);
   });
 
   it("un número ilegible llega como NaN, no como null: el servicio lo rechaza en vez de leerlo como «no lo declaró»", () => {
@@ -174,9 +211,55 @@ describe("libreDelFormulario — la receta Libre se define antes de ejecutarse, 
     expect(libreDelFormulario(formulario({ processRecipeVersionId: OPCION_LIBRE }))).toEqual({ pasos: [], motivoDeLibre: null });
   });
 
-  it("no lee más de MAX_PASOS_PLANEADOS filas aunque el envío traiga más", () => {
-    const campos: Record<string, string> = { processRecipeVersionId: OPCION_LIBRE };
-    for (let i = 0; i < MAX_PASOS_PLANEADOS + 5; i++) campos[`pasos[${i}][stepTypeValueId]`] = `t-${i}`;
-    expect(libreDelFormulario(formulario(campos))?.pasos).toHaveLength(MAX_PASOS_PLANEADOS);
+  it("lo que pasa de MAX_PASOS_PLANEADOS llega hasta UNO más, para que el servicio lo rechace con libre_demasiados_pasos: no se corta en silencio (AUD-1, hallazgo 4)", () => {
+    const filas = (n: number) => {
+      const campos: Record<string, string> = { processRecipeVersionId: OPCION_LIBRE };
+      for (let i = 0; i < n; i++) campos[`pasos[${i}][stepTypeValueId]`] = `t-${i}`;
+      return campos;
+    };
+    // Control: exactamente el tope entra entero.
+    expect(libreDelFormulario(formulario(filas(MAX_PASOS_PLANEADOS)))?.pasos).toHaveLength(MAX_PASOS_PLANEADOS);
+    // La fila siguiente LLEGA (antes desaparecía sin aviso): el servicio es quien dice que son demasiadas.
+    expect(libreDelFormulario(formulario(filas(MAX_PASOS_PLANEADOS + 1)))?.pasos).toHaveLength(MAX_PASOS_PLANEADOS + 1);
+    // Y no se lee sin fin: con cincuenta de más, el recorrido para en la que pasa el tope.
+    expect(libreDelFormulario(formulario(filas(MAX_PASOS_PLANEADOS + 50)))?.pasos).toHaveLength(MAX_PASOS_PLANEADOS + 1);
+    // La fila vacía de en medio no gasta el tope (la pantalla puede dejar una): 100 con una vacía entre medias siguen siendo 100.
+    const conHueco = filas(MAX_PASOS_PLANEADOS + 1);
+    delete conHueco["pasos[3][stepTypeValueId]"];
+    expect(libreDelFormulario(formulario(conHueco))?.pasos).toHaveLength(MAX_PASOS_PLANEADOS);
+  });
+
+  it("un envío forjado no cuesta lo que no debe: se recorre hasta una cota de índices y de filas, no hasta donde llegue lo que traiga", () => {
+    /** El mismo formulario, pero contando cuántas veces se le pregunta por un campo: lo que el análisis le cuesta. */
+    const contando = (f: FormData) => {
+      const cuenta = { lecturas: 0 };
+      const get = f.get.bind(f);
+      f.get = (nombre: string) => {
+        cuenta.lecturas += 1;
+        return get(nombre);
+      };
+      return cuenta;
+    };
+    // Doce campos por fila y, como mucho, el doble del tope de índices, más las dos lecturas que no son de una fila (la opción «libre» y el motivo): nada que crezca con
+    // lo que traiga el envío.
+    const COTA = 12 * 2 * MAX_PASOS_PLANEADOS + 2;
+
+    // (a) Miles de filas llenas: el recorrido para en la que pasa el tope de filas.
+    const muchas = formulario({ processRecipeVersionId: OPCION_LIBRE });
+    for (let i = 0; i < 5000; i++) muchas.append(`pasos[${i}][stepTypeValueId]`, `t-${i}`);
+    const cuentaMuchas = contando(muchas);
+    const libreMuchas = libreDelFormulario(muchas);
+    // Control: el análisis ve las filas de verdad (si `get` no se llamara, la cota se cumpliría con cero).
+    expect(libreMuchas?.pasos, "control: no se leyó el tope más uno").toHaveLength(MAX_PASOS_PLANEADOS + 1);
+    expect(cuentaMuchas.lecturas, "control: no se llamó a get").toBeGreaterThan(0);
+    expect(cuentaMuchas.lecturas, "miles de filas se leyeron una a una").toBeLessThanOrEqual(COTA);
+
+    // (b) Una fila buena y otra en el índice 10 000 000, casi nada en medio: el recorrido para en la cota de índices, no en la fila lejana (que no se lee).
+    const lejos = formulario({ processRecipeVersionId: OPCION_LIBRE, "pasos[0][stepTypeValueId]": "t-0", "pasos[10000000][stepTypeValueId]": "lejos" });
+    const cuentaLejos = contando(lejos);
+    const libreLejos = libreDelFormulario(lejos);
+    expect(libreLejos?.pasos.map((p) => p.stepTypeValueId), "control: la fila buena no se leyó").toEqual(["t-0"]);
+    expect(cuentaLejos.lecturas, "el recorrido llegó hasta el índice de la fila lejana").toBeLessThanOrEqual(COTA);
+    expect(cuentaLejos.lecturas, "control: no se llamó a get").toBeGreaterThan(0);
   });
 });

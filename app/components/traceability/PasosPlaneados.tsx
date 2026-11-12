@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useTranslations } from "next-intl";
 import { CampoNumerico } from "../CampoNumerico";
 import { AMBIENTES_DE_SECADO } from "../../../lib/traceability/secadoForm";
-import type { EjeDeCatalogo, OpcionesParaPlanear } from "../../../lib/recetas/pasosDelFormulario";
+import { MAX_PASOS_PLANEADOS, type EjeDeCatalogo, type OpcionesParaPlanear } from "../../../lib/recetas/pasosDelFormulario";
 import { EJES_POR_TIPO_DE_PASO, TRAMOS_DE_MUCILAGO } from "../../../lib/recetas/vocabulario";
 
 /**
@@ -193,6 +193,28 @@ export function FilaDeLaLibre({
   );
 }
 
+/**
+ * El botón «Añadir paso», con su tope (AUD-1, hallazgo 4): a `MAX_PASOS_PLANEADOS` filas se desactiva y dice por qué. Antes la pantalla añadía filas sin tope y el servidor cortaba en
+ * silencio, así que la fila 101 desaparecía y `libre_demasiados_pasos` era inalcanzable desde aquí. El número es el que importa `lib/recetas/pasosDelFormulario` (el mismo con el que
+ * el servicio rechaza), no una copia. Recibe cuántas filas hay por props, sin estado propio, para poder pintarlo en el tope sin hacer cien clics.
+ */
+export function AnadirPasoDeLaLibre({ cuantas, anadir }: { cuantas: number; anadir: () => void }) {
+  const t = useTranslations("Traceability");
+  const lleno = cuantas >= MAX_PASOS_PLANEADOS;
+  return (
+    <>
+      <button type="button" className="nn-button nn-button-secondary" onClick={anadir} disabled={lleno}>
+        {t("libreAddStep")}
+      </button>
+      {lleno ? (
+        <p className="nn-muted" role="status">
+          {t("libreAddStepMax", { max: MAX_PASOS_PLANEADOS })}
+        </p>
+      ) : null}
+    </>
+  );
+}
+
 export function PasosPlaneados({ opciones }: { opciones: OpcionesParaPlanear }) {
   const t = useTranslations("Traceability");
   const [filas, setFilas] = useState<FilaPlaneada[]>([filaPlaneadaVacia(0)]);
@@ -212,9 +234,7 @@ export function PasosPlaneados({ opciones }: { opciones: OpcionesParaPlanear }) 
       {filas.map((fila, i) => (
         <FilaDeLaLibre key={fila.clave} indice={i} fila={fila} opciones={opciones} hayVarias={filas.length > 1} poner={poner} quitar={quitar} />
       ))}
-      <button type="button" className="nn-button nn-button-secondary" onClick={anadir}>
-        {t("libreAddStep")}
-      </button>
+      <AnadirPasoDeLaLibre cuantas={filas.length} anadir={anadir} />
     </section>
   );
 }

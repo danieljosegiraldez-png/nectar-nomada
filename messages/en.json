@@ -2177,6 +2177,7 @@
     "libreStepsHeading": "Planned steps",
     "libreStepsHelp": "In order and in broad strokes: the step type and the essentials of what defines it. It is not improvised along the way: it is defined, then run.",
     "libreAddStep": "Add step",
+    "libreAddStepMax": "You reached the maximum of {max} steps: no more can be added to a free-form recipe.",
     "libreRemoveStep": "Remove this step",
     "libreStepNumber": "Step {n}",
     "libreStepTypeLabel": "Step type",
