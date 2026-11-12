@@ -601,6 +601,7 @@
     "sampleCodeLabel": "Sample code",
     "sampleTypeLabel": "Sample type",
     "error_access": "Access denied ({detail}).",
+    "error_fermentacion_ya_terminada": "This fermentation has already ended: no more handlings can be recorded on it and it cannot be ended again.",
     "error_quantity": "Invalid quantity ({detail}).",
     "error_measurement": "Invalid measurement ({detail}).",
     "error_unit": "Invalid unit or value ({detail}).",

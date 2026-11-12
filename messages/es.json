@@ -601,6 +601,7 @@
     "sampleCodeLabel": "Código de muestra",
     "sampleTypeLabel": "Tipo de muestra",
     "error_access": "Acceso denegado ({detail}).",
+    "error_fermentacion_ya_terminada": "Esta fermentación ya terminó: ya no se le pueden registrar manejos ni se puede terminar otra vez.",
     "error_quantity": "Cantidad inválida ({detail}).",
     "error_measurement": "Medición inválida ({detail}).",
     "error_unit": "Unidad o valor inválido ({detail}).",

@@ -197,6 +197,9 @@ async function friendlyError(t: Awaited<ReturnType<typeof getTranslations>>, err
     const [clave, ...resto] = error.message.split(":");
     return t(`error_${clave}` as "error_provenance_required", { value: resto.join(":") });
   }
+  // AUD-1, hallazgo 7: el servicio lanza `fermentation_run_already_ended` como un `TraceabilityAccessError` (lo hace `endFermentationRun` y el manejo copia el patrón), y sin esta rama
+  // la pantalla decía «Acceso denegado (fermentation_run_already_ended)» a quien SÍ tiene el acceso: es un problema de estado, no de permiso. La clase de error de lib/ no se toca.
+  if (error instanceof TraceabilityAccessError && error.message === "fermentation_run_already_ended") return t("error_fermentacion_ya_terminada");
   if (error instanceof TraceabilityAccessError) return t("error_access", { detail: error.message });
   // Parte 1 (tarea 12, 2026-10-03): un texto por código. El genérico de abajo sigue para los demás, con el código de detalle.
   const claveDeProceso = claveDeErrorDeProceso(error);

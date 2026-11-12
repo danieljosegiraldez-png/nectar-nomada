@@ -12,6 +12,7 @@
  * añade: lecturas de cierre ajenas o reemplazadas, errores de la receta. `abrirProcesoAction` nombra la receta publicada con la que coincide una Libre
  * (adjudicación I3) y dice con su frase los tres campos obligatorios en blanco (adjudicación I13).
  */
+import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Mock } from "vitest";
 import { revalidatePath } from "next/cache";
@@ -213,9 +214,14 @@ describe("recordFermentationInterventionAction — antes un Promise<void> sin tr
     await expect(recordFermentationInterventionAction({}, manejo())).resolves.toEqual({ error: "error_proceso_paso_no_corresponde" });
   });
 
-  it("una fermentación ya terminada sale como acceso, con su código", async () => {
+  it("una fermentación ya terminada sale con SU frase —no como «acceso denegado» a quien sí tiene acceso—; un rechazo de acceso de verdad sigue saliendo como acceso (AUD-1, hallazgo 7)", async () => {
+    // El servicio lanza `fermentation_run_already_ended` como un `TraceabilityAccessError` (herencia de `endFermentationRun`; la clase de error de lib/ no se toca), y
+    // `friendlyError` lo pintaba «Acceso denegado (fermentation_run_already_ended)». Es un problema de estado, no de permiso.
     dep.manejo.mockRejectedValueOnce(new TraceabilityAccessError("fermentation_run_already_ended"));
-    await expect(recordFermentationInterventionAction({}, manejo())).resolves.toEqual({ error: "error_access|fermentation_run_already_ended" });
+    await expect(recordFermentationInterventionAction({}, manejo())).resolves.toEqual({ error: "error_fermentacion_ya_terminada" });
+    // Control: otro rechazo de acceso, con la misma clase, sigue siendo de acceso y lleva su código.
+    dep.manejo.mockRejectedValueOnce(new TraceabilityAccessError("no_lot_access"));
+    await expect(recordFermentationInterventionAction({}, manejo())).resolves.toEqual({ error: "error_access|no_lot_access" });
   });
 
   it("lo que no tiene frase propia sigue subiendo: la acción no se traga errores ajenos", async () => {
@@ -236,9 +242,20 @@ describe("endFermentationAction — antes un Promise<void> sin try", () => {
     expect(entrada(dep.terminarFermentacion)).toMatchObject({ lecturasDeCierre: [] });
   });
 
-  it("un rechazo del servicio sale como una frase y no como un 500", async () => {
+  it("un rechazo del servicio sale como una frase y no como un 500; terminar una fermentación ya terminada comparte la frase del manejo (AUD-1, hallazgo 7)", async () => {
+    // `endFermentationRun` lanza el mismo código con la misma clase (`fermentation.ts`): el defecto era de las DOS acciones y se arregla en `friendlyError`.
     dep.terminarFermentacion.mockRejectedValueOnce(new TraceabilityAccessError("fermentation_run_already_ended"));
-    await expect(endFermentationAction({}, terminar())).resolves.toEqual({ error: "error_access|fermentation_run_already_ended" });
+    await expect(endFermentationAction({}, terminar())).resolves.toEqual({ error: "error_fermentacion_ya_terminada" });
+    // Control: otro rechazo de acceso sigue siendo de acceso.
+    dep.terminarFermentacion.mockRejectedValueOnce(new TraceabilityAccessError("no_lot_access"));
+    await expect(endFermentationAction({}, terminar())).resolves.toEqual({ error: "error_access|no_lot_access" });
+  });
+
+  it("la frase de una fermentación ya terminada existe en los dos idiomas y dice eso, no «acceso» (AUD-1, hallazgo 7)", () => {
+    const textos = (idioma: string) => (JSON.parse(readFileSync(`messages/${idioma}.json`, "utf8")).Traceability as Record<string, string>).error_fermentacion_ya_terminada;
+    expect(textos("es")).toMatch(/ya terminó/);
+    expect(textos("en")).toMatch(/already ended/);
+    for (const t of [textos("es"), textos("en")]) expect(t).not.toMatch(/acceso|access/i);
   });
 });
 
