@@ -444,6 +444,24 @@ describe("convertirLibreAction — la oferta de convertir la Libre de un proceso
     dep.convertir.mockRejectedValueOnce(new Error("boom"));
     await expect(convertirLibreAction({}, convertir())).rejects.toThrow("boom");
   });
+
+  it("convertirLibreAction: el servicio recibe la cuenta de la sesión, aunque el formulario traiga otra", async () => {
+    // La cuenta que decide el permiso (`view` sobre el lote del proceso y la autoría de recetas) es la de `getCurrentUser`: un campo del formulario no la sustituye.
+    await expect(convertirLibreAction({}, convertir({ userAccountId: "intruso" }))).rejects.toThrow("redirect:/recipes/receta-nueva?ok=convertida");
+    expect((dep.convertir.mock.calls[0] as unknown[])[0]).toBe("actor");
+    // Control: con otra sesión el servicio recibe ESA cuenta, así que la aserción de arriba no compara contra una constante.
+    dep.convertir.mockClear();
+    dep.user.mockResolvedValueOnce({ userAccountId: "otra-cuenta" });
+    await expect(convertirLibreAction({}, convertir())).rejects.toThrow("redirect:/recipes/receta-nueva?ok=convertida");
+    expect((dep.convertir.mock.calls[0] as unknown[])[0]).toBe("otra-cuenta");
+  });
+
+  it("convertirLibreAction: revalida el proceso y la lista de recetas antes de volver a la receta nueva", async () => {
+    vi.mocked(revalidatePath).mockClear();
+    await expect(convertirLibreAction({}, convertir())).rejects.toThrow("redirect:/recipes/receta-nueva?ok=convertida");
+    // `redirect` lanza: lo que se revalida tiene que estar ANTES de él. El proceso, porque su oferta ya no debe salir (`ya_convertida`); la lista, porque ahí nace el borrador.
+    expect(vi.mocked(revalidatePath).mock.calls.map((c) => c[0])).toEqual(["/lots/lote-1/process", "/recipes"]);
+  });
 });
 
 // ── Ruling INV (registro, 2026-10-04): la protección no es un comentario ──────────────────────────────────────────────────────────────────────────────────────────

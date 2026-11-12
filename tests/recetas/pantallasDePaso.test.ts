@@ -620,6 +620,7 @@ describe("ConvertirLibreForm — convertir la Libre de un proceso terminado en u
     expect(html).toContain('name="lotId"');
     expect(html).toContain(T.convertirLibreHeading);
     expect(html).toContain(T.convertirLibreHelp);
+    expect(html).toContain(T.convertirLibreNombreLabel);
     expect(html).toContain(T.convertirLibreButton);
     // Control: es un formulario con su botón de envío, y en el primer render no pinta ningún error.
     expect(html).toMatch(/<button[^>]*type="submit"/);

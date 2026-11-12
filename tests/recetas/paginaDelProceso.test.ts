@@ -495,7 +495,9 @@ describe("la página del proceso — las lecturas que motivaron un manejo (tarea
     expect(casillas).toHaveLength(2);
     expect(casillas.every((c) => c.includes('name="lecturasDeCierre"'))).toBe(true);
     expect(casillas.map((c) => /value="([^"]*)"/.exec(c)?.[1])).toEqual(["m2", "m1"]);
-    expect(html).toContain("moisture 12.3 % · ");
+    // La etiqueta entera, con su fecha: dos lecturas con la misma variable y el mismo valor sólo se distinguen por cuándo se tomaron (en la zona de siempre: `mostrarInstante` sin zona).
+    expect(html).toContain("moisture 12.3 % · 2026-03-02 10:30");
+    expect(html).toContain("moisture 11.8 % · 2026-03-03 04:00");
   });
 
   it("no se leen para quien no puede usar el formulario, ni con un proceso que quien mira no ve", async () => {
