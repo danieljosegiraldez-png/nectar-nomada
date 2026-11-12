@@ -10,7 +10,20 @@ import { useTranslations } from "next-intl";
  * corrida (`endFermentationAction`, `endDryingFormAction` y `bajarBandejaAction`) y, desde la Parte E, el manejo del proceso (`registrarIntervencionAction`). Quien lo pinta decide QUÉ lecturas ofrece
  * (`lecturasParaMarcar`) y las trae con su etiqueta ya hecha, en la zona horaria del sitio.
  */
-export function LecturasDeCierre({ idBase, lecturas }: { idBase: string; lecturas: readonly { id: string; etiqueta: string }[] }) {
+export function LecturasDeCierre({
+  idBase,
+  lecturas,
+  ayuda,
+}: {
+  idBase: string;
+  lecturas: readonly { id: string; etiqueta: string }[];
+  /**
+   * Qué ayuda pintar (AUD-1, W1). `cierre`: las puertas que TERMINAN una corrida, donde lo marcado se propone como fin al convertir la Libre cuando se sabe hacia dónde iba la medida.
+   * `manejo`: el manejo del proceso, donde la marca se guarda con el registro pero nunca propone un fin (`proponerFines`: un manejo no tiene serie propia). Obligatoria: con un valor por
+   * omisión, una puerta nueva heredaría en silencio el texto de la otra.
+   */
+  ayuda: "cierre" | "manejo";
+}) {
   const t = useTranslations("Traceability");
   return (
     <fieldset className="nn-field">
@@ -19,7 +32,7 @@ export function LecturasDeCierre({ idBase, lecturas }: { idBase: string; lectura
         <p className="nn-muted">{t("lecturasDeCierreNinguna")}</p>
       ) : (
         <>
-          <p className="nn-muted">{t("lecturasDeCierreHelp")}</p>
+          <p className="nn-muted">{ayuda === "manejo" ? t("lecturasDeCierreManejoHelp") : t("lecturasDeCierreHelp")}</p>
           {lecturas.map((l) => (
             <label key={l.id} htmlFor={`${idBase}-lectura-${l.id}`} style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
               <input id={`${idBase}-lectura-${l.id}`} type="checkbox" name="lecturasDeCierre" value={l.id} style={{ width: "auto" }} />

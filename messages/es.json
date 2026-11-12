@@ -2204,6 +2204,7 @@
     "libreMotivoHelp": "Si coinciden con una receta publicada, el sistema te pedirá usar esa receta o decir aquí por qué esta es distinta.",
     "lecturasDeCierreHeading": "Lecturas que motivaron este paso (opcional)",
     "lecturasDeCierreHelp": "Marca las lecturas que te llevaron a hacerlo; sólo salen las tomadas en esta corrida o, en un manejo, desde que empezó el proceso. Quedan guardadas con el registro. Si no marcas ninguna no se deduce nada: al convertir una receta Libre sólo se proponen como fin las lecturas marcadas.",
+    "lecturasDeCierreManejoHelp": "Marca las lecturas que te llevaron a hacerlo; sólo salen las tomadas desde que empezó el proceso. Quedan guardadas con el registro. Las que marques en un manejo no proponen ningún fin al convertir la receta.",
     "lecturasDeCierreNinguna": "No hay lecturas que marcar todavía.",
     "avisoRecepcionHeading": "Avisos de la recepción",
     "avisoRecepcionDeFecha": "La recepción del {fecha}",

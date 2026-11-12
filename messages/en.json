@@ -2204,6 +2204,7 @@
     "libreMotivoHelp": "If they match a published recipe, the system will ask you to use that recipe or say here why this one is different.",
     "lecturasDeCierreHeading": "Readings that led to this step (optional)",
     "lecturasDeCierreHelp": "Tick the readings that led you to do it; only those taken in this run or, for a handling, since the process started, appear. They are kept with the record. If you tick none, nothing is inferred: when a free-form recipe is converted, only the ticked readings are proposed as an end condition.",
+    "lecturasDeCierreManejoHelp": "Tick the readings that led you to do it; only those taken since the process started appear. They are saved with the record. The ones you tick on a handling do not propose any end when the recipe is converted.",
     "lecturasDeCierreNinguna": "There are no readings to tick yet.",
     "avisoRecepcionHeading": "Reception warnings",
     "avisoRecepcionDeFecha": "The reception of {fecha}",

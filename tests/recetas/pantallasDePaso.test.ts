@@ -257,7 +257,7 @@ describe("ElegirPaso — el paso de la receta que cumple un registro, o ninguno"
 
 describe("LecturasDeCierre — las lecturas que motivaron el cierre, diseño §5.3", () => {
   it("una casilla por lectura, con su id como valor y el nombre que leen las tres acciones de cierre", () => {
-    const html = pintar(LecturasDeCierre, { idBase: "x", lecturas: [{ id: "m1", etiqueta: "moisture 12 % · 10 mar" }, { id: "m2", etiqueta: "moisture 11 % · 11 mar" }] });
+    const html = pintar(LecturasDeCierre, { idBase: "x", ayuda: "cierre", lecturas: [{ id: "m1", etiqueta: "moisture 12 % · 10 mar" }, { id: "m2", etiqueta: "moisture 11 % · 11 mar" }] });
     const casillas = [...html.matchAll(/<input[^>]*type="checkbox"[^>]*>/g)].map((m) => m[0]);
     expect(casillas).toHaveLength(2);
     for (const [i, id] of ["m1", "m2"].entries()) {
@@ -267,15 +267,39 @@ describe("LecturasDeCierre — las lecturas que motivaron el cierre, diseño §5
     expect(html).toContain("moisture 12 % · 10 mar");
   });
 
+  it("la ayuda dice la verdad de cada puerta: al terminar una corrida, que lo marcado se propone como fin; en un manejo, que no propone ningún fin (AUD-1, W1)", () => {
+    // `lecturasDeCierreHelp` decía «al convertir una receta Libre sólo se proponen como fin las lecturas marcadas»; para un MANEJO eso engaña: la marca de un manejo nunca propone un
+    // fin (`proponerFines` en `lib/recetas/convertir.ts`: un manejo no tiene serie propia, y su lectura vuelve en `sinDireccion`). El componente recibe qué ayuda pintar.
+    const lecturas = [{ id: "m1", etiqueta: "moisture 12 % · 10 mar" }];
+    const cierre = pintar(LecturasDeCierre, { idBase: "x", ayuda: "cierre", lecturas });
+    const manejo = pintar(LecturasDeCierre, { idBase: "x", ayuda: "manejo", lecturas });
+    // Cada variante pinta SU texto y no el de la otra.
+    expect(cierre).toContain(T.lecturasDeCierreHelp);
+    expect(cierre).not.toContain(T.lecturasDeCierreManejoHelp);
+    expect(manejo).toContain(T.lecturasDeCierreManejoHelp);
+    expect(manejo).not.toContain(T.lecturasDeCierreHelp);
+    // Y lo que cada texto promete es cierto: las puertas que terminan una corrida conservan la suya; la del manejo dice que no propone fin.
+    expect(T.lecturasDeCierreHelp).toMatch(/se proponen como fin/);
+    expect(T.lecturasDeCierreManejoHelp).toMatch(/no proponen ning[uú]n fin/);
+    expect(T.lecturasDeCierreManejoHelp, "la ayuda del manejo promete un fin").not.toMatch(/se proponen como fin/);
+    const EN = en.Traceability as Record<string, string>;
+    expect(EN.lecturasDeCierreHelp).toMatch(/proposed as an end condition/);
+    expect(EN.lecturasDeCierreManejoHelp).toMatch(/do not propose any end/);
+    expect(EN.lecturasDeCierreManejoHelp, "la ayuda del manejo promete un fin").not.toMatch(/proposed as an end condition/);
+    // Las dos hablan de guardarse con el registro (lo que SÍ pasa con una lectura marcada en un manejo).
+    expect(T.lecturasDeCierreManejoHelp).toMatch(/Quedan guardadas con el registro/);
+    expect(EN.lecturasDeCierreManejoHelp).toMatch(/saved with the record/);
+  });
+
   it("sin lecturas dice que no hay y no pinta casillas", () => {
-    const html = pintar(LecturasDeCierre, { idBase: "x", lecturas: [] });
+    const html = pintar(LecturasDeCierre, { idBase: "x", ayuda: "cierre", lecturas: [] });
     expect(html).toContain(T.lecturasDeCierreNinguna);
     expect(html).not.toContain('type="checkbox"');
   });
 
   it("LecturasDeCierre: cada etiqueta apunta a la casilla de SU lectura y lleva su texto", () => {
     const lecturas = [{ id: "m1", etiqueta: "moisture 12 % · 10 mar" }, { id: "m2", etiqueta: "moisture 11 % · 11 mar" }];
-    const html = pintar(LecturasDeCierre, { idBase: "x", lecturas });
+    const html = pintar(LecturasDeCierre, { idBase: "x", ayuda: "cierre", lecturas });
     exigirEtiquetasLigadas(html, 2);
     // No basta con que apunten a ALGUNA casilla: la etiqueta de una lectura tiene que ser la de la casilla con su valor (dos lecturas con las etiquetas cruzadas se marcarían al revés).
     for (const l of lecturas) {
@@ -723,7 +747,7 @@ describe("ida y vuelta — lo que cada formulario manda es lo que sus lectores d
   });
 
   it("LecturasDeCierre: ninguna casilla viene marcada, y el nombre de cada una es el que lee lecturasDelFormulario", () => {
-    const html = dentroDeUnFormulario(LecturasDeCierre, { idBase: "x", lecturas: [{ id: "m1", etiqueta: "a" }, { id: "m2", etiqueta: "b" }] });
+    const html = dentroDeUnFormulario(LecturasDeCierre, { idBase: "x", ayuda: "cierre", lecturas: [{ id: "m1", etiqueta: "a" }, { id: "m2", etiqueta: "b" }] });
     // Un navegador no manda una casilla sin marcar: si algo viniera marcado de antemano, saldría aquí (§5.3: nunca se deduce nada de una lectura que nadie marcó).
     expect([...formDataDeHtml(html).keys()]).toEqual([]);
     const nombres = [...new Set(campos(html).map((c) => /name="([^"]*)"/.exec(c)![1]!))];

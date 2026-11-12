@@ -53,7 +53,7 @@ export function TerminarFermentacionForm({
         <label htmlFor="ferm-output-unit">{t("unitLabel")}</label>
         <input id="ferm-output-unit" name="unit" type="text" placeholder="kg" />
       </div>
-      <LecturasDeCierre idBase="ferm" lecturas={lecturas} />
+      <LecturasDeCierre idBase="ferm" lecturas={lecturas} ayuda="cierre" />
       {estado.error ? (
         <p className="nn-error" role="alert">
           {estado.error}

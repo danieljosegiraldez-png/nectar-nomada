@@ -228,7 +228,7 @@ export function IntervencionForm({
         <label htmlFor="i-notes">{t("notesLabel")}</label>
         <input id="i-notes" name="notes" type="text" />
       </div>
-      <LecturasDeCierre idBase="i" lecturas={lecturas} />
+      <LecturasDeCierre idBase="i" lecturas={lecturas} ayuda="manejo" />
       {estado.error ? (
         <p className="nn-error" role="alert">
           {estado.error}

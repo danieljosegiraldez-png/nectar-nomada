@@ -82,7 +82,7 @@ export function BandejasDelSecado({ lotId, dryingRunId, filas, disponibles, pued
             <p id="salida-secado-ayuda" className="nn-muted">{t("tipoSalidaAyuda")}</p>
             <label>{t("cantidad")}<CampoNumerico name="quantity" inputMode="decimal" step="any" min={0} /></label>
             <label>{t("unidad")}<input name="unit" type="text" /></label>
-            <LecturasDeCierre idBase={`bandeja-${f.id}`} lecturas={lecturasDeCierre} />
+            <LecturasDeCierre idBase={`bandeja-${f.id}`} lecturas={lecturasDeCierre} ayuda="cierre" />
             <BotonDeEnvio className="nn-button">{t("bajarYCerrar")}</BotonDeEnvio>
           </form>)}
         {/* Fix round 1 (Tarea 3, hallazgo 3): un equipo fijo no tiene destino

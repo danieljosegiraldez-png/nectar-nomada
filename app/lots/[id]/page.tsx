@@ -870,7 +870,7 @@ export default async function LotDetailPage({
                   <label htmlFor="dry-output-unit">{t("unitLabel")}</label>
                   <input id="dry-output-unit" name="unit" type="text" placeholder="kg" />
                 </div>
-                <LecturasDeCierre idBase="sec" lecturas={lecturasParaCerrarSecado} />
+                <LecturasDeCierre idBase="sec" lecturas={lecturasParaCerrarSecado} ayuda="cierre" />
                 <BotonDeEnvio className="nn-button">
                   {t("endDryingButton")}
                 </BotonDeEnvio>

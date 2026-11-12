@@ -384,16 +384,20 @@ describe("las pantallas de paso", () => {
       // Y le pasa lecturas de verdad: pintar la sección con una lista vacía escrita a mano (`lecturas={[]}`) la deja en pantalla diciendo «no hay lecturas que marcar»
       // aunque las haya — el flip de la parte D lo destapó: el guardia sólo miraba que la pieza estuviera.
       expect(codigo, `${nombre} pinta <LecturasDeCierre con una lista vacía escrita a mano`).toMatch(/<LecturasDeCierre[^>]*\blecturas=\{(?!\[\])/);
+      // La ayuda de las puertas que TERMINAN una corrida es la de cierre (AUD-1, W1): ahí lo marcado SÍ se propone como fin cuando se sabe hacia dónde iba la medida.
+      expect(codigo, `${nombre} no pinta <LecturasDeCierre con la ayuda de cierre`).toMatch(/<LecturasDeCierre[^>]*\bayuda="cierre"/);
     }
     // Control del análisis: el detector distingue una lista de verdad de una vacía.
     expect('<LecturasDeCierre idBase="x" lecturas={lecturas} />').toMatch(/<LecturasDeCierre[^>]*\blecturas=\{(?!\[\])/);
     expect('<LecturasDeCierre idBase="x" lecturas={[]} />').not.toMatch(/<LecturasDeCierre[^>]*\blecturas=\{(?!\[\])/);
+    expect('<LecturasDeCierre idBase="x" lecturas={lecturas} ayuda="cierre" />').toMatch(/<LecturasDeCierre[^>]*\bayuda="cierre"/);
+    expect('<LecturasDeCierre idBase="x" lecturas={lecturas} ayuda="manejo" />').not.toMatch(/<LecturasDeCierre[^>]*\bayuda="cierre"/);
   });
 
   it("las lecturas de cierre de la última bandeja llevan un id base PROPIO de cada fila (bandeja-<id>): con uno fijo, las filas repetirían ids y el for de sus etiquetas", () => {
     const ultima = sinComentarios(bloque(leer(`${TRACE}/BandejasDelSecado.tsx`), 'name="esUltima"', "</form>"));
     expect(ultima, "las lecturas de la última bandeja no llevan el id base de su fila").toContain(
-      "<LecturasDeCierre idBase={`bandeja-${f.id}`} lecturas={lecturasDeCierre} />",
+      '<LecturasDeCierre idBase={`bandeja-${f.id}`} lecturas={lecturasDeCierre} ayuda="cierre" />',
     );
     // Control del análisis: el detector distingue el id de la fila de uno constante.
     expect('<LecturasDeCierre idBase="bandeja" lecturas={lecturasDeCierre} />').not.toContain("idBase={`bandeja-${f.id}`}");
@@ -481,13 +485,14 @@ describe("las pantallas de paso", () => {
       'lecturasDe({ registro: "dryingRun", registroId: activeDrying.id })',
     );
     // El fin del secado pinta las lecturas del SECADO (exactamente esa lista, no la de la fermentación ni una vacía).
-    expect(ficha, "terminar el secado no pinta las lecturas del secado").toMatch(/<LecturasDeCierre idBase="sec" lecturas=\{lecturasParaCerrarSecado\}\s*\/>/);
+    expect(ficha, "terminar el secado no pinta las lecturas del secado").toMatch(/<LecturasDeCierre idBase="sec" lecturas=\{lecturasParaCerrarSecado\} ayuda="cierre"\s*\/>/);
     // Control del análisis: el patrón distingue la corrida de la fermentación del lote y una lista de la otra.
     const manejo = /<ManejoDeFermentacionForm\s+lotId=\{lot\.id\}\s+fermentationRunId=\{activeFermentation\.id\}\s+pasos=\{pasosDelManejo\}\s*\/>/;
     expect("<ManejoDeFermentacionForm lotId={lot.id} fermentationRunId={activeFermentation.id} pasos={pasosDelManejo} />").toMatch(manejo);
     expect("<ManejoDeFermentacionForm lotId={lot.id} fermentationRunId={lot.id} pasos={pasosDelManejo} />").not.toMatch(manejo);
-    const secado = /<LecturasDeCierre idBase="sec" lecturas=\{lecturasParaCerrarSecado\}\s*\/>/;
-    expect('<LecturasDeCierre idBase="sec" lecturas={lecturasParaCerrarFermentacion} />').not.toMatch(secado);
+    const secado = /<LecturasDeCierre idBase="sec" lecturas=\{lecturasParaCerrarSecado\} ayuda="cierre"\s*\/>/;
+    expect('<LecturasDeCierre idBase="sec" lecturas={lecturasParaCerrarFermentacion} ayuda="cierre" />').not.toMatch(secado);
+    expect('<LecturasDeCierre idBase="sec" lecturas={lecturasParaCerrarSecado} ayuda="manejo" />').not.toMatch(secado);
   });
 
   describe("los campos ocultos que llevan el id de una corrida, de una bandeja o de un equipo: cada uno lleva el de SU corrida o SU fila, no el del lote ni el de otra", () => {
@@ -1112,6 +1117,9 @@ describe("las pantallas de paso", () => {
     const formulario = sinComentarios(bloque(leer(`${TRACE}/ProcesoDelLote.tsx`), "export function IntervencionForm(", "/**\n * Cerrar el proceso"));
     expect(formulario.length, "el formulario de manejo vino vacío").toBeGreaterThan(200);
     expect(formulario, "el manejo no ofrece <LecturasDeCierre con las lecturas que recibe").toMatch(/<LecturasDeCierre[^>]*\blecturas=\{lecturas\}/);
+    // AUD-1, W1: la marca de un manejo nunca propone un fin al convertir, así que su ayuda es la del manejo y no la de cierre (que promete lo contrario).
+    expect(formulario, "el manejo no pinta <LecturasDeCierre con la ayuda del manejo").toMatch(/<LecturasDeCierre[^>]*\bayuda="manejo"/);
+    expect(formulario, "el manejo pinta la ayuda de cierre, que promete un fin").not.toMatch(/<LecturasDeCierre[^>]*\bayuda="cierre"/);
     const accion = sinComentarios(bloque(leer("app/actions/traceability.ts"), "export async function registrarIntervencionAction(", "export async function cerrarProcesoAction("));
     expect(accion, "la acción del manejo no lee las lecturas marcadas").toContain("lecturasDeCierre: lecturasDelFormulario(formData)");
     // La página las pide al registro de ESTE manejo y se las da al formulario, ya con su etiqueta (no una lista escrita a mano).
