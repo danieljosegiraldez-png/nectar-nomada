@@ -2213,7 +2213,7 @@
     "avisoRecepcionReducido_brix_fuera_de_la_banda": "Some reception this lot comes from, which you cannot see, fell outside the Brix band the recipe asks for, {forma, select, entre {between {minimo} and {maximo}} minimo {at {minimo} or more} other {at {maximo} or less}}.",
     "processDeviationShown": "deviation: {motivo}",
     "convertirLibreHeading": "Turn this free-form recipe into an organization recipe",
-    "convertirLibreHelp": "Copies the steps you planned into a new draft recipe for you to edit and publish. If you ticked readings when finishing a run or recording a handling, the draft proposes them as the end of that step when it is known which way the measurement was heading; the rest is up to you.",
+    "convertirLibreHelp": "Copies the steps you planned into a new draft recipe for you to edit and publish. If you ticked readings when finishing a run, the draft proposes them as the end of that step when it is known which way the measurement was heading; the ones you ticked on a handling propose no end: add one yourself in the draft if you want it.",
     "convertirLibreNombreLabel": "Name of the new recipe",
     "convertirLibreButton": "Turn into a recipe"
   },

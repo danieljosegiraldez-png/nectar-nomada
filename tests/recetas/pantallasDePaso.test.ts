@@ -634,6 +634,19 @@ describe("ConvertirLibreForm — convertir la Libre de un proceso terminado en u
     expect(idDelNombre("proc-9"), "el campo del nombre no lleva id").toBeTruthy();
     expect(idDelNombre("proc-9")).not.toBe(idDelNombre("proc-10"));
   });
+
+  it("la ayuda no promete un fin para lo que se marcó en un manejo: sólo las lecturas de una corrida lo proponen, en es y en en", () => {
+    // `convertirLibre` mide la dirección de una lectura contra la serie de su CORRIDA; un manejo del proceso no tiene serie propia, así que su lectura marcada NUNCA se vuelve un fin
+    // (sale en `sinDireccion`: `tests/recetas/convertir.test.ts`, «Sin serie propia no hay dirección»). Una ayuda que dijera lo contrario le enseñaría al operario a marcar para nada.
+    const ayudas = [
+      ["es", (es.Traceability as Record<string, string>).convertirLibreHelp, /manejo/i, /no proponen ningún fin/i],
+      ["en", (en.Traceability as Record<string, string>).convertirLibreHelp, /handling/i, /propose no end/i],
+    ] as const;
+    for (const [idioma, texto, manejo, sinFin] of ayudas) {
+      expect(texto, `${idioma}: la ayuda no nombra el manejo`).toMatch(manejo);
+      expect(texto, `${idioma}: la ayuda no dice que lo marcado en un manejo no propone ningún fin`).toMatch(sinFin);
+    }
+  });
 });
 
 /**
