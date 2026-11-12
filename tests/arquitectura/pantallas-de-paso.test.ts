@@ -19,7 +19,7 @@
  * Sobre los tres selectores de receta: esta tarea NO los cambia (Ruling T13A-2: ya rotulan con `rotuloDeVersion`, y `tests/recetas/rotuloDeVersion.test.ts`, del
  * PR-A, es quien lo ata), así que aquí no hay una segunda prueba que exija otra función.
  */
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import en from "../../messages/en.json";
@@ -196,6 +196,15 @@ function descubrir(codigo: string, componentes: readonly string[]): Map<string, 
     const que = o.tipo === "hidden" ? "oculto" : "input de type NO LITERAL";
     hallados.set(`${o.contenedor} › ${que} ${o.nombre ?? "SIN NOMBRE LITERAL"} #${o.n}`, { valor: o.valor, literal: o.literal });
   }
+  for (const [clave, h] of propsDeId(codigo, componentes)) hallados.set(clave, h);
+  return hallados;
+}
+/**
+ * Las props que un código (ya sin comentarios) pasa a las llamadas JSX de `componentes` y que pueden llevar el id de un registro: cada prop `…Id` y cada `{...resto}`. La clave es `<Componente>#k › prop`
+ * (la `k`-ésima llamada). Lo comparten `descubrir` (que las clasifica) y la comprobación de los componentes declarados «sin ids» (que exige que no haya ninguna).
+ */
+function propsDeId(codigo: string, componentes: readonly string[]): Map<string, Hallado> {
+  const hallados = new Map<string, Hallado>();
   for (const componente of componentes) {
     etiquetas(codigo, componente).forEach(({ texto }, k) => {
       for (const a of atributos(texto)) {
@@ -300,6 +309,42 @@ function clasificarExports(
 const TRACE = "app/components/traceability";
 const PAGINA_FICHA = "app/lots/[id]/page.tsx";
 const PAGINA_PROCESO = "app/lots/[id]/process/page.tsx";
+
+/**
+ * Los archivos de `app/components/traceability/` que un código (ya sin comentarios) importa: el nombre, sin extensión, de cada `from "…/components/traceability/X"` y de cada
+ * `import("…/components/traceability/X")`, en orden y sin repetir. Un `import type` también cuenta (la orilla segura: se pide clasificarlo). Lanza si importa el directorio sin nombrar un archivo:
+ * no sabría decir cuál. **Su límite, dicho:** sólo ve ese directorio; los componentes de `app/components/apiary/` o `commerce/` que la ficha también importa no los mira.
+ */
+function nombresImportadosDeComponentes(codigo: string): string[] {
+  if (/(?:\bfrom\s*|\bimport\s*\(\s*)["'][^"']*\/components\/traceability["']/.test(codigo)) throw new Error("importa app/components/traceability sin nombrar un archivo: el guardia quedó ciego");
+  const nombres = [...codigo.matchAll(/(?:\bfrom\s*|\bimport\s*\(\s*)["'][^"']*\/components\/traceability\/([\w.-]+)["']/g)].map((m) => m[1]!.replace(/\.tsx?$/, ""));
+  return [...new Set(nombres)];
+}
+/** `X` → `app/components/traceability/X.tsx` (o `.ts`); lanza si no es ningún archivo, para que un guardia ciego no pase. */
+function archivoDeComponente(nombre: string): string {
+  for (const extension of [".tsx", ".ts"]) if (existsSync(join(raiz, TRACE, `${nombre}${extension}`))) return `${TRACE}/${nombre}${extension}`;
+  throw new Error(`«${nombre}» no es ningún archivo de ${TRACE}: el guardia quedó ciego`);
+}
+/** Los archivos de componentes que un código importa, con su ruta desde la raíz (la clave con que se declaran). */
+const archivosDeComponentesImportados = (codigo: string) => nombresImportadosDeComponentes(codigo).map(archivoDeComponente);
+/**
+ * Qué hay de mal entre los archivos de componentes que las páginas importan y lo declarado: los que no están en ninguna lista (`sinClasificar`), las filas de «sin ids» o de «fuera de alcance» de un archivo que
+ * ninguna página importa ya (`huerfanas`), y los que están en más de una lista (`enVariasListas`). `cubiertos` son los de ARCHIVOS_DE_COMPONENTES, que ya atan sus ids una a una.
+ */
+function clasificarImportados(
+  importados: readonly string[],
+  cubiertos: readonly string[],
+  sinIds: Readonly<Record<string, string>>,
+  fueraDeAlcance: Readonly<Record<string, string>>,
+) {
+  const declaradosAparte = [...Object.keys(sinIds), ...Object.keys(fueraDeAlcance)];
+  const declarados = [...cubiertos, ...declaradosAparte];
+  return {
+    sinClasificar: importados.filter((a) => !declarados.includes(a)),
+    huerfanas: declaradosAparte.filter((a) => !importados.includes(a)),
+    enVariasListas: [...new Set(declarados.filter((a, i) => declarados.indexOf(a) !== i))],
+  };
+}
 
 describe("las pantallas de paso", () => {
   it("los cuatro formularios de registro eligen su paso con ElegirPaso", () => {
@@ -713,6 +758,28 @@ describe("las pantallas de paso", () => {
      */
     const NO_COMPONENTES: Record<string, string> = {};
 
+    /**
+     * **Los archivos que las páginas importan y que NO están en ARCHIVOS_DE_COMPONENTES** (AUD-1, Parte E, COMPONENTES). El cierre «por construcción» de arriba sólo vale para los archivos listados: una prop `…Id`
+     * que una página pasara a un componente de un archivo que nadie listó no la vería nadie (sonda de la revisión: `<LecturasDeCierre … loteId={lot.id} />` en la página del proceso dejaba el guardia en
+     * verde). Por eso los archivos de componentes se DERIVAN de lo que la ficha y la página del proceso importan de `app/components/traceability/`, y cada uno tiene que estar en ARCHIVOS_DE_COMPONENTES (sus ids
+     * se atan uno a uno, arriba) o en una de estas dos listas, con su razón: un archivo nuevo que una página importe cae por su nombre hasta que alguien decida cuál es.
+     *
+     * `SIN_IDS`: componentes que no llevan el id de ningún registro. **Se mide, no se declara:** ninguna llamada de las dos páginas les pasa una prop `…Id` ni un `{...resto}`.
+     * `FUERA_DE_ALCANCE`: formularios de la ficha que esta tarea no toca y que SÍ reciben ids (`lotId`, …); sus ids no se atan aquí (el «Fuera de alcance, dicho» de arriba). Lo que se mide es que sigan siendo
+     * sólo de la ficha: la página del proceso, que es donde esta tarea escribe, no los importa.
+     */
+    const COMPONENTES_SIN_IDS: Record<string, string> = {
+      [`${TRACE}/LecturasDeCierre.tsx`]: "recibe las lecturas ya hechas ({ id, etiqueta }), un prefijo para los id HTML de sus casillas (idBase) y qué ayuda pintar: ninguna prop es el id de un registro",
+      [`${TRACE}/VeredictoDeBeneficio.tsx`]: "pinta un veredicto ya calculado (veredicto): no recibe ningún id",
+      [`${TRACE}/TargetComparisonTable.tsx`]: "pinta filas ya calculadas (rows): no recibe ningún id",
+      [`${TRACE}/etiquetasDeManejo.ts`]: "funciones de texto sin componentes: no hay nada que llamar con un id",
+    };
+    const SOLO_DE_LA_FICHA = "formulario de la ficha que esta tarea no toca; recibe el lote y su contexto (lotId…) y no se ata aquí (fuera de alcance, dicho arriba). La página del proceso no lo importa";
+    const COMPONENTES_FUERA_DE_ALCANCE: Record<string, string> = Object.fromEntries(
+      ["MeasurementCorrectionForm", "PhotoUploadForm", "LabourEntryForm", "MaterialConsumptionForm", "SelectionForm", "ClasificacionPorMalla", "PerfilOptimoForm", "HarvestSourcesForm"].map((nombre) => [`${TRACE}/${nombre}.tsx`, `${nombre}: ${SOLO_DE_LA_FICHA}`]),
+    );
+    const PAGINAS = [PAGINA_FICHA, PAGINA_PROCESO];
+
     /** Para cada campo hallado: la variable que debe llevar. La clave es `archivo › lo que `descubrir` dice`. */
     const TABLA_POR_ARCHIVO: Record<string, Record<string, string>> = {
       [PAGINA_FICHA]: {
@@ -976,6 +1043,77 @@ describe("las pantallas de paso", () => {
       }
       // Control: el análisis vio los exports (los once formularios de los cinco archivos como mínimo), y no una lista vacía que «no incumple» nada.
       expect(vistos, "el análisis no halló los exports de valor").toBeGreaterThanOrEqual(11);
+    });
+
+    it("control del análisis (COMPONENTES): los archivos de componentes se derivan de los imports —en cualquier forma—, un archivo nuevo queda sin clasificar, y una prop …Id o un {...resto} se leen como tales", () => {
+      const pagina = sinComentarios(
+        [
+          'import { A } from "../../components/traceability/A";',
+          'import Link from "next/link";',
+          "import {\n  B,\n  C,\n} from '../../../components/traceability/B';",
+          'import type { T } from "../../components/traceability/Tipos";',
+          'import { D } from "@/app/components/traceability/D";',
+          'const Lazy = dynamic(() => import("../../components/traceability/Lazy"));',
+          'export { Reexp } from "../../components/traceability/Reexp.tsx";',
+          'import { Repetido } from "../../components/traceability/A";',
+          '// import { Comentado } from "../../components/traceability/Comentado";',
+          'import { Otro } from "../../components/apiary/Otro";',
+          'import { Hermano } from "../../components/traceabilityX/Hermano";',
+        ].join("\n"),
+      );
+      // Ve el de comillas dobles y simples, el repartido en varias líneas, el de alias, el tipo, el dinámico y el reexportado; no repite, y no ve lo comentado ni lo de otro directorio.
+      expect(nombresImportadosDeComponentes(pagina)).toEqual(["A", "B", "Tipos", "D", "Lazy", "Reexp"]);
+      // Importar el directorio sin nombrar un archivo no se puede clasificar: lanza.
+      expect(() => nombresImportadosDeComponentes('import x from "../../components/traceability";')).toThrow(/ciego/);
+      // `.tsx` o `.ts` según exista, y lanza ante un nombre que no es ningún archivo.
+      expect(archivoDeComponente("LecturasDeCierre")).toBe(`${TRACE}/LecturasDeCierre.tsx`);
+      expect(archivoDeComponente("etiquetasDeManejo")).toBe(`${TRACE}/etiquetasDeManejo.ts`);
+      expect(() => archivoDeComponente("NoExiste")).toThrow(/ciego/);
+      // Un archivo importado que nadie declaró queda sin clasificar (el control que tiene que salir distinto); una fila de un archivo que ya nadie importa es huérfana; y uno en dos listas, repetido.
+      const c = clasificarImportados(["x/A.tsx", "x/Nuevo.tsx", "x/Sin.tsx", "x/Fuera.tsx"], ["x/A.tsx"], { "x/Sin.tsx": "r", "x/Ya.tsx": "r" }, { "x/Fuera.tsx": "r", "x/Sin.tsx": "r" });
+      expect(c.sinClasificar).toEqual(["x/Nuevo.tsx"]);
+      expect(c.huerfanas).toEqual(["x/Ya.tsx"]);
+      expect(c.enVariasListas).toEqual(["x/Sin.tsx"]);
+      expect(clasificarImportados(["x/A.tsx"], ["x/A.tsx"], {}, {})).toEqual({ sinClasificar: [], huerfanas: [], enVariasListas: [] });
+      // Una prop …Id de una llamada a un componente declarado «sin ids» se lee (la que lo haría caer), también la de una llamada repartida en líneas, y un {...resto}; las que no son un id no.
+      const llamada = '<Sub idBase="x" lecturas={l} ayuda="a" /><Sub\n  lecturas={l}\n  loteId={lot.id}\n  {...resto}\n/><Otro unId={y} />';
+      expect([...propsDeId(llamada, ["Sub"]).keys()]).toEqual(["<Sub>#2 › loteId", "<Sub>#2 › ..."]);
+      expect(propsDeId('<Sub idBase="x" lecturas={l} ayuda="a" />', ["Sub"]).size).toBe(0);
+    });
+
+    it("cada archivo de app/components/traceability/ que importan la ficha y la página del proceso está en ARCHIVOS_DE_COMPONENTES, en «sin ids» o en «fuera de alcance»: un archivo nuevo no escapa por no estar listado", () => {
+      const importados = [...new Set(PAGINAS.flatMap((p) => archivosDeComponentesImportados(codigoDe(p))))];
+      // Control: el derivado ve los archivos que se sabe que las páginas importan (los de ARCHIVOS_DE_COMPONENTES) y además otros que no están listados —los que hay que clasificar—. Sin esto,
+      // «ninguno sin clasificar» se leería igual que «el análisis no halló ningún import».
+      for (const archivo of ARCHIVOS_DE_COMPONENTES) expect(importados, `el análisis no ve que una página importe ${archivo}`).toContain(archivo);
+      expect(importados.filter((a) => !ARCHIVOS_DE_COMPONENTES.includes(a)).length, "el análisis no halló ningún archivo fuera de ARCHIVOS_DE_COMPONENTES").toBeGreaterThan(0);
+      const c = clasificarImportados(importados, ARCHIVOS_DE_COMPONENTES, COMPONENTES_SIN_IDS, COMPONENTES_FUERA_DE_ALCANCE);
+      expect(
+        c.sinClasificar,
+        "archivos de componentes que una página importa y nadie clasificó —podrían recibir un id que este guardia no lee—: añádelos a ARCHIVOS_DE_COMPONENTES (y a la TABLA), a COMPONENTES_SIN_IDS o a COMPONENTES_FUERA_DE_ALCANCE, con su razón",
+      ).toEqual([]);
+      expect(c.huerfanas, "filas de «sin ids» o «fuera de alcance» de un archivo que ninguna página importa ya").toEqual([]);
+      expect(c.enVariasListas, "archivos en más de una lista").toEqual([]);
+    });
+
+    it("lo declarado «sin ids» no recibe ninguno de las dos páginas (ninguna prop …Id ni {...resto}), y lo «fuera de alcance» no lo importa la página del proceso", () => {
+      const componentes = Object.keys(COMPONENTES_SIN_IDS).flatMap((a) => componentesExportados(codigoDe(a)));
+      let llamadasVistas = 0;
+      for (const pagina of PAGINAS) {
+        const codigo = codigoDe(pagina);
+        llamadasVistas += componentes.reduce((suma, c) => suma + etiquetas(codigo, c).length, 0);
+        expect([...propsDeId(codigo, componentes).keys()], `${pagina}: pasa un id a un componente que se declaró sin ids`).toEqual([]);
+      }
+      // Control: el análisis vio componentes y llamadas a ellos (la ficha llama a los tres que exportan uno). Sin esto, «ninguna recibe un id» se leería igual que «no miré».
+      expect(componentes.length, "el análisis no halló los componentes de «sin ids»").toBeGreaterThanOrEqual(3);
+      expect(llamadasVistas, "el análisis no vio ninguna llamada a los componentes de «sin ids»").toBeGreaterThanOrEqual(3);
+      const delProceso = archivosDeComponentesImportados(codigoDe(PAGINA_PROCESO));
+      expect(
+        Object.keys(COMPONENTES_FUERA_DE_ALCANCE).filter((a) => delProceso.includes(a)),
+        "la página del proceso importa un formulario que se declaró sólo de la ficha: clasifícalo (ARCHIVOS_DE_COMPONENTES y la TABLA) o sácalo de «fuera de alcance»",
+      ).toEqual([]);
+      // Control: la página del proceso importa algo de ese directorio (si no, «no importa ninguno de la lista» no diría nada).
+      expect(delProceso.length).toBeGreaterThan(0);
     });
 
     it("ningún campo oculto …Id ni prop …Id de un formulario queda sin clasificar: cada uno está en la TABLA o en las EXCLUSIONES", () => {
