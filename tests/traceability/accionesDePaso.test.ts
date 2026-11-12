@@ -182,6 +182,33 @@ describe("registrarIntervencionAction — el acto es el tipo de paso", () => {
     expect(entrada(dep.intervencion)).toMatchObject({ lecturasDeCierre: [] });
   });
 
+  it("las lecturas marcadas llegan también cuando el acto es el tipo de paso o el paso de la receta y NO hay valor de catálogo (AUD-1, Parte E, C3)", async () => {
+    // Desde la tarea 8 el acto de un manejo es el tipo del paso, y el «cómo» (el valor de catálogo) es opcional: un lavado registrado sin «cómo» es válido. Una acción que mandara las lecturas
+    // sólo cuando hay «cómo» las perdería en silencio para esos manejos —el operario las marcó y no se guardan—, y las dos pruebas de arriba pasan siempre `catalogValueId`, así que no lo veían.
+    const conTipo = form({ lotProcessId: "p1", lotId: "lote-1", catalogValueId: "", stepTypeValueId: "tipo-lavado", recipeStepId: "", motivoDesviacion: "no estaba en la receta", lecturasDeCierre: ["m1", "m2"] });
+    await expect(registrarIntervencionAction({}, conTipo)).rejects.toThrow("redirect:/lots/lote-1/process");
+    expect(entrada(dep.intervencion)).toMatchObject({ catalogValueId: null, stepTypeValueId: "tipo-lavado", recipeStepId: null, lecturasDeCierre: ["m1", "m2"] });
+    // Con el paso de la receta como acto, y sin que el formulario mande siquiera el campo del «cómo».
+    dep.intervencion.mockClear();
+    const conPaso = form({ lotProcessId: "p1", lotId: "lote-1", recipeStepId: "paso-1", lecturasDeCierre: "m1" });
+    await expect(registrarIntervencionAction({}, conPaso)).rejects.toThrow("redirect:/lots/lote-1/process");
+    expect(entrada(dep.intervencion)).toMatchObject({ catalogValueId: null, recipeStepId: "paso-1", stepTypeValueId: null, lecturasDeCierre: ["m1"] });
+    // Control: con las dos cosas a la vez (el «cómo» y el paso) las mismas lecturas llegan igual, y sin marcar ninguna llega `[]` en los tres casos — la prueba no depende de que el caso traiga o no el «cómo».
+    dep.intervencion.mockClear();
+    const conTodo = form({ lotProcessId: "p1", lotId: "lote-1", catalogValueId: "cat-1", recipeStepId: "paso-1", lecturasDeCierre: "m1" });
+    await expect(registrarIntervencionAction({}, conTodo)).rejects.toThrow("redirect:/lots/lote-1/process");
+    expect(entrada(dep.intervencion)).toMatchObject({ catalogValueId: "cat-1", recipeStepId: "paso-1", lecturasDeCierre: ["m1"] });
+    for (const sinMarcar of [
+      form({ lotProcessId: "p1", lotId: "lote-1", catalogValueId: "", stepTypeValueId: "tipo-lavado", motivoDesviacion: "x" }),
+      form({ lotProcessId: "p1", lotId: "lote-1", recipeStepId: "paso-1" }),
+      form({ lotProcessId: "p1", lotId: "lote-1", catalogValueId: "cat-1", recipeStepId: "paso-1" }),
+    ]) {
+      dep.intervencion.mockClear();
+      await expect(registrarIntervencionAction({}, sinMarcar)).rejects.toThrow("redirect:/lots/lote-1/process");
+      expect(entrada(dep.intervencion)).toMatchObject({ lecturasDeCierre: [] });
+    }
+  });
+
   it("una lectura que ya no vale sale con su frase: reemplazada por una corrección, o ajena", async () => {
     dep.intervencion.mockRejectedValueOnce(new LotProcessError("lectura_reemplazada"));
     await expect(registrarIntervencionAction({}, form({ lotProcessId: "p1", lotId: "lote-1", catalogValueId: "cat-1", lecturasDeCierre: "m1" }))).resolves.toEqual({
