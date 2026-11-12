@@ -51,6 +51,10 @@ const deps = vi.hoisted(() => ({
   convierte: async function convertirLibreAction() {
     return {};
   },
+  /** La del manejo del proceso (`IntervencionForm`): sólo hace falta para que el formulario se pueda pintar (AUD-1, Parte E, A1); tiene su propio nombre por la misma razón que las otras. */
+  registra: async function registrarIntervencionAction() {
+    return {};
+  },
 }));
 vi.mock("react", async (importOriginal) => {
   const real = await importOriginal<typeof import("react")>();
@@ -73,6 +77,7 @@ vi.mock("../../app/actions/traceability", () => ({
   recordFermentationInterventionAction: deps.manejo,
   endFermentationAction: deps.termina,
   convertirLibreAction: deps.convierte,
+  registrarIntervencionAction: deps.registra,
 }));
 
 const { ElegirPaso } = await import("../../app/components/traceability/ElegirPaso");
@@ -81,7 +86,7 @@ const { AnadirPasoDeLaLibre, FilaDeLaLibre, filaPlaneadaVacia, PasosPlaneados, S
 const { ManejoDeFermentacionForm } = await import("../../app/components/traceability/ManejoDeFermentacionForm");
 const { TerminarFermentacionForm } = await import("../../app/components/traceability/TerminarFermentacionForm");
 const { ConvertirLibreForm } = await import("../../app/components/traceability/ConvertirLibre");
-const { PasosYMotivoDeLaLibre } = await import("../../app/components/traceability/ProcesoDelLote");
+const { IntervencionForm, PasosYMotivoDeLaLibre } = await import("../../app/components/traceability/ProcesoDelLote");
 
 const T = es.Traceability as Record<string, string>;
 
@@ -807,6 +812,56 @@ describe("ida y vuelta — lo que cada formulario manda es lo que sus lectores d
     for (const campo of maneja.keys()) expect(leeManejo, `recordFermentationInterventionAction no lee «${campo}»`).toContain(`formData.get("${campo}")`);
     // Control del análisis: un campo que ninguna de las dos acciones lee no aparece en su cuerpo.
     expect(lee).not.toContain('formData.get("noExiste")');
+  });
+
+  /**
+   * Tilda una casilla como lo haría el operario: `renderToStaticMarkup` no marca ninguna, y `formDataDeHtml` no sabe «elegir» una casilla. Se pone `checked` en la etiqueta de ESA casilla,
+   * donde esté en el html, y es `formDataDeHtml` quien decide si queda dentro del `<form>` que se envía. Lanza si no hay exactamente una casilla con ese nombre y valor: una prueba que
+   * «marca» lo que no existe pasaría con la casilla en cualquier sitio. Va por `split`/`join`, sin interpretar el reemplazo.
+   */
+  const tildar = (html: string, nombre: string, valor: string): string => {
+    const casillas = [...html.matchAll(/<input\b[^>]*\btype="checkbox"[^>]*>/g)].map((m) => m[0]).filter((c) => c.includes(`name="${nombre}"`) && c.includes(`value="${valor}"`));
+    if (casillas.length !== 1) throw new Error(`hay ${casillas.length} casillas «${nombre}»=«${valor}» y se esperaba una: la prueba quedó ciega`);
+    return html.split(casillas[0]!).join(casillas[0]!.replace(/\s*\/?>$/, ' checked=""/>'));
+  };
+
+  it("control del análisis: tildar pone la marca en la casilla pedida y en ninguna otra, y lanza ante una casilla que no existe o que se repite", () => {
+    const html = dentroDeUnFormulario(LecturasDeCierre, { idBase: "x", ayuda: "manejo", lecturas: [{ id: "m1", etiqueta: "a" }, { id: "m2", etiqueta: "b" }] });
+    expect(lecturasDelFormulario(formDataDeHtml(html))).toEqual([]);
+    expect(lecturasDelFormulario(formDataDeHtml(tildar(html, "lecturasDeCierre", "m2")))).toEqual(["m2"]);
+    expect(lecturasDelFormulario(formDataDeHtml(tildar(tildar(html, "lecturasDeCierre", "m1"), "lecturasDeCierre", "m2")))).toEqual(["m1", "m2"]);
+    expect(() => tildar(html, "lecturasDeCierre", "m9")).toThrow(/ciega/);
+    expect(() => tildar(html, "otroNombre", "m1")).toThrow(/ciega/);
+    expect(() => tildar(html + html, "lecturasDeCierre", "m1")).toThrow(/ciega/);
+  });
+
+  it("IntervencionForm (el manejo del proceso): las casillas de las lecturas viajan DENTRO del formulario —lo que se tilda llega a lecturasDelFormulario—, junto al proceso, el lote y el «cómo» (AUD-1, Parte E, A1)", () => {
+    // Sin esta prueba, sacar `<LecturasDeCierre>` del `<form>` (antes o después de su cierre) dejaba toda la suite en verde (revisión de la Parte E, mutante A1): ninguna pintaba este formulario a un `FormData`, y la de la
+    // página busca las casillas en TODO su html. Las lecturas marcadas no viajarían con el envío y no habría ningún error: la acción leería `[]`.
+    const lecturas = [
+      { id: "m1", etiqueta: "temperature 27 C · 2026-03-02 10:30" },
+      { id: "m2", etiqueta: "temperature 24 C · 2026-03-01 09:00" },
+    ];
+    const html = pintar(IntervencionForm, { lotProcessId: "proc-9", lotId: "lote-1", opciones: [{ id: "cat-1", label: "Lavado" }], paso: null, lecturas });
+    // Control: las dos casillas están pintadas y ninguna viene marcada de antemano (§5.3: nunca se deduce nada de una lectura que nadie marcó).
+    expect([...html.matchAll(/type="checkbox"/g)]).toHaveLength(2);
+    expect(lecturasDelFormulario(formDataDeHtml(html, 0, { catalogValueId: "Lavado" }))).toEqual([]);
+    // El operario tilda la primera: llega, y sólo ella.
+    const una = formDataDeHtml(tildar(html, "lecturasDeCierre", "m1"), 0, { catalogValueId: "Lavado" });
+    expect(lecturasDelFormulario(una), "la casilla tildada no viaja con el envío del formulario del manejo").toEqual(["m1"]);
+    // Tilda las dos: llegan las dos, en el orden en que se pintan.
+    const dos = formDataDeHtml(tildar(tildar(html, "lecturasDeCierre", "m2"), "lecturasDeCierre", "m1"), 0, { catalogValueId: "Lavado" });
+    expect(lecturasDelFormulario(dos)).toEqual(["m1", "m2"]);
+    // Y con ellas viaja lo demás que lee la acción: el proceso, el lote y el «cómo» elegido (por su rótulo).
+    expect(una.get("lotProcessId")).toBe("proc-9");
+    expect(una.get("lotId")).toBe("lote-1");
+    expect(una.get("catalogValueId")).toBe("cat-1");
+    const lee = cuerpoDe(delSitio("app/actions/traceability.ts"), "export async function registrarIntervencionAction(");
+    for (const campo of una.keys()) expect(lee, `registrarIntervencionAction no lee «${campo}»`).toContain(campo === "lecturasDeCierre" ? "lecturasDelFormulario(formData)" : `formData.get("${campo}")`);
+    // La ayuda que acompaña a esas casillas es la del manejo —la marca se guarda con el registro pero no propone ningún fin al convertir—, y no la de cierre, que lo promete (AUD-1, W1).
+    expect(html).toContain(T.lecturasDeCierreManejoHelp);
+    expect(html).not.toContain(T.lecturasDeCierreHelp);
+    expect(T.lecturasDeCierreManejoHelp).not.toMatch(/se proponen como fin/);
   });
 });
 
