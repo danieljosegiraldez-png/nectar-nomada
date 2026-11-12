@@ -512,6 +512,15 @@ describe("las pantallas de paso", () => {
       expect(valoresOcultos('<input\n  value={f.id}\n  name="dryingRunTrayId"\n  type="hidden"\n/>', "dryingRunTrayId")).toEqual(["f.id"]);
       // Dentro de un condicional, como en la medición.
       expect(valoresOcultos('{dryingRunId ? <input type="hidden" name="dryingRunId" value={dryingRunId} /> : null}', "dryingRunId")).toEqual(["dryingRunId"]);
+      // `type` escrito con llaves, en las tres formas de literal que acepta `esLiteral`: es el MISMO campo oculto y esta lectura lo ve como lo ve el cierre de la clase (ronda R4: antes `camposOcultos` tenía su
+      // propia expresión regular de `type="hidden"` y las aserciones de cada sitio caían diciendo «no manda el lote» ante un oculto que sí lo mandaba). En el árbol real todos los ocultos son `type="hidden"`
+      // literal, así que SÓLO este control ve que las dos lecturas sigan siendo la misma (AUD-1, Parte E, R4-1: devolver `camposOcultos` a su expresión regular compilaba y pasaba todo).
+      expect(valoresOcultos('<input type={"hidden"} name="lotId" value={lot.id} />', "lotId")).toEqual(["lot.id"]);
+      expect(valoresOcultos("<input type={'hidden'} name=\"lotId\" value={lot.id} />", "lotId")).toEqual(["lot.id"]);
+      expect(valoresOcultos('<input type={`hidden`} name="lotId" value={lot.id} />', "lotId")).toEqual(["lot.id"]);
+      // Y los que NO son un oculto siguen sin serlo: un `type` no literal (lo cuenta aparte `descubrir`, como dudoso) y un literal que no es «hidden», escrito con llaves.
+      expect(valoresOcultos("<input type={t} name=\"lotId\" value={lot.id} />", "lotId")).toEqual([]);
+      expect(valoresOcultos('<input type={"text"} name="lotId" value={lot.id} />', "lotId")).toEqual([]);
       // No cuentan: un campo comentado (la aserción se hace sobre el código sin comentarios), uno que no está oculto, uno de valor literal, ni el de otro nombre.
       expect(valoresOcultos(sinComentarios('{/* <input type="hidden" name="dryingRunId" value={activeDrying.id} /> */}'), "dryingRunId")).toEqual([]);
       expect(valoresOcultos('<input type="text" name="dryingRunId" value={activeDrying.id} />', "dryingRunId")).toEqual([]);
