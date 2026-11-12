@@ -863,6 +863,20 @@ describe("ida y vuelta — lo que cada formulario manda es lo que sus lectores d
     expect(html).not.toContain(T.lecturasDeCierreHelp);
     expect(T.lecturasDeCierreManejoHelp).not.toMatch(/se proponen como fin/);
   });
+
+  it("ConvertirLibreForm: el proceso, el lote y el nombre viajan DENTRO del formulario, con los nombres que lee convertirLibreAction (AUD-1, Parte E, A2 y A3)", () => {
+    // Sacar el oculto `lotProcessId` (o el campo del nombre) del `<form>` no lo veía nada: las pruebas de arriba buscan `name="lotProcessId"` en cualquier parte del html, y el servidor
+    // devolvería `proceso_no_encontrado` o `nombre_requerido` ante un operario que sí rellenó el nombre.
+    const html = pintar(ConvertirLibreForm, { lotProcessId: "proc-9", lotId: "lote-1" });
+    const mandado = formDataDeHtml(html, 0, { nombre: "Lavado de la finca, 2026" });
+    expect(Object.fromEntries(mandado)).toEqual({ lotProcessId: "proc-9", lotId: "lote-1", nombre: "Lavado de la finca, 2026" });
+    const lee = cuerpoDe(delSitio("app/actions/traceability.ts"), "export async function convertirLibreAction(");
+    for (const campo of mandado.keys()) expect(lee, `convertirLibreAction no lee «${campo}»`).toContain(`formData.get("${campo}")`);
+    // Control: el id del oculto sale del proceso que recibe el componente, no de un valor fijo.
+    expect(formDataDeHtml(pintar(ConvertirLibreForm, { lotProcessId: "proc-10", lotId: "lote-2" }), 0, { nombre: "x" }).get("lotProcessId")).toBe("proc-10");
+    // Control: sin teclear nada, el nombre llega vacío (no ausente) y el proceso y el lote siguen llegando.
+    expect(Object.fromEntries(formDataDeHtml(html))).toEqual({ lotProcessId: "proc-9", lotId: "lote-1", nombre: "" });
+  });
 });
 
 /**
