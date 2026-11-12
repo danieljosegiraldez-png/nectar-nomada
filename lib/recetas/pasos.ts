@@ -187,20 +187,31 @@ function idONulo(valor: string | null | undefined): string | null {
   return v ? v : null;
 }
 
+/**
+ * Un id de catálogo como lo devuelve la base: recortado y en MINÚSCULAS, o `null` si viene en blanco (AUD-1, hallazgo 3, 2026-11-12). La columna es `uuid` y Postgres
+ * pliega las mayúsculas al guardar y al comparar, pero el parecido de la Libre (`huellaDeLaSecuencia`) compara TEXTO con el de las recetas publicadas, que la base
+ * devuelve en minúsculas: los mismos pasos con los ids en mayúsculas no coincidían y la pregunta y la apertura se dejaban eludir. Se normaliza AQUÍ, en la vía única,
+ * y no en la huella: lo que se compara y lo que se escribe pasan por el mismo sitio. Sólo los ids de CATÁLOGO; el id de una lectura (`desdeLecturaId`) no lo es.
+ */
+function idDeCatalogo(valor: string | null | undefined): string | null {
+  const id = idONulo(valor);
+  return id === null ? null : id.toLowerCase();
+}
+
 function completar(paso: PasoEditable): PasoCompleto {
   return {
-    stepTypeValueId: paso.stepTypeValueId.trim(),
+    stepTypeValueId: paso.stepTypeValueId.trim().toLowerCase(),
     intencion: paso.intencion?.trim() || null,
     opcional: paso.opcional ?? false,
-    estadoFrutoValueId: idONulo(paso.estadoFrutoValueId),
+    estadoFrutoValueId: idDeCatalogo(paso.estadoFrutoValueId),
     mucilagoObjetivo: paso.mucilagoObjetivo ?? null,
-    oxigenoValueId: idONulo(paso.oxigenoValueId),
-    temperaturaValueId: idONulo(paso.temperaturaValueId),
+    oxigenoValueId: idDeCatalogo(paso.oxigenoValueId),
+    temperaturaValueId: idDeCatalogo(paso.temperaturaValueId),
     temperaturaMinC: paso.temperaturaMinC ?? null,
     temperaturaMaxC: paso.temperaturaMaxC ?? null,
-    fuenteMicrobianaValueId: idONulo(paso.fuenteMicrobianaValueId),
-    medioValueId: idONulo(paso.medioValueId),
-    fisicoValueId: idONulo(paso.fisicoValueId),
+    fuenteMicrobianaValueId: idDeCatalogo(paso.fuenteMicrobianaValueId),
+    medioValueId: idDeCatalogo(paso.medioValueId),
+    fisicoValueId: idDeCatalogo(paso.fisicoValueId),
     modoSecado: paso.modoSecado ?? null,
     horasMin: paso.horasMin ?? null,
     horasSugeridas: paso.horasSugeridas ?? null,
@@ -211,14 +222,14 @@ function completar(paso: PasoEditable): PasoCompleto {
     finPorTiempo: paso.finPorTiempo ?? false,
     reglaDeFin: paso.reglaDeFin ?? "first",
     adiciones: (paso.adiciones ?? []).map((a) => ({
-      categoriaValueId: a.categoriaValueId.trim(),
+      categoriaValueId: a.categoriaValueId.trim().toLowerCase(),
       cantidad: a.cantidad ?? null,
       unidad: a.unidad?.trim() || null,
       momento: a.momento,
     })),
     fines: (paso.fines ?? []).map((f) => ({ ...f, desdeLecturaId: idONulo(f.desdeLecturaId) })),
-    // Un conjunto: la misma capacidad dos veces sería la misma fila (`@@id([stepId, capacidadValueId])`).
-    capacidadesRequeridas: [...new Set((paso.capacidadesRequeridas ?? []).map((c) => c.trim()).filter((c) => c !== ""))],
+    // Un conjunto: la misma capacidad dos veces sería la misma fila (`@@id([stepId, capacidadValueId])`), también con otra caja: se baja ANTES de contar.
+    capacidadesRequeridas: [...new Set((paso.capacidadesRequeridas ?? []).map((c) => c.trim().toLowerCase()).filter((c) => c !== ""))],
     metas: paso.metas ?? [],
   };
 }
@@ -985,7 +996,8 @@ export interface PasoPlaneado {
  * es «ninguno», un id con espacios alrededor se recorta). **UNA sola vía** (ronda de arreglo del 2026-10-14, hallazgo 1): la leen
  * `validarPasosPlaneados`, que es lo que la creación escribe, y la pregunta del parecido (`parecidoDeLaLibre`), que compara lo mismo
  * que la creación comparará. Antes la pregunta comparaba los pasos CRUDOS: con ids en blanco —lo que manda un `select` vacío— decía
- * «no hay parecido» mientras la apertura rechazaba con `libre_parecida`, y no aplicaba el tope. Es puro: no toca la base ni autoriza.
+ * «no hay parecido» mientras la apertura rechazaba con `libre_parecida`, y no aplicaba el tope. **Los ids de catálogo salen en minúsculas**
+ * (`idDeCatalogo`, AUD-1 hallazgo 3): la misma receta con los ids en mayúsculas es la misma receta. Es puro: no toca la base ni autoriza.
  */
 export function normalizarPasosPlaneados(pasos: readonly PasoEditable[]): PasoCompleto[] {
   if (pasos.length > MAX_PASOS_PLANEADOS) throw new RecipeError("libre_demasiados_pasos");

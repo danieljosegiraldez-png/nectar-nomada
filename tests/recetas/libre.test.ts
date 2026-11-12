@@ -22,7 +22,7 @@
  * otra razón no podría pasar por éste. Y cada rechazo comprueba que NO dejó nada escrito: ni receta Libre, ni proceso.
  *
  * **Unicidad de los planes.** Ya no hay un mucílago único por caso: sólo existen seis tramos (0, 10, 25, 50, 75 y 100; Ruling M).
- * Las recetas de cada caso se distinguen por la TEMPERATURA MÍNIMA de su fermentación, ÚNICA POR PRUEBA en este archivo (de 21,1 a 23,3 °C;
+ * Las recetas de cada caso se distinguen por la TEMPERATURA MÍNIMA de su fermentación, ÚNICA POR PRUEBA en este archivo (de 21,1 a 23,4 °C;
  * una prueba repite su valor entre una receta y su copia, y la del empate lo repite A PROPÓSITO entre dos recetas: 23,2 y 23,3), que
  * es una columna de la huella del parecido (`temperaturaMinC`); la Libre «distinta» lleva un rango (13,25–15,75 °C) que ninguna
  * receta real tiene. Así ningún caso se parece a otro ni a una plantilla que la base ya traiga o que la Parte 3 siembre después.
@@ -56,7 +56,7 @@ import { exigeAutoriaDeReceta } from "../../lib/recetas/autoria";
 import { RecipeError } from "../../lib/recetas/errorDeReceta";
 import { parecidoDeLaLibre, type LibreAlAbrir } from "../../lib/recetas/libre";
 import { MAX_INTENCION_EN_EL_NOMBRE, MAX_PASOS_PLANEADOS, nombreDeLaLibre } from "../../lib/recetas/parecido";
-import { agregarPaso, escribirPasosPlaneados, publicarVersion, validarPasosPlaneados, type PasoEditable } from "../../lib/recetas/pasos";
+import { agregarPaso, escribirPasosPlaneados, normalizarPasosPlaneados, publicarVersion, validarPasosPlaneados, type PasoEditable } from "../../lib/recetas/pasos";
 import { EJES_POR_TIPO_DE_PASO, FASE_DEL_TIPO, type TipoDePaso } from "../../lib/recetas/vocabulario";
 import { crearRecetaEnBorrador } from "../../lib/recetas/versiones";
 import { listRecipeVersionsForLot } from "../../lib/traceability/processTargets";
@@ -752,6 +752,70 @@ describe("Parte 2a, §5.2 — el control de parecido", () => {
     // Control: exactamente MAX_PASOS_PLANEADOS pasos, la pregunta contesta (que no coincide con nada).
     expect(await parecidoDeLaLibre(gestor, { lotId: l2, pasos: demasiados.slice(1) }), "el control no contestó con MAX_PASOS_PLANEADOS pasos").toBeNull();
   }, 120000);
+
+  it("los ids de catálogo en MAYÚSCULAS son los mismos ids: ni la pregunta ni la creación se dejan eludir (AUD-1, hallazgo 3)", async () => {
+    // La auditoría externa (2026-11-12): `completar` sólo recortaba, y la columna es `uuid` —Postgres pliega las mayúsculas—, así que los MISMOS pasos con el
+    // tipo y los ejes en mayúsculas se guardan como los mismos ids pero la huella del parecido compara TEXTO: contra los de la receta publicada, que la base
+    // devuelve en minúsculas, no coincidían. `parecidoDeLaLibre` contestaba «no hay parecido» y `abrirProceso` abría sin motivo una Libre idéntica a «Lavado».
+    // El arreglo está en la vía única de normalización (`normalizarPasosPlaneados`), no en la huella.
+    const lav = await receta("Lavado 23,4", await lavado(23.4));
+    const l = await lote("AUD1-H3");
+    const antes = await libresDeLaOrg();
+    const iguales = await lavado(23.4);
+    // Todos los ids de catálogo de los pasos, en mayúsculas. Se escribe por NOMBRE de campo (`…ValueId`), no por posición.
+    const aMayusculas = (p: PasoEditable) =>
+      Object.fromEntries(Object.entries(p).map(([k, v]) => [k, k.endsWith("ValueId") && typeof v === "string" ? v.toUpperCase() : v])) as PasoEditable;
+    const mayus = iguales.map(aMayusculas);
+    // Fila patrón: hay ids en mayúsculas de verdad (un uuid sin letras entre la A y la F no cambiaría), y son LITERALMENTE distintos de los de la receta.
+    expect(mayus.filter((p) => p.stepTypeValueId !== p.stepTypeValueId.toLowerCase()).length, "control: el fixture no trae ids en mayúsculas").toBeGreaterThan(0);
+    expect(mayus.some((p, i) => p.medioValueId !== iguales[i]!.medioValueId || p.estadoFrutoValueId !== iguales[i]!.estadoFrutoValueId)).toBe(true);
+    // Control: en minúsculas la pregunta ve el parecido y la apertura sin motivo se rechaza.
+    expect((await parecidoDeLaLibre(gestor, { lotId: l, pasos: iguales }))?.recipeVersionId, "control: en minúsculas la pregunta no ve el parecido").toBe(lav.versionId);
+    await rechaza(abrirLibre(l, { pasos: iguales }), "libre_parecida");
+    // En mayúsculas, lo mismo: la pregunta lo ve y la apertura sin motivo se rechaza, y no queda nada escrito.
+    expect((await parecidoDeLaLibre(gestor, { lotId: l, pasos: mayus }))?.recipeVersionId ?? null, "la pregunta no ve el parecido con los ids en mayúsculas").toBe(lav.versionId);
+    await rechaza(abrirLibre(l, { pasos: mayus }), "libre_parecida");
+    expect(await libresDeLaOrg(), "se abrió una Libre idéntica a «Lavado» sin motivo, con los ids en mayúsculas").toBe(antes);
+    expect(await procesosDe(l), "el rechazo dejó un proceso").toBe(0);
+    // Con motivo abre, guarda con qué receta coincidió y escribe los ids como los tiene la base.
+    const abierta = await abrirLibre(l, { pasos: mayus, motivoDeLibre: "Mismo plan, otra agua" });
+    const creada = await recetaDeLaVersion(abierta.processRecipeVersionId);
+    expect(creada.parecidaAVersionId, "la Libre no guardó con qué receta coincidió").toBe(lav.versionId);
+    const tipos = (await prisma.processRecipeStep.findMany({ where: { recipeVersionId: abierta.processRecipeVersionId! }, orderBy: { seq: "asc" }, select: { stepTypeValueId: true } })).map((p) => p.stepTypeValueId);
+    expect(tipos, "los tipos guardados no son los de la receta").toEqual(iguales.map((p) => p.stepTypeValueId));
+  }, 90000);
+
+  it("normalizarPasosPlaneados deja TODOS los ids de catálogo en minúsculas —el tipo, los seis ejes, las adiciones y los requisitos— y los requisitos repetidos con otra caja son uno (AUD-1, hallazgo 3)", () => {
+    // Lo que el caso de arriba no alcanza: sólo ejercita el tipo y dos ejes. Aquí un paso con TODOS los campos de id en mayúsculas, sin base.
+    const HEX = "A1B2C3D4-0000-4000-8000-00000000000";
+    const id = (n: number) => `${HEX}${n}`;
+    const paso: PasoEditable = {
+      stepTypeValueId: ` ${id(1)} `,
+      estadoFrutoValueId: id(2),
+      oxigenoValueId: id(3),
+      temperaturaValueId: id(4),
+      fuenteMicrobianaValueId: id(5),
+      medioValueId: id(6),
+      fisicoValueId: id(7),
+      adiciones: [{ categoriaValueId: ` ${id(8)}`, momento: "pre_green" }],
+      capacidadesRequeridas: [id(9), id(9).toLowerCase(), ` ${id(9)} `],
+    };
+    const [n] = normalizarPasosPlaneados([paso]);
+    expect(n).toMatchObject({
+      stepTypeValueId: id(1).toLowerCase(),
+      estadoFrutoValueId: id(2).toLowerCase(),
+      oxigenoValueId: id(3).toLowerCase(),
+      temperaturaValueId: id(4).toLowerCase(),
+      fuenteMicrobianaValueId: id(5).toLowerCase(),
+      medioValueId: id(6).toLowerCase(),
+      fisicoValueId: id(7).toLowerCase(),
+    });
+    expect(n!.adiciones.map((a) => a.categoriaValueId), "la categoría de la adición no quedó en minúsculas").toEqual([id(8).toLowerCase()]);
+    expect(n!.capacidadesRequeridas, "el mismo requisito con otra caja es el mismo: una fila y no tres (la clave es (paso, capacidad))").toEqual([id(9).toLowerCase()]);
+    // Control: los ids en blanco siguen siendo «ninguno» (la normalización no los volvió una cadena).
+    const [vacio] = normalizarPasosPlaneados([{ stepTypeValueId: id(1), oxigenoValueId: " ", medioValueId: "" }]);
+    expect([vacio!.oxigenoValueId, vacio!.medioValueId]).toEqual([null, null]);
+  });
 
   it("cada diferencia de identidad evita el parecido; lo que no es identidad no la evita", async () => {
     const lav = await receta("Lavado 21,5", await lavado(21.5));
