@@ -418,6 +418,24 @@ describe("convertirLibreAction — la oferta de convertir la Libre de un proceso
     expect(entrada(dep.convertir)).toMatchObject({ lotProcessId: "p1", nombre: "  Lavado de la finca  " });
   });
 
+  it("lleva a la receta nueva cuántos PASOS quedaron con una lectura marcada sin dirección, para que el editor lo diga; sin ninguno no añade nada (AUD-1, hallazgo 5)", async () => {
+    // El servicio calcula `sinDireccion` y lo prueba, pero la acción se quedaba con el id de la receta y lo tiraba: el operario no sabía qué fin completar a mano.
+    const resultado = (sinDireccion: { stepId: string; measurementId: string }[]) => ({ recipeId: "receta-nueva", versionId: "version-nueva", pasos: 3, finesPropuestos: 0, sinDireccion });
+    // Tres lecturas en DOS pasos: se cuentan pasos (lo que hay que completar), no lecturas.
+    dep.convertir.mockResolvedValueOnce(resultado([
+      { stepId: "s1", measurementId: "m1" },
+      { stepId: "s1", measurementId: "m2" },
+      { stepId: "s2", measurementId: "m3" },
+    ]));
+    await expect(convertirLibreAction({}, convertir())).rejects.toThrow(new Error("redirect:/recipes/receta-nueva?ok=convertida&sinDireccion=2"));
+    // Un solo paso.
+    dep.convertir.mockResolvedValueOnce(resultado([{ stepId: "s1", measurementId: "m1" }]));
+    await expect(convertirLibreAction({}, convertir())).rejects.toThrow(new Error("redirect:/recipes/receta-nueva?ok=convertida&sinDireccion=1"));
+    // Control: sin ninguna lectura sin dirección, la redirección de siempre, SIN parámetro (la comparación es de igualdad, no de «contiene»).
+    dep.convertir.mockResolvedValueOnce(resultado([]));
+    await expect(convertirLibreAction({}, convertir())).rejects.toThrow(new Error("redirect:/recipes/receta-nueva?ok=convertida"));
+  });
+
   it("un rechazo de la receta sale como una frase y no como un 500; sin el permiso de autoría sale la suya", async () => {
     dep.convertir.mockRejectedValueOnce(new RecipeError("nombre_repetido"));
     await expect(convertirLibreAction({}, convertir())).resolves.toEqual({ error: "error_receta_nombre_repetido" });

@@ -2047,6 +2047,7 @@
     "recetaEditor_okBorradorCreado": "Borrador creado con una copia de la versión anterior. Edítalo y publícalo cuando esté listo.",
     "recetaEditor_okRecetaDerivada": "Copia creada como borrador en tu organización.",
     "recetaEditor_okConvertida": "Receta creada desde la Libre, como borrador. Revisa sus pasos y publícala cuando esté lista.",
+    "recetaEditor_okConvertidaSinDireccion": "{count, plural, one {Un paso tiene una lectura marcada sin dirección —no se sabe si la medida subía o bajaba—: completa su fin a mano.} other {# pasos tienen una lectura marcada sin dirección —no se sabe si la medida subía o bajaba—: completa su fin a mano.}}",
     "recetaEditor_volverALaReceta": "Volver a la receta",
     "recetaEditor_nuevoPasoTitle": "Añadir un paso",
     "recetaEditor_nuevoPasoIntro": "Primero el tipo: según cuál elijas, aparecen los datos que le aplican.",

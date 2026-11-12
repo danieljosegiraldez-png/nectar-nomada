@@ -2728,7 +2728,8 @@ export async function abrirProcesoAction(
  * El servicio (`convertirLibre`) decide todo: el permiso (`view` sobre el lote del proceso —no `manage`: convertir es un acto de autoría que lee el proceso, C8— y la autoría de recetas de su
  * organización, `exigeAutoriaDeReceta`: el permiso del Coffee Process Manager, V16), que el proceso haya terminado por humedad, que sea de una Libre y que no se haya convertido ya, y el nombre
  * (`nombre_requerido`, `nombre_repetido`). Aquí sólo se leen los dos campos y se traduce lo que rechaza. Vuelve a la receta nueva, que nace en borrador: es donde se edita lo que la ejecución
- * enseñó (tarea 14). Con `?ok=convertida`: el editor de la 14 (en `main` con el PR-A) lo lee y dice que la receta viene de una Libre. `redirect` lanza, así que va fuera del `try`.
+ * enseñó (tarea 14). Con `?ok=convertida`: el editor de la 14 (en `main` con el PR-A) lo lee y dice que la receta viene de una Libre; y, si algún paso quedó con una lectura marcada
+ * sin dirección, con `&sinDireccion=<n>` (AUD-1, hallazgo 5): el editor dice cuántos pasos hay que completar a mano. `redirect` lanza, así que va fuera del `try`.
  */
 export async function convertirLibreAction(
   _prevState: TraceabilityActionState,
@@ -2740,19 +2741,25 @@ export async function convertirLibreAction(
 
   const lotId = String(formData.get("lotId") ?? "");
   let recetaNueva: string;
+  let sinDireccion = 0;
   try {
     const convertida = await convertirLibre(user.userAccountId, {
       lotProcessId: String(formData.get("lotProcessId") ?? ""),
       nombre: String(formData.get("nombre") ?? ""),
     });
     recetaNueva = convertida.recipeId;
+    // AUD-1, hallazgo 5: el servicio dice qué lecturas marcadas NO se volvieron fin porque no hay de dónde medir la dirección (un manejo, o una corrida con una sola lectura de esa
+    // variable). Se cuentan los PASOS con alguna, que es lo que el operario tiene que completar a mano en el borrador; el editor lo dice con este recuento.
+    sinDireccion = new Set(convertida.sinDireccion.map((s) => s.stepId)).size;
   } catch (error) {
     return { error: await friendlyError(t, error) };
   }
 
   revalidatePath(`/lots/${lotId}/process`);
   revalidatePath("/recipes");
-  redirect(`/recipes/${recetaNueva}?ok=convertida`);
+  // Sólo con al menos uno: sin lecturas sin dirección la redirección es la de siempre.
+  const aviso = sinDireccion > 0 ? `&sinDireccion=${sinDireccion}` : "";
+  redirect(`/recipes/${recetaNueva}?ok=convertida${aviso}`);
 }
 
 export async function cambiarObjetivoAction(

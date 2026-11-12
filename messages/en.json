@@ -2047,6 +2047,7 @@
     "recetaEditor_okBorradorCreado": "Draft created with a copy of the previous version. Edit it and publish it when it is ready.",
     "recetaEditor_okRecetaDerivada": "Copy created as a draft in your organization.",
     "recetaEditor_okConvertida": "Recipe created from the free-form one, as a draft. Review its steps and publish it when it is ready.",
+    "recetaEditor_okConvertidaSinDireccion": "{count, plural, one {One step has a ticked reading with no direction (it is not known whether the measurement was rising or falling): fill in its end by hand.} other {# steps have a ticked reading with no direction (it is not known whether the measurement was rising or falling): fill in their end by hand.}}",
     "recetaEditor_volverALaReceta": "Back to the recipe",
     "recetaEditor_nuevoPasoTitle": "Add a step",
     "recetaEditor_nuevoPasoIntro": "Type first: depending on which you choose, the data that applies to it appears.",
