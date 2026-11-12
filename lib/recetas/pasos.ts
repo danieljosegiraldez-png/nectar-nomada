@@ -488,8 +488,13 @@ async function exigeLecturaDeLosPasos(userAccountId: string, organizationId: str
  *   copió la versión a dos lotes, quien ve uno no la lee.
  * - **Una Libre que ningún proceso usa no se abre a nadie**, tampoco al administrador: no hay lote por el que autorizar. No debería existir
  *   —la Libre nace con el proceso que la abre— y, ante la duda, se cierra.
+ *
+ * **Se exporta para quien COPIA una Libre** (AUD-1, hallazgo 1, 2026-11-12): `convertirLibre` y `puedeConvertirLibre` (`./convertir`) crean una receta
+ * de la organización con los pasos y las intenciones de la Libre, así que piden esta misma lectura antes de copiar —lo que entrega la copia es lo que
+ * esta función protege—. Sin ella, quien ve el lote de SU proceso y no el de otro que usa la misma versión (una división) se llevaba una copia
+ * que la Libre original no le deja leer.
  */
-async function exigeVerLosLotesDeLaLibre(userAccountId: string, recipeVersionId: string): Promise<void> {
+export async function exigeVerLosLotesDeLaLibre(userAccountId: string, recipeVersionId: string): Promise<void> {
   const usos = await prisma.lotProcess.findMany({
     where: { processRecipeVersionId: recipeVersionId },
     select: { lot: { select: { id: true, projectId: true, locationId: true, classification: true } } },

@@ -44,8 +44,10 @@
  * no basta: el Farm Manager no convierte, ni un Farm Operator con `lot:manage` y sin el perfil. Quien escribe recetas pero no ve el
  * lote tampoco (el perfil del Coffee Process Manager no lleva `lot:view`): convierte quien lleva además un perfil que lo deje ver
  * —Project Viewer, Farm Operator…—. **Y ver también el lote de cada registro que aporta (R3)**: los valores que acaban en la receta
- * son de lecturas de esos lotes, y el hilo puede pasar por otra parcela. La oferta se pregunta con `puedeConvertirLibre`, que dice lo
- * mismo que el servicio, con las mismas funciones.
+ * son de lecturas de esos lotes, y el hilo puede pasar por otra parcela. **Y leer la Libre misma (R24, AUD-1 hallazgo 1)**: la receta nueva
+ * copia sus pasos y sus intenciones, y una Libre se lee por el lote de CADA proceso que usa su versión (`exigeVerLosLotesDeLaLibre`,
+ * `./pasos`: la misma función con la que `pasosDeLaVersion` la abre). La oferta se pregunta con `puedeConvertirLibre`, que dice lo mismo
+ * que el servicio, con las mismas funciones.
  *
  * **Concurrencia.** El linaje primero, como `cerrarProceso`: se bloquea y DESPUÉS se relee el proceso, así que una conversión que
  * ganó la espera se ve y ésta se rechaza `ya_convertida` sin crear nada. La autorización de lo que aporta el hilo va DENTRO de esa
@@ -59,6 +61,7 @@ import { bloquearLinaje, TRANSACCION_DEL_LINAJE } from "../traceability/procesoD
 import { exigeAutoriaDeReceta, puedeAutoriaDeReceta } from "./autoria";
 import { RecipeError } from "./errorDeReceta";
 import { exigeVerLosLotes, lecturasCandidatasDeCierre, vigenteDe, type LecturaDeCadena } from "./lecturasDeCierre";
+import { exigeVerLosLotesDeLaLibre } from "./pasos";
 import { copiarContenidoDeVersion } from "./versiones";
 
 type Tx = Prisma.TransactionClient;
@@ -290,6 +293,13 @@ export async function puedeConvertirLibre(userAccountId: string, lotProcessId: s
   if (!(await puedeAutoriaDeReceta(userAccountId, lote.organizationId))) return false;
   const decision = evaluar(proceso);
   if ("motivo" in decision) return false;
+  try {
+    // AUD-1, hallazgo 1: la Libre se lee por el lote de CADA proceso que usa su versión, y convertir la copia entera.
+    await exigeVerLosLotesDeLaLibre(userAccountId, decision.libreVersionId);
+  } catch (error) {
+    if (error instanceof TraceabilityAccessError) return false;
+    throw error;
+  }
   const aporte = await aporteDelHilo(prisma, decision.libreVersionId, await hiloDelProceso(prisma, proceso.id));
   try {
     await exigeVerLosLotes(prisma, userAccountId, aporte.lotes);
@@ -331,6 +341,11 @@ export async function convertirLibre(
       if (decision.motivo === "no_es_libre") throw new RecipeError("no_es_libre");
       throw new RecipeError("ya_convertida");
     }
+
+    // AUD-1, hallazgo 1: la receta nueva COPIA los pasos y las intenciones de la Libre, y a la Libre sólo la lee quien ve el lote de CADA
+    // proceso que usa su versión (R24, `pasosDeLaVersion`). Se pide la misma lectura ANTES de copiar y antes de escribir nada: convertir no puede
+    // entregar a quien convierte lo que la Libre original no le deja leer.
+    await exigeVerLosLotesDeLaLibre(userAccountId, decision.libreVersionId);
 
     // R3: lo que aporta el hilo se lee y se autoriza ANTES de escribir nada: un lote del hilo que quien convierte no ve deshace todo.
     const aporte = await aporteDelHilo(tx, decision.libreVersionId, await hiloDelProceso(tx, actual.id));

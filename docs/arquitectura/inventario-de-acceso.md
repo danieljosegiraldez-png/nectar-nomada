@@ -13,8 +13,9 @@ node scripts/inventario-de-acceso.mjs --json   # una fila por operación
 
 ## Lo medido el 2026-09-05, actualizado el 2026-09-26 con las lecturas de la clasificación de verde y el 2026-10-01 con la Parte 1 (el proceso cubre al lote)
 
-**658 operaciones** que tocan la base, en **180 archivos** — medido el 2026-10-16 con `node scripts/inventario-de-acceso.mjs`, tras la parte A de la tarea 13 del PR-B. Son **cuatro más** que las 654 en 179 de la
-medición anterior, y son las cuatro de `lib/recetas/paraLasPantallas.ts` (un archivo nuevo: ver la primera nota de abajo), las cuatro «guardia directo»; las otras seis filas no se mueven.
+**659 operaciones** que tocan la base, en **180 archivos** — medido el 2026-11-12 con `node scripts/inventario-de-acceso.mjs`, tras el hallazgo 1 de la ronda de arreglo AUD-1 de la tarea 13 del PR-B. Es **una más** que las 658 en 180 de la
+medición anterior (2026-10-16, tras la parte A) y es `exigeVerLosLotesDeLaLibre` (`lib/recetas/pasos.ts`), que ya existía y ahora se exporta (la primera nota de abajo): «guardia directo». Los archivos y las otras seis filas no se mueven.
+**La medición de la parte A** (2026-10-16): **658 operaciones** en **180 archivos**. Eran **cuatro más** que las 654 en 179 de la medición anterior, las cuatro de `lib/recetas/paraLasPantallas.ts` (un archivo nuevo), las cuatro «guardia directo».
 **La medición anterior**, también del 2026-10-16: **654 operaciones** en **179 archivos**, al unir `origin/main` (`1efa8d9c`) en la rama de la Parte 2a (PR-B) antes de la tarea 13.
 **Contra la rama sola** (`287c1a79`: 653 operaciones en 179 archivos) es **una más**, y es `negativaDelAparato` (`lib/sync/deviceTokens.ts`, la revocación en las escrituras por token, #708), que trajo `main` y es de la clase
 «depende del llamador»: el archivo ya lo contaba la rama, así que los archivos no se mueven, esa fila sube de 108 a 109 y las otras seis no se mueven.
@@ -65,13 +66,20 @@ las seis que aparecen y las catorce que cambian de clase están explicadas en la
 
 | Operaciones | Patrón | Qué significa |
 |---:|---|---|
-| **410** | guardia directo | Llama al servicio de autorización, directamente o por un guardia local del archivo |
+| **411** | guardia directo | Llama al servicio de autorización, directamente o por un guardia local del archivo |
 | **68** | guardia transitivo | **No** llama al servicio de autorización: llama a otra función —de su archivo o importada— que sí guarda. Hasta el 2026-10-04 esta fila **no existía**, y no porque no hubiera operaciones así: la clase era **inalcanzable por construcción** (`locales` y `transitivo` eran la misma expresión y `guardias` su unión), así que estas 59 se contaban en «guardia directo» |
 | **34** | acotado por construcción | La consulta filtra por el propio principal **dentro de un `where`** —o por un `resolve*Visibility` que sale de sus asignaciones—: **no puede** devolver lo ajeno. Firmar con él (`createdBy`, `actorUserAccountId`) no cuenta |
 | **109** | depende del llamador | No recibe principal. La autorización, si existe, está en quien la llama |
 | **10** | público por diseño | `lib/discover/service.ts` y su `PUBLIC_WHERE` (ADR-024 §3) |
 | **4** | previo a la sesión | El flujo de autenticación, incluido `lib/auth/config.ts` |
 | **23** | recibía principal sin guardia visible | Las dieciocho que ya estaban explicadas en el allowlist, más cinco que entraron después, menos `listScopeChoices`, que el AST movió a «depende del llamador» —su cuerpo no menciona `userAccountId`: el troceo por texto lo leía de la función de al lado—, 23 en total (la última, de la tarea 10 de la Parte 2a): `cerrarCorridaEnTransaccion` y `crearInspeccionEnTransaccion`, ayudantes transaccionales cuyo llamador autoriza antes de abrir la transacción; `fichaDeUnidad`, que autoriza por dentro con `colaDeSecado`; y `abrirProcesoEnTx`, `dividirProcesoEnTx` y `crearRecetaLibreEnTx` (que firma la receta Libre y su evento), que reciben el principal sólo para firmar |
+
+> **Convertir una Libre pide leerla (Parte 2a, tarea 13 del PR-B, ronda AUD-1, hallazgo 1, 2026-11-12): 658→659 y «guardia directo» 410→411; los 180 archivos no se mueven.**
+> `exigeVerLosLotesDeLaLibre` (`lib/recetas/pasos.ts`) ya existía —es la regla con la que `pasosDeLaVersion` abre una Libre: `view` sobre el lote de CADA proceso que usa su
+> versión— y se exporta para que `convertirLibre` y `puedeConvertirLibre` (`lib/recetas/convertir.ts`) la pidan antes de copiar los pasos y las intenciones de la Libre. Sin ella,
+> quien ve el lote de su proceso y no el de otro que usa la misma versión (una división) se llevaba una copia legible de lo que la Libre original no le deja leer. Es
+> «guardia directo» porque llama a `requireLotAccess`; la etiqueta no es la protección, lo es la prueba (Ruling INV): `tests/recetas/convertir.test.ts` (R3E y «la oferta de convertir
+> dice lo mismo que la lectura de la Libre»), con su control —quien ve todos los lotes de la Libre convierte— y su flip.
 
 > **Lo que las pantallas operativas leen de la receta con pasos (Parte 2a, tarea 13 del PR-B, parte A, 2026-10-16): 654→658,
 > 179→180 archivos y «guardia directo» 406→410.** `pasosParaElegir`, `opcionesParaPlanear`, `lecturasParaMarcar` y

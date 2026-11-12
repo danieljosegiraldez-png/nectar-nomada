@@ -51,7 +51,7 @@ import type { ClassificationLevel, LotType, Prisma } from "../../generated/prism
 import { puedeAutoriaDeReceta } from "../../lib/recetas/autoria";
 import { convertirLibre, puedeConvertirLibre } from "../../lib/recetas/convertir";
 import { RecipeError } from "../../lib/recetas/errorDeReceta";
-import { publicarVersion } from "../../lib/recetas/pasos";
+import { pasosDeLaVersion, publicarVersion } from "../../lib/recetas/pasos";
 import { endDryingRun, startDryingRun } from "../../lib/traceability/drying";
 import { endFermentationRun, startFermentationRun } from "../../lib/traceability/fermentation";
 import { puedeEditarBeneficioEnOrganizacion } from "../../lib/traceability/locations";
@@ -1241,11 +1241,13 @@ describe("R3 — el lote del proceso de un manejo del hilo también se ve", () =
     expect([r.finesPropuestos, r.sinDireccion]).toEqual([0, [{ stepId: lavadoNuevo, measurementId: lectura0 }]]);
   }, 90000);
 
-  it("un manejo del hilo SIN marcas, en un lote que quien convierte NO ve, no impide convertir; el mismo manejo CON una marca, sí", async () => {
-    // El otro lado de la de arriba: el lote donde vive el proceso de un manejo sólo se pide ver cuando ese manejo APORTA algo (tiene una
-    // lectura marcada). Un manejo sin marcas no entra en la receta —no pone ningún fin ni deja nada en `sinDireccion`—, así que exigir
-    // ver su lote rechazaría de más: `lector` no convertiría un proceso cuyo hilo sólo tiene, en una parcela que no ve, un manejo que no
-    // dejó nada. Es la MISMA cuenta, el MISMO manejo y el MISMO hilo en las tres mitades; lo único que cambia es la marca.
+  it("un manejo del hilo SIN marcas, en un lote que quien convierte NO ve, TAMBIÉN impide convertir —una Libre se lee por el lote de CADA proceso que la usa (R24)—; quien ve todos esos lotes convierte de verdad", async () => {
+    // AUD-1, hallazgo 1 (auditoría externa sobre 695cdf82). Esta prueba decía lo contrario: que `lector` convertía una Libre compartida con un
+    // proceso de un lote que NO ve, porque el manejo de ese lote no tenía marcas y por tanto no aportaba nada. Eso codificaba una fuga: la receta
+    // nueva COPIA los pasos y las intenciones de la Libre, y a la Libre sólo la lee quien ve el lote de cada proceso que usa su versión
+    // (`pasosDeLaVersion`, R24). Convertir la dejaba legible para quien la Libre original no deja leer. Lo que importa no es si el manejo marcó
+    // algo, sino qué contiene lo que se copia: la Libre entera. Es la MISMA cuenta, el MISMO hilo y el MISMO manejo en todas las mitades; lo
+    // único que cambia al final es quién convierte: una cuenta que ve los dos lotes.
     const l = await libre("R3E", ["washing"]);
     const loteA = await lote("R3E-A", "cherry", otraParcelaId);
     const hijoVisible = await lote("R3E-H");
@@ -1271,24 +1273,57 @@ describe("R3 — el lote del proceso de un manejo del hilo también se ve", () =
     expect((await prisma.lotProcessIntervention.findUniqueOrThrow({ where: { id: manejo.id } })).lotProcessId, "control: el manejo es del proceso que se dividió").toBe(p0.id);
     expect(await prisma.processStepClosingReading.count({ where: { lotProcessInterventionId: manejo.id } }), "control: el manejo no tiene marcas").toBe(0);
 
-    // Sin marcas: se ofrece y la conversión sigue (más abajo).
-    expect(await puedeConvertirLibre(lector, p1.id), "el manejo sin marcas, en un lote oculto, impidió ofrecer convertir").toBe(true);
-    expect(await puedeConvertirLibre(encargadoDeAmbas, p1.id)).toBe(true);
+    // Control de la regla que se aplica: `lector` NO lee la Libre (ve B y no A, y los dos procesos usan su versión); quien ve los dos, sí.
+    const lectorDeAmbas = await cuenta("LectorDeAmbas", ["Coffee Process Manager", "Project Viewer"]);
+    await asignar(lectorDeAmbas, "Project Viewer", otroScopeId);
+    await expect(pasosDeLaVersion(lector, l.versionId), "control: el lector NO lee la Libre (R24)").rejects.toBeInstanceOf(TraceabilityAccessError);
+    expect((await pasosDeLaVersion(lectorDeAmbas, l.versionId)).length, "control: quien ve los dos lotes sí la lee").toBeGreaterThan(0);
 
-    // Con una marca (cruda, sobre el MISMO manejo): ahora el manejo aporta la lectura y su lote se pide ver. Rechaza, y no queda nada.
+    // Sin marcas: ni se ofrece ni se convierte, y no queda nada. El lote oculto es el de un proceso que usa la versión que se copiaría.
+    await expect(convertirLibre(lector, { lotProcessId: p1.id, nombre }), "convertir entregó una copia de una Libre que quien convierte no puede leer").rejects.toBeInstanceOf(TraceabilityAccessError);
+    expect(await puedeConvertirLibre(lector, p1.id), "se ofreció convertir una Libre que quien convierte no puede leer").toBe(false);
+    expect(await prisma.processRecipe.count({ where: { name: nombre } }), "el rechazo dejó una receta (con los pasos de la Libre)").toBe(0);
+    expect((await prisma.lotProcess.findUniqueOrThrow({ where: { id: p1.id } })).origenDeRecetaVersionId, "el rechazo dejó un origen").toBeNull();
+
+    // Con una marca (cruda, sobre el MISMO manejo): sigue rechazado, ahora también por lo que aporta el manejo.
     const marca = await prisma.processStepClosingReading.create({
       data: { measurementId: lectura0, lotProcessInterventionId: manejo.id, createdBy: encargadoDeAmbas },
     });
     expect(await puedeConvertirLibre(lector, p1.id), "con una marca en el manejo oculto, se le ofreció convertir").toBe(false);
     await expect(convertirLibre(lector, { lotProcessId: p1.id, nombre })).rejects.toBeInstanceOf(TraceabilityAccessError);
     expect(await prisma.processRecipe.count({ where: { name: nombre } }), "el rechazo dejó una receta").toBe(0);
-    expect((await prisma.lotProcess.findUniqueOrThrow({ where: { id: p1.id } })).origenDeRecetaVersionId, "el rechazo dejó un origen").toBeNull();
 
-    // Se quita la marca: de nuevo un manejo que no aporta nada, y `lector` convierte de verdad (no sólo se le ofrece).
+    // Se quita la marca: quien ve los dos lotes se lo ofrece y convierte de verdad, y lo que el manejo sin marcas aporta es nada.
     await prisma.processStepClosingReading.delete({ where: { id: marca.id } });
-    const r = await convertirLibre(lector, { lotProcessId: p1.id, nombre });
+    expect(await puedeConvertirLibre(lectorDeAmbas, p1.id), "quien ve todos los lotes de la Libre no pudo convertirla").toBe(true);
+    const r = await convertirLibre(lectorDeAmbas, { lotProcessId: p1.id, nombre });
     expect([r.finesPropuestos, r.sinDireccion]).toEqual([0, []]);
     expect((await prisma.processRecipe.findUniqueOrThrow({ where: { id: r.recipeId } })).organizationId).toBe(orgId);
+    // Y la copia sale con los pasos de la Libre: lo que el rechazo de arriba protegía.
+    expect((await pasosDeLaVersion(lectorDeAmbas, r.versionId)).length, "la receta nueva trae los pasos de la Libre").toBeGreaterThan(0);
+  }, 90000);
+
+  it("la oferta de convertir dice lo mismo que la lectura de la Libre: nadie recibe la oferta de una Libre que no puede leer (AUD-1, hallazgo 1)", async () => {
+    // Un solo hecho, medido en cuatro cuentas: la Libre la usan dos procesos, uno en la parcela del archivo y otro en la hermana. `puedeConvertirLibre`
+    // pregunta lo mismo que el servicio; si dijera `true` a una cuenta que `pasosDeLaVersion` rechaza, la pantalla pintaría un botón que entrega una copia
+    // de lo que esa cuenta no puede leer. Con su control en las dos direcciones (las que leen reciben la oferta).
+    const l = await libre("R24L", ["washing"]);
+    const loteA = await lote("R24L-A", "cherry", otraParcelaId);
+    const loteB = await lote("R24L-B", "drying");
+    await procesoConReceta(loteA, l.versionId);
+    const p1 = await procesoConReceta(loteB, l.versionId, { startedAt: T("05T12:00:00") });
+    await cerrar(p1.id, loteB);
+    const lectorDeAmbas = await cuenta("LectorDeAmbas2", ["Coffee Process Manager", "Project Viewer"]);
+    await asignar(lectorDeAmbas, "Project Viewer", otroScopeId);
+
+    const filas: { cuenta: string; lee: boolean; ofrece: boolean }[] = [];
+    for (const [nombre, id] of [["lector", lector], ["lectorDeAmbas", lectorDeAmbas], ["encargado", encargado], ["encargadoDeAmbas", encargadoDeAmbas]] as const) {
+      const lee = await pasosDeLaVersion(id, l.versionId).then(() => true, (e: unknown) => (e instanceof TraceabilityAccessError ? false : Promise.reject(e)));
+      filas.push({ cuenta: nombre, lee, ofrece: await puedeConvertirLibre(id, p1.id) });
+    }
+    // Fila patrón: la partición es la que el fixture dice (los que ven los dos lotes leen; los que sólo ven uno, no). Sin esto, "ofrece == lee" se cumpliría con todo en false.
+    expect(filas.map((f) => [f.cuenta, f.lee])).toEqual([["lector", false], ["lectorDeAmbas", true], ["encargado", false], ["encargadoDeAmbas", true]]);
+    expect(filas.map((f) => [f.cuenta, f.ofrece]), "la oferta no dice lo mismo que la lectura de la Libre").toEqual(filas.map((f) => [f.cuenta, f.lee]));
   }, 90000);
 });
 
