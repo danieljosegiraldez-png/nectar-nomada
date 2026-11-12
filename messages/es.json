@@ -1993,6 +1993,7 @@
     "error_receta_proceso_sin_cerrar_por_humedad": "Una receta Libre se convierte en receta cuando su proceso termina por humedad. Este proceso sigue abierto o terminó de otra forma.",
     "error_receta_no_es_libre": "Sólo se convierte en receta un proceso que se definió como Libre.",
     "error_receta_ya_convertida": "Este proceso ya se convirtió en receta: búscala entre tus recetas, en borrador o publicada.",
+    "error_receta_libre_confidencial_no_se_convierte": "Esta receta Libre viene de un lote confidencial o de secreto comercial, y no se convierte en receta de la organización: lo que se escribió en ella —la intención del proceso y la de cada paso— quedaría a la vista de quien consulta las recetas de la organización. Sigue en su proceso, protegida como su lote.",
     "error_proceso_sin_receta": "Un proceso se abre con una receta: elige la receta publicada que va a seguir este café.",
     "error_proceso_version_no_publicada": "Esa versión de la receta todavía es un borrador: un proceso sólo se abre con una versión publicada.",
     "error_proceso_receta_de_otra_organizacion": "Esa receta es de otra organización: este café sólo puede seguir una receta de su organización o una compartida.",

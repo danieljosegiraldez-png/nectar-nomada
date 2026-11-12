@@ -19,11 +19,13 @@
  * a la misma vigente son una sola condición. El editor de recetas (tarea 3, R23) acepta esa id aunque no esté marcada: una corrección
  * cuya raíz lo está sirve de origen de un fin.
  *
- * **La receta nueva hereda la clasificación de la Libre (R24).** La intención cruda del proceso —que puede ser confidencial o secreto
- * de oficio— viaja en la `description` de la receta nueva, así que nace con la clasificación de la Libre (que a su vez heredó la de su
- * lote, tarea 10, R8) y no con la de por omisión: de otro modo una intención confidencial quedaría en una receta `internal`, a la vista
- * de quien no alcanza lo confidencial.
- *
+ * **La receta nueva hereda la clasificación de la Libre (R24) y una Libre más restringida que `internal` NO se convierte (AUD-1, hallazgo 2).** La intención
+ * cruda del proceso —que puede ser confidencial o secreto comercial— viaja en la `description` de la receta nueva, así que nace con la clasificación de la Libre
+ * (que a su vez heredó la de su lote, tarea 10, R8) y no con la de por omisión. Pero ese nivel no protege nada por sí solo: nadie lo lee, y `listRecipes` enseña
+ * las recetas de la organización a quien opera algún lote suyo. Por eso sólo se convierten las Libres de public, registered, partner e internal
+ * (`seConvierteSegunSuClasificacion`): confidential y trade_secret se quedan en el proceso que las guarda, con `libre_confidencial_no_se_convierte`, y la oferta no se
+ * pinta. Es una decisión conservadora; la de producto es de Daniel.
+
  * **La dirección** (`gte` o `lte`) no está en una lectura, y la condición de fin la exige. Se MIDE de la serie de la propia corrida:
  * si la variable BAJÓ entre la primera lectura de esa corrida y la marcada, el paso termina al llegar a ese valor o por debajo
  * (`lte`); si SUBIÓ, a ese o por encima (`gte`). **La serie es la de las lecturas VIGENTES** (`lecturasCandidatasDeCierre`): una
@@ -54,8 +56,9 @@
  * transacción, como la de las lecturas de cierre, y por lo mismo: ver `exigeVerLosLotes`.
  */
 import { prisma } from "../db";
-import { Prisma } from "../../generated/prisma/client";
+import { Prisma, type ClassificationLevel } from "../../generated/prisma/client";
 import { recordAuditEvent } from "../audit";
+import { CLASSIFICATION_LEVELS } from "../rbac/types";
 import { requireLotAccess, TraceabilityAccessError } from "../traceability/lots";
 import { bloquearLinaje, TRANSACCION_DEL_LINAJE } from "../traceability/procesoDelLinaje";
 import { exigeAutoriaDeReceta, puedeAutoriaDeReceta } from "./autoria";
@@ -92,6 +95,8 @@ interface ProcesoLeido {
   origenDeRecetaVersionId: string | null;
   /** La versión de su receta SI esa receta es una Libre; nula si no lo es, o si el proceso no tiene receta. */
   libreVersionId: string | null;
+  /** La clasificación de esa Libre (la de su lote, tarea 10, R8); nula cuando `libreVersionId` lo es. */
+  libreClasificacion: ClassificationLevel | null;
 }
 
 async function leerProceso(tx: Tx, lotProcessId: string): Promise<ProcesoLeido | null> {
@@ -105,7 +110,7 @@ async function leerProceso(tx: Tx, lotProcessId: string): Promise<ProcesoLeido |
       ? null
       : await tx.processRecipeVersion.findUnique({
           where: { id: proceso.processRecipeVersionId },
-          select: { recipe: { select: { esLibre: true } } },
+          select: { recipe: { select: { esLibre: true, classification: true } } },
         });
   return {
     id: proceso.id,
@@ -114,18 +119,34 @@ async function leerProceso(tx: Tx, lotProcessId: string): Promise<ProcesoLeido |
     closureKind: proceso.closureKind,
     origenDeRecetaVersionId: proceso.origenDeRecetaVersionId,
     libreVersionId: version?.recipe.esLibre === true ? proceso.processRecipeVersionId : null,
+    libreClasificacion: version?.recipe.esLibre === true ? version.recipe.classification : null,
   };
 }
 
 /** Por qué un proceso no se convierte, en el orden en que se comprueba; o la versión de su Libre si sí. */
 function evaluar(
   p: ProcesoLeido,
-): { motivo: "proceso_sin_cerrar_por_humedad" | "no_es_libre" | "ya_convertida" } | { libreVersionId: string } {
+): { motivo: "proceso_sin_cerrar_por_humedad" | "no_es_libre" | "ya_convertida" } | { libreVersionId: string; libreClasificacion: ClassificationLevel } {
   // §5.3: se ofrece «al cerrar por humedad». Un proceso abierto, o cerrado por una división, no.
   if (p.endedAt === null || p.closureKind !== "moisture") return { motivo: "proceso_sin_cerrar_por_humedad" };
-  if (p.libreVersionId === null) return { motivo: "no_es_libre" };
+  if (p.libreVersionId === null || p.libreClasificacion === null) return { motivo: "no_es_libre" };
   if (p.origenDeRecetaVersionId !== null) return { motivo: "ya_convertida" };
-  return { libreVersionId: p.libreVersionId };
+  return { libreVersionId: p.libreVersionId, libreClasificacion: p.libreClasificacion };
+}
+
+/**
+ * Si una Libre de esta clasificación se puede convertir en receta de la organización (AUD-1, hallazgo 2): sólo hasta `internal`. Public, registered, partner
+ * e internal, sí; confidential y trade_secret, no. **El orden es el de `CLASSIFICATION_LEVELS`** (`lib/rbac/types.ts`, de lo más abierto a lo más restringido), no
+ * una lista nueva. Falla cerrado: un valor que no esté en esa lista no se convierte.
+ *
+ * Por qué no basta heredar el nivel (R24): la intención cruda de la Libre viaja en la `description` de la receta nueva, y NADIE lee `ProcessRecipe.classification`
+ * —`git grep`: sólo escrituras— mientras `listRecipes` (`processTargets.ts`) enseña las recetas de la organización a quien opera algún lote suyo. El nivel heredado
+ * era protección por comentario (Ruling INV); lo que protege es no sacar la intención del lote que la guarda. La decisión de producto —si algún día se convierten con
+ * otro tratamiento— es de Daniel.
+ */
+function seConvierteSegunSuClasificacion(clasificacion: ClassificationLevel): boolean {
+  const nivel = CLASSIFICATION_LEVELS.indexOf(clasificacion);
+  return nivel >= 0 && nivel <= CLASSIFICATION_LEVELS.indexOf("internal");
 }
 
 /**
@@ -300,6 +321,8 @@ export async function puedeConvertirLibre(userAccountId: string, lotProcessId: s
     if (error instanceof TraceabilityAccessError) return false;
     throw error;
   }
+  // AUD-1, hallazgo 2: una Libre confidencial o de secreto comercial no se convierte. Después de la lectura de arriba: quien no puede leer la Libre no se entera de su nivel.
+  if (!seConvierteSegunSuClasificacion(decision.libreClasificacion)) return false;
   const aporte = await aporteDelHilo(prisma, decision.libreVersionId, await hiloDelProceso(prisma, proceso.id));
   try {
     await exigeVerLosLotes(prisma, userAccountId, aporte.lotes);
@@ -346,6 +369,9 @@ export async function convertirLibre(
     // proceso que usa su versión (R24, `pasosDeLaVersion`). Se pide la misma lectura ANTES de copiar y antes de escribir nada: convertir no puede
     // entregar a quien convierte lo que la Libre original no le deja leer.
     await exigeVerLosLotesDeLaLibre(userAccountId, decision.libreVersionId);
+    // AUD-1, hallazgo 2: una Libre confidencial o de secreto comercial no se convierte (ver `seConvierteSegunSuClasificacion`). Después de la lectura de arriba, para que
+    // el rechazo por la clasificación no se lo diga a quien no puede leer la Libre.
+    if (!seConvierteSegunSuClasificacion(decision.libreClasificacion)) throw new RecipeError("libre_confidencial_no_se_convierte");
 
     // R3: lo que aporta el hilo se lee y se autoriza ANTES de escribir nada: un lote del hilo que quien convierte no ve deshace todo.
     const aporte = await aporteDelHilo(tx, decision.libreVersionId, await hiloDelProceso(tx, actual.id));

@@ -66,6 +66,8 @@ export const CODIGOS_DE_RECETA_TRADUCIDOS = [
   "proceso_sin_cerrar_por_humedad",
   "no_es_libre",
   "ya_convertida",
+  // Ronda de arreglo AUD-1 de la tarea 13 (hallazgo 2): una Libre confidencial o de secreto comercial no se convierte. La lanza `convertirLibre`.
+  "libre_confidencial_no_se_convierte",
 ] as const;
 
 export type CodigoDeRecetaTraducido = (typeof CODIGOS_DE_RECETA_TRADUCIDOS)[number];

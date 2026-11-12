@@ -107,7 +107,7 @@ async function valor(catalogo: string, v?: string): Promise<string> {
   ).id;
 }
 
-type Perfil = "Farm Operator" | "Farm Manager" | "Coffee Process Manager" | "Project Viewer" | "Research Lead";
+type Perfil = "Farm Operator" | "Farm Manager" | "Coffee Process Manager" | "Project Viewer" | "Research Lead" | "Platform Admin";
 
 /** Un perfil más para una cuenta, en el ámbito que se diga. */
 async function asignar(cuentaId: string, perfil: Perfil, ambito: string): Promise<void> {
@@ -1431,24 +1431,30 @@ describe("R16 — ver el lote en una organización y escribir recetas sólo en O
   }, 40000);
 });
 
-describe("R24 — la receta convertida hereda la clasificación de su Libre, y con ella viaja su intención", () => {
+describe("R24 — la receta convertida hereda la clasificación de su Libre; una Libre confidencial o de secreto comercial NO se convierte (AUD-1, hallazgo 2)", () => {
   // La Libre real hereda la clasificación del lote (tarea 10, R8) y guarda la intención cruda en su `description`; `convertirLibre` copia
-  // ese texto a la receta nueva, y tiene que copiar también el nivel que lo protege: sin él nace `internal`, y una intención confidencial
-  // queda a la vista de quien alcanza lo interno. Cada caso arma el lote, la Libre y el proceso con LA MISMA clasificación y lo cierra con
-  // `confidencial`, la única cuenta de las del archivo que alcanza lo confidencial.
-  const armar = async (etiqueta: string, clasificacion: ClassificationLevel) => {
+  // ese texto a la receta nueva. Hasta AUD-1 copiaba también el nivel («el nivel que la protege viaja con ella») y R24a lo daba por bueno
+  // para un lote confidencial. Pero NADIE lee `ProcessRecipe.classification` (`git grep`: sólo escrituras) y `listRecipes` basta con operar
+  // algún lote de la organización: la intención del lote confidencial quedaba legible como una receta más de la organización. Era protección
+  // por comentario (Ruling INV). Decisión conservadora del controlador (la de producto es de Daniel y va en el cuerpo del PR): una Libre más
+  // restringida que `internal` NO se convierte. Public, registered, partner e internal sí, y la receta hereda su nivel.
+  const armar = async (etiqueta: string, clasificacion: ClassificationLevel, quien: string = confidencial) => {
     const l = await libre(etiqueta, ["washing"], false, clasificacion);
     const loteR = await lote(etiqueta, "cherry", plotId, clasificacion);
     const p = await procesoConReceta(loteR, l.versionId);
-    await cerrar(p.id, loteR, undefined, undefined, confidencial);
+    await cerrar(p.id, loteR, undefined, undefined, quien);
     return { l, loteR, p };
   };
+  const SIN_CONVERTIR = new RecipeError("libre_confidencial_no_se_convierte");
+  /** La intención cruda de la Libre, en la `description` de TODA receta de la organización que no sea la Libre misma: lo que NO tiene que existir. */
+  const copiasDeLaIntencion = (etiqueta: string) =>
+    prisma.processRecipe.count({ where: { organizationId: orgId, esLibre: false, description: `TEST intención ${etiqueta} ${RUN}` } });
 
-  it("R24a: un lote confidencial da una receta confidencial, con su intención; quien no alcanza lo confidencial no convierte ni se le ofrece", async () => {
+  it("R24a: un lote confidential no se convierte —ni se ofrece— a quien lo alcanza; quien no lo alcanza recibe el rechazo de ACCESO, no el de la clasificación", async () => {
     const { l, loteR, p } = await armar("R24a", "confidential");
     const nombre = `TEST Convertida R24a ${RUN}`;
     const filaDelLote = await prisma.lot.findUniqueOrThrow({ where: { id: loteR } });
-    // Fila patrón: el lote y la Libre SON confidenciales. Si el fixture no lo dejara así, el fallo de abajo sería del fixture y no de la conversión.
+    // Fila patrón: el lote y la Libre SON confidenciales. Si el fixture no lo dejara así, el rechazo de abajo sería del fixture y no de la conversión.
     expect([filaDelLote.classification, (await prisma.processRecipe.findUniqueOrThrow({ where: { id: l.recipeId } })).classification]).toEqual([
       "confidential",
       "confidential",
@@ -1458,15 +1464,35 @@ describe("R24 — la receta convertida hereda la clasificación de su Libre, y c
     // verdad—; `confidencial` sí.
     await expect(requireLotAccess(encargado, "view", [filaDelLote]), "control: encargado no alcanza lo confidencial").rejects.toBeInstanceOf(TraceabilityAccessError);
     await expect(requireLotAccess(confidencial, "view", [filaDelLote]), "control: confidencial sí lo ve").resolves.toBeUndefined();
+    // El orden: quien no alcanza el lote recibe el rechazo de acceso (no se le dice que la Libre es confidencial).
     await expect(convertirLibre(encargado, { lotProcessId: p.id, nombre })).rejects.toBeInstanceOf(TraceabilityAccessError);
     expect(await puedeConvertirLibre(encargado, p.id)).toBe(false);
+    // Quien sí lo alcanza, con todos los permisos, tampoco convierte: no es de acceso, es que la Libre no se saca de su lote.
+    await expect(convertirLibre(confidencial, { lotProcessId: p.id, nombre }), "una Libre confidencial se convirtió en receta de la organización").rejects.toThrow(SIN_CONVERTIR);
+    await expect(convertirLibre(confidencial, { lotProcessId: p.id, nombre })).rejects.toBeInstanceOf(RecipeError);
+    expect(await puedeConvertirLibre(confidencial, p.id), "se ofreció convertir una Libre confidencial").toBe(false);
     expect(await prisma.processRecipe.count({ where: { name: nombre } }), "un rechazo dejó una receta").toBe(0);
-    // Control: quien sí lo alcanza lo ve y convierte, y la receta sale con el nivel y la intención de su Libre.
-    expect(await puedeConvertirLibre(confidencial, p.id)).toBe(true);
-    const r = await convertirLibre(confidencial, { lotProcessId: p.id, nombre });
-    const receta = await prisma.processRecipe.findUniqueOrThrow({ where: { id: r.recipeId } });
-    expect([receta.classification, receta.description]).toEqual(["confidential", `TEST intención R24a ${RUN}`]);
-  }, 40000);
+    expect(await copiasDeLaIntencion("R24a"), "la intención confidencial quedó copiada en una receta de la organización").toBe(0);
+    expect((await prisma.lotProcess.findUniqueOrThrow({ where: { id: p.id } })).origenDeRecetaVersionId, "el rechazo dejó un origen").toBeNull();
+  }, 60000);
+
+  it("R24a, secreto comercial: lo más restringido tampoco se convierte (el Platform Admin de la parcela lo alcanza y aun así no)", async () => {
+    // Sólo el Platform Admin lleva `classification:clear_trade_secret`; aquí, con su ámbito en la parcela del archivo y no en la plataforma.
+    const admin = await cuenta("AdminDeParcela", ["Platform Admin"]);
+    const l = await libre("R24t", ["washing"], false, "trade_secret");
+    const loteR = await lote("R24t", "cherry", plotId, "trade_secret");
+    const p = await procesoConReceta(loteR, l.versionId);
+    await cerrar(p.id, loteR, undefined, undefined, admin);
+    const nombre = `TEST Convertida R24t ${RUN}`;
+    const filaDelLote = await prisma.lot.findUniqueOrThrow({ where: { id: loteR } });
+    expect(filaDelLote.classification, "fila patrón: el lote es de secreto comercial").toBe("trade_secret");
+    await expect(requireLotAccess(confidencial, "view", [filaDelLote]), "control: lo que alcanza lo confidencial no alcanza el secreto comercial").rejects.toBeInstanceOf(TraceabilityAccessError);
+    await expect(requireLotAccess(admin, "view", [filaDelLote]), "control: el admin de la parcela sí lo ve").resolves.toBeUndefined();
+    await expect(convertirLibre(admin, { lotProcessId: p.id, nombre }), "una Libre de secreto comercial se convirtió en receta de la organización").rejects.toThrow(SIN_CONVERTIR);
+    expect(await puedeConvertirLibre(admin, p.id), "se ofreció convertir una Libre de secreto comercial").toBe(false);
+    expect(await prisma.processRecipe.count({ where: { name: nombre } }), "un rechazo dejó una receta").toBe(0);
+    expect(await copiasDeLaIntencion("R24t"), "la intención del secreto comercial quedó copiada en una receta de la organización").toBe(0);
+  }, 60000);
 
   it("R24b, control: un lote internal da una receta internal —la clasificación se hereda, no es un valor fijo—", async () => {
     const { p } = await armar("R24b", "internal");
@@ -1474,4 +1500,40 @@ describe("R24 — la receta convertida hereda la clasificación de su Libre, y c
     const receta = await prisma.processRecipe.findUniqueOrThrow({ where: { id: r.recipeId } });
     expect([receta.classification, receta.description]).toEqual(["internal", `TEST intención R24b ${RUN}`]);
   }, 40000);
+
+  it("R24c, control: public, registered y partner también se convierten, y la receta hereda el nivel de su Libre", async () => {
+    // Lo que separa lo que se convierte de lo que no es estar POR ENCIMA de `internal`; estos tres están por debajo. `registered` no lo alcanza ningún
+    // perfil sembrado salvo el del Platform Admin (nadie lleva `clear_registered`), así que las tres las convierte el admin de la parcela del archivo.
+    const admin = await cuenta("AdminR24c", ["Platform Admin"]);
+    for (const nivel of ["public", "registered", "partner"] as const) {
+      const { p } = await armar(`R24c-${nivel}`, nivel, admin);
+      const nombre = `TEST Convertida R24c-${nivel} ${RUN}`;
+      expect(await puedeConvertirLibre(admin, p.id), `no se ofreció convertir una Libre ${nivel}`).toBe(true);
+      const r = await convertirLibre(admin, { lotProcessId: p.id, nombre });
+      const receta = await prisma.processRecipe.findUniqueOrThrow({ where: { id: r.recipeId } });
+      expect(receta.classification, `la receta convertida de una Libre ${nivel} no heredó su nivel`).toBe(nivel);
+    }
+  }, 90000);
+
+  it("R24d, el orden: quien no puede LEER la Libre recibe el rechazo de acceso aunque sea confidencial; quien la lee, el de la clasificación", async () => {
+    // La Libre confidencial la usan dos procesos, en dos parcelas. `confidencial` alcanza lo confidencial pero sólo en la del archivo: no lee la
+    // Libre entera (hallazgo 1) y por tanto no se entera de nada más —el rechazo por la clasificación diría que la Libre ES confidencial—.
+    // `confidencialDeAmbas` la lee entera, y a ésa sí se le dice por qué no se convierte.
+    const l = await libre("R24d", ["washing"], false, "confidential");
+    const loteA = await lote("R24d-A", "cherry", otraParcelaId, "confidential");
+    const loteB = await lote("R24d-B", "cherry", plotId, "confidential");
+    await procesoConReceta(loteA, l.versionId);
+    const p1 = await procesoConReceta(loteB, l.versionId, { startedAt: T("05T12:00:00") });
+    await cerrar(p1.id, loteB, undefined, undefined, confidencial);
+    const confidencialDeAmbas = await cuenta("ConfidencialDeAmbas", ["Farm Operator", "Coffee Process Manager", "Research Lead"]);
+    for (const perfil of ["Farm Operator", "Coffee Process Manager", "Research Lead"] as const) await asignar(confidencialDeAmbas, perfil, otroScopeId);
+    const nombre = `TEST Convertida R24d ${RUN}`;
+    await expect(pasosDeLaVersion(confidencial, l.versionId), "control: confidencial no lee la Libre entera").rejects.toBeInstanceOf(TraceabilityAccessError);
+    expect((await pasosDeLaVersion(confidencialDeAmbas, l.versionId)).length, "control: confidencialDeAmbas sí la lee").toBeGreaterThan(0);
+    await expect(convertirLibre(confidencial, { lotProcessId: p1.id, nombre })).rejects.toBeInstanceOf(TraceabilityAccessError);
+    expect(await puedeConvertirLibre(confidencial, p1.id)).toBe(false);
+    await expect(convertirLibre(confidencialDeAmbas, { lotProcessId: p1.id, nombre })).rejects.toThrow(SIN_CONVERTIR);
+    expect(await puedeConvertirLibre(confidencialDeAmbas, p1.id)).toBe(false);
+    expect(await prisma.processRecipe.count({ where: { name: nombre } }), "un rechazo dejó una receta").toBe(0);
+  }, 90000);
 });

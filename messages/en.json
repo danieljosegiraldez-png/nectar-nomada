@@ -1993,6 +1993,7 @@
     "error_receta_proceso_sin_cerrar_por_humedad": "A free-form recipe is turned into a recipe once its process ends by moisture. This process is still open or ended another way.",
     "error_receta_no_es_libre": "Only a process defined as free-form is turned into a recipe.",
     "error_receta_ya_convertida": "This process was already turned into a recipe: look for it among your recipes, as a draft or published.",
+    "error_receta_libre_confidencial_no_se_convierte": "This free-form recipe comes from a confidential or trade-secret lot, so it is not turned into an organization recipe: what was written in it (the process intent and each step's intent) would be visible to anyone who browses the organization's recipes. It stays with its process, protected like its lot.",
     "error_proceso_sin_receta": "A process opens with a recipe: choose the published recipe this coffee will follow.",
     "error_proceso_version_no_publicada": "That recipe version is still a draft: a process only opens with a published version.",
     "error_proceso_receta_de_otra_organizacion": "That recipe belongs to another organization: this coffee can only follow a recipe of its own organization or a shared one.",
