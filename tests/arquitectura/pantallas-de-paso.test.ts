@@ -725,36 +725,40 @@ describe("las pantallas de paso", () => {
     // el servicio recibiría el id de un lote como el de un proceso, o el de una corrida como el de un lote. Aquí el análisis DESCUBRE todos y exige que cada uno esté clasificado: un campo
     // nuevo sin clasificar, o una fila de la tabla de un campo que ya no está, hace caer la prueba por su nombre.
     //
-    // **Qué mide, con números medidos con `grep` (y su control).** Archivos cubiertos: la ficha del lote y la página del proceso, y los seis componentes que PR-B toca y que escriben
+    // **Qué mide, con números medidos con `grep` (y su control).** Archivos cubiertos: la ficha del lote y la página del proceso, y los componentes de `ARCHIVOS_DE_COMPONENTES`, que PR-B toca y que escriben
     // o reciben esos ids (`BandejasDelSecado`, `ManejoDeFermentacionForm`, `TerminarFermentacionForm`, `MeasurementForm`, `ProcesoDelLote` y, desde la Parte E, `ConvertirLibre`). Campos
     // ocultos: `grep -c 'type="hidden"'` da 4 (ficha) + 0 (proceso) + 9 + 2 + 2 + 12 + 10 + 2 = 41, y el extractor halla los mismos 41; de ellos 35 terminan en `Id` (ficha 4, bandejas 8,
     // manejo 2, terminar 2, medición 7, proceso 10, convertir 2) y 6 no (`claveDeEnvio`, `esUltima`, `provenanceClass`, `variable`, `materialState`, `unit`: ver más abajo). Props `…Id`: las de las
-    // llamadas a los componentes exportados por esos seis archivos —11 en la ficha (manejo 2, terminar 2, bandejas 2, medición 5) y 12 en la página del proceso (intervención 2, cerrar 2,
+    // llamadas a los componentes exportados por esos archivos —11 en la ficha (manejo 2, terminar 2, bandejas 2, medición 5) y 12 en la página del proceso (intervención 2, cerrar 2,
     // cambiar intención 2, cambiar objetivo 2, devolver 1, abrir 1, convertir 2)—, 23 en total. Descubiertos 58; en la TABLA 57; en las EXCLUSIONES 1 (`selfPersonId` de la medición:
     // preselecciona la opción de un `<select>` que el operario ve y cambia, no viaja oculto). Control de los números: el mismo `grep` sobre `BandejasDelSecado.tsx`, con sus 9 a la vista, da 9; y
     // de las 36 líneas de la ficha con una prop `…Id={`, 9 (las 11 props) son llamadas a los cuatro componentes de arriba y 27 son de formularios que PR-B no toca (`PhotoUploadForm`, …), que
     // quedan fuera; en la página del proceso son 9 líneas y todas son de sus siete formularios (las 12 props). (Antes de la Parte E: 39 ocultos, 33 en `Id`, 21 props, 54 descubiertos, 53 en la TABLA.)
+    // **Estos números son una medición fechada, no un invariante:** la prueba no los fija —exige la TABLA y deriva sus recuentos, para que un oculto nuevo y clasificado cambie UN sitio—, así que si el
+    // código cambia se reescribe esta nota, no la prueba. Vueltos a medir en la ronda AUD-1 con una sonda temporal sobre este mismo análisis (ocho archivos cubiertos; 41 ocultos = 35 en `Id` + 6; 54 `<input`,
+    // que `grep -o '<input'` también da; props 11 + 12; descubiertos 58; TABLA 57; EXCLUSIONES 1): coinciden con los de arriba.
     //
     // **Fuera de alcance, dicho.** Los demás archivos de `app/` que PR-B no toca (hay unos 320 `type="hidden"` en todo `app/`; ver el hallazgo de la R2) no se barren aquí, ni las props
     // de la ficha a formularios que PR-B no toca (`PhotoUploadForm`, `ProcesarMielForm`, …). **Su límite:** el análisis lee el código sin comentarios y ve los `<input type="hidden">`
-    // escritos en esos siete archivos; el que pinte OTRO componente (`<TimezoneOffsetField />`) no lo ve, y una etiqueta metida en una cadena de JS junto a más texto la cuenta (la orilla
+    // escritos en los archivos cubiertos; el que pinte OTRO componente (`<TimezoneOffsetField />`) no lo ve, y una etiqueta metida en una cadena de JS junto a más texto la cuenta (la orilla
     // segura: sólo se descarta la que ocupa la cadena entera); lo que no entiende (`name={…}`, `{...resto}`, una llave sin cerrar) lo cuenta como no clasificado o lanza, nunca lo calla.
     // **Ronda R4 (preludio de la Parte E):** esa frase no era exacta para un `<input type={t} name="aId" …/>` —el `type` no literal se descartaba sin decir nada—; ahora un `<input>` de `type`
     // no literal, o con un `{...resto}` y sin un `type="hidden"` literal, cuyo `name` termine en `Id` (o no se pueda leer) cuenta como NO clasificado (`input de type NO LITERAL`), y el que se
     // acepte a propósito va a las EXCLUSIONES con su razón. **Su límite:** un `<input>` de `type` no literal cuyo `name` NO termina en `Id` no se mira (no es un id); y el recuento por texto de
     // abajo sólo cuenta los `type="hidden"` escritos con literal, así que lo dudoso lo ve el extractor y no ese recuento. Medido (sonda aproximada que corta cada `<input` en su primer `/>`; control: halla los
-    // mismos 39 `type="hidden"`): de los 51 `<input` de los siete archivos, 0 tienen un `type` no literal y 0 un `{...resto}`; hoy esta regla no dispara en código real, sólo en sus controles.
-    // Un componente nuevo con `…Id` en un archivo que PR-B no toca no entra solo: se añade su archivo a `ARCHIVOS_DE_COMPONENTES`. **Y los componentes se descubren por TODOS los estilos de export de
+    // mismos 39 `type="hidden"`): de los 51 `<input` de los siete archivos de entonces, 0 tenían un `type` no literal y 0 un `{...resto}`; con la Parte E son 54 de los ocho archivos cubiertos (medido con `etiquetas` y con `grep -o '<input'`, que dan lo mismo) y siguen siendo 0 y 0: hoy esta regla no dispara en código real, sólo en sus controles.
+    // Un componente nuevo con `…Id` en un archivo que una de las dos páginas importe no escapa (AUD-1, Parte E, COMPONENTES): los archivos de componentes se DERIVAN de esos imports, y uno que no esté en
+    // `ARCHIVOS_DE_COMPONENTES` (con sus filas en la TABLA), en `COMPONENTES_SIN_IDS` ni en `COMPONENTES_FUERA_DE_ALCANCE` cae por su nombre. **Y los componentes se descubren por TODOS los estilos de export de
     // valor** (`exportesDeValor`: `export function`, `async`, genéricos, `default`, `const` con función, flecha, `memo`, `forwardRef` o `lazy`, y `class`), no sólo por `export function`: el control
-    // «cada export de valor» (más abajo) exige que todo lo que esos cinco archivos exportan sea un componente que alguna llamada de los siete archivos usa, o esté en `NO_COMPONENTES` con su razón.
+    // «cada export de valor» (más abajo) exige que todo lo que exportan los archivos de `ARCHIVOS_DE_COMPONENTES` sea un componente que alguna llamada de los archivos cubiertos usa, o esté en `NO_COMPONENTES` con su razón.
 
     const ARCHIVOS_DE_COMPONENTES = ["BandejasDelSecado.tsx", "ManejoDeFermentacionForm.tsx", "TerminarFermentacionForm.tsx", "MeasurementForm.tsx", "ProcesoDelLote.tsx", "ConvertirLibre.tsx"].map((f) => `${TRACE}/${f}`);
     const ARCHIVOS_CUBIERTOS = [PAGINA_FICHA, PAGINA_PROCESO, ...ARCHIVOS_DE_COMPONENTES];
-    /** Los componentes que esos cinco archivos exportan, en cualquier estilo de export: sus llamadas, en cualquiera de los siete archivos, son «un formulario» para la clase. */
+    /** Los componentes que exportan los archivos de `ARCHIVOS_DE_COMPONENTES`, en cualquier estilo de export: sus llamadas, en cualquiera de los archivos cubiertos, son «un formulario» para la clase. */
     const componentesExportados = (codigo: string) => exportesDeValor(codigo).filter((e) => e.componente).map((e) => e.nombre);
     /**
-     * Lo que los archivos de componentes exportan como valor y NO es un componente que alguna llamada de los siete archivos use, con su razón. La clave es `archivo › nombre`. Hoy no hay ninguno: los once
-     * exports de los cinco archivos son `export function` de un formulario que la ficha o la página del proceso llaman (o, `PasosYMotivoDeLaLibre`, que llama `AbrirProcesoForm` en su mismo archivo).
+     * Lo que los archivos de componentes exportan como valor y NO es un componente que alguna llamada de los archivos cubiertos use, con su razón. La clave es `archivo › nombre`. Hoy no hay ninguno: todos
+     * los exports de los archivos de `ARCHIVOS_DE_COMPONENTES` son `export function` de un formulario que la ficha o la página del proceso llaman (o, `PasosYMotivoDeLaLibre`, que llama `AbrirProcesoForm` en su mismo archivo).
      */
     const NO_COMPONENTES: Record<string, string> = {};
 
@@ -876,7 +880,7 @@ describe("las pantallas de paso", () => {
     const TABLA = aplanar(TABLA_POR_ARCHIVO);
     const EXCLUSIONES = aplanar(EXCLUSIONES_POR_ARCHIVO);
     const codigoDe = (archivo: string) => sinComentarios(leer(archivo));
-    /** Todo lo que el análisis descubre en los siete archivos, con el archivo delante de la clave. */
+    /** Todo lo que el análisis descubre en los archivos cubiertos (`ARCHIVOS_CUBIERTOS`), con el archivo delante de la clave. */
     function descubiertosEnLosArchivosCubiertos() {
       const componentes = ARCHIVOS_DE_COMPONENTES.flatMap((a) => componentesExportados(codigoDe(a)));
       const hallados = new Map<string, Hallado>();
@@ -1032,7 +1036,7 @@ describe("las pantallas de paso", () => {
       expect(exportesDeValor("export =x;")).toEqual([{ nombre: "(NO ENTIENDO: =x;)", componente: false }]);
     });
 
-    it("cada export de VALOR de los cinco archivos de componentes es un componente que alguna llamada de los siete archivos usa, o está en NO_COMPONENTES con su razón: ninguno escapa por su estilo de export", () => {
+    it("cada export de VALOR de los archivos de ARCHIVOS_DE_COMPONENTES es un componente que alguna llamada de los archivos cubiertos usa, o está en NO_COMPONENTES con su razón: ninguno escapa por su estilo de export", () => {
       let vistos = 0;
       for (const archivo of ARCHIVOS_DE_COMPONENTES) {
         const exportes = exportesDeValor(codigoDe(archivo));
@@ -1041,7 +1045,7 @@ describe("las pantallas de paso", () => {
         expect(c.sinClasificar, `${archivo}: exports de valor sin clasificar —un componente nuevo que ninguna pantalla cubierta llama podría llamarlo, con un id, una que este guardia no lee—: añádelo a NO_COMPONENTES con su razón, o llámalo desde la ficha o la página del proceso`).toEqual([]);
         expect(c.huerfanas, `${archivo}: filas de NO_COMPONENTES de un export que ya no existe`).toEqual([]);
       }
-      // Control: el análisis vio los exports (los once formularios de los cinco archivos como mínimo), y no una lista vacía que «no incumple» nada.
+      // Control: el análisis vio los exports de los archivos de ARCHIVOS_DE_COMPONENTES —un suelo, no su recuento exacto: 11 era lo medido en la R4 y la Parte E añadió `ConvertirLibreForm`—, y no una lista vacía que «no incumple» nada.
       expect(vistos, "el análisis no halló los exports de valor").toBeGreaterThanOrEqual(11);
     });
 
@@ -1118,7 +1122,7 @@ describe("las pantallas de paso", () => {
 
     it("ningún campo oculto …Id ni prop …Id de un formulario queda sin clasificar: cada uno está en la TABLA o en las EXCLUSIONES", () => {
       const { componentes, hallados } = descubiertosEnLosArchivosCubiertos();
-      // Control: el análisis vio los formularios (los componentes de los cinco archivos) y vio campos. Sin esto, «ninguno sin clasificar» se lee igual que «no miré».
+      // Control: el análisis vio los formularios (los componentes de ARCHIVOS_DE_COMPONENTES; el 11 es un suelo, el de la R4, no el recuento exacto) y vio campos. Sin esto, «ninguno sin clasificar» se lee igual que «no miré».
       expect(componentes.length, "el análisis no halló los componentes exportados").toBeGreaterThanOrEqual(11);
       expect(hallados.size, "el análisis no halló campos").toBeGreaterThan(0);
       expect(clasificar(hallados, TABLA, EXCLUSIONES).sinClasificar, "campos …Id sin clasificar: añádelos a la TABLA con la variable que deben llevar, o a las EXCLUSIONES con su razón").toEqual([]);
@@ -1144,7 +1148,7 @@ describe("las pantallas de paso", () => {
       expect([...noId].sort(), "un campo oculto nuevo cuyo nombre no termina en Id: ¿lleva el id de un registro?").toEqual(Object.keys(OCULTOS_QUE_NO_SON_UN_ID).sort());
     });
 
-    it("el análisis no se deja ningún type=\"hidden\" en los siete archivos: su recuento propio, por texto, coincide con el del extractor", () => {
+    it("el análisis no se deja ningún type=\"hidden\" en los archivos cubiertos: su recuento propio, por texto, coincide con el del extractor", () => {
       // El recuento por texto es un segundo método a propósito: una expresión regular sobre `type="hidden"` (sin las etiquetas que son sólo una cadena de JS), contra el extractor de etiquetas.
       const sinEnCadena = (codigo: string) => codigo.replace(/(['`])<input\b[\s\S]*?\/>\1/g, "");
       const ocultosPorTexto = (codigo: string) => (sinEnCadena(codigo).match(/type=\s*\{?\s*["'`]hidden["'`]/g) ?? []).length;
