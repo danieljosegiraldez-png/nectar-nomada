@@ -936,6 +936,21 @@ describe("los textos de los avisos de recepción — cinco tipos, y los reducido
     }
   });
 
+  it("sin_recepcion sólo dice que no hay recepción registrada: no promete comparar con lo que la receta pide a la llegada (AUD-1, hallazgo 8)", () => {
+    // `avisosDeRecepcion` emite `sin_recepcion` también cuando la receta TIENE un paso de recepción sin banda (junto a `paso_de_recepcion_sin_banda`), es decir, cuando la receta no
+    // pide nada a la llegada. El texto antiguo decía «no hay recepción que revisar contra lo que la receta pide a la llegada»: falso en ese caso. La lógica de la tarea 12 no cambia.
+    const LO_QUE_LA_RECETA_PIDE = /receta|recipe|pide|asks|llegada|arrival/i;
+    for (const [idioma, , t] of idiomas) {
+      const texto = t("avisoRecepcion_sin_recepcion", PARAMETROS.avisoRecepcion_sin_recepcion);
+      expect(texto, `${idioma}: sin_recepcion menciona lo que la receta pide`).not.toMatch(LO_QUE_LA_RECETA_PIDE);
+      expect(texto, `${idioma}: sin_recepcion no dice que no hay recepción registrada`).toMatch(idioma === "es" ? /no se registr[oó]/i : /no reception.*(been )?recorded/i);
+    }
+    // Control: los avisos que SÍ comparan con la receta lo dicen, así que la expresión de arriba distingue unos de otros.
+    for (const [idioma, , t] of idiomas) {
+      expect(t("avisoRecepcion_recepcion_sin_brix", { recepcion: RECEPCION, ...BANDA_ENTRE }), `${idioma}: control de la expresión`).toMatch(LO_QUE_LA_RECETA_PIDE);
+    }
+  });
+
   it("recepcion_sin_brix dice la recepción y la banda que la receta pide, sea entre dos límites, de un mínimo o de un máximo", () => {
     for (const [idioma, , t] of idiomas) {
       const entre = t("avisoRecepcion_recepcion_sin_brix", { recepcion: RECEPCION, ...BANDA_ENTRE });

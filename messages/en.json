@@ -2208,7 +2208,7 @@
     "avisoRecepcionHeading": "Reception warnings",
     "avisoRecepcionDeFecha": "The reception of {fecha}",
     "avisoRecepcionDeOrigen": "The reception of {fecha} ({origen})",
-    "avisoRecepcion_sin_recepcion": "This lot does not come from any recorded reception: there is no reception to check against what the recipe asks on arrival.",
+    "avisoRecepcion_sin_recepcion": "No reception of this coffee has been recorded yet.",
     "avisoRecepcion_recepcion_sin_brix": "{recepcion} has no measured Brix, and the recipe asks for it {forma, select, entre {between {minimo} and {maximo}} minimo {at {minimo} or more} other {at {maximo} or less}}.",
     "avisoRecepcion_brix_fuera_de_la_banda": "{recepcion} has {brix} °Brix, {lado, select, bajo {below the minimum the recipe asks for ({limite})} other {above the maximum the recipe asks for ({limite})}}.",
     "avisoRecepcion_receta_sin_paso_de_recepcion": "The recipe of this process has no reception step: the Brix of what arrives is not compared with anything.",
