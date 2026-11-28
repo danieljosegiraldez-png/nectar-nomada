@@ -14,7 +14,8 @@
 import { readFileSync } from "node:fs";
 import { createElement, type ComponentType, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi, type Mock } from "vitest";
+import type { FilaPlaneada } from "../../app/components/traceability/PasosPlaneados";
 import en from "../../messages/en.json";
 import es from "../../messages/es.json";
 import { EJES_POR_TIPO_DE_PASO, TIPOS_DE_PASO, TIPOS_POR_REGISTRO, TRAMOS_DE_MUCILAGO, type TipoDePaso } from "../../lib/recetas/vocabulario";
@@ -55,6 +56,12 @@ const deps = vi.hoisted(() => ({
   registra: async function registrarIntervencionAction() {
     return {};
   },
+  /**
+   * Lo que `useState` devuelve cuando una prueba llama a un componente CON estado como función, fuera de un render (`conEstado`, abajo): en orden de llamada, el valor que
+   * sustituye al inicial (`undefined` = el inicial) y el espía que recibe lo que el componente le pase. `null` = el `useState` real. Es lo que deja medir lo que un render
+   * estático no alcanza —el filtro por tipo del manejo, el `onChange` del selector de paso, lo que `poner` escribe— sin jsdom (Tanda 2 de la auditoría del PR-B, A–C).
+   */
+  estadoManual: null as null | { valores: unknown[]; setters: ((valor: unknown) => void)[]; llamadas: number },
 }));
 vi.mock("react", async (importOriginal) => {
   const real = await importOriginal<typeof import("react")>();
@@ -66,6 +73,14 @@ vi.mock("react", async (importOriginal) => {
       const url = `/__accion/${deps.ligadas.size}`;
       deps.ligadas.set(url, accion);
       return [deps.estado ?? inicial, url, false];
+    },
+    useState: (inicial: unknown) => {
+      const manual = deps.estadoManual;
+      if (manual === null) return real.useState(inicial);
+      const i = manual.llamadas++;
+      const sustituto = manual.valores[i];
+      const valor = sustituto !== undefined ? sustituto : typeof inicial === "function" ? (inicial as () => unknown)() : inicial;
+      return [valor, manual.setters[i] ?? (() => {})];
     },
   };
 });
@@ -131,13 +146,31 @@ function exigirEtiquetasLigadas(html: string, cuantas: number) {
 
 /**
  * Cada elemento React del árbol que devuelve un componente al llamarlo COMO FUNCIÓN (sin renderizar a HTML): para alcanzar lo que un HTML no tiene, los manejadores
- * (`onClick`, `onChange`). Sólo vale para un componente que no use hooks de React (`FilaDeLaLibre` recibe su estado por props).
+ * (`onClick`, `onChange`). Sólo vale para un componente que no use hooks de React (`FilaDeLaLibre` recibe su estado por props), o que los use a través de `conEstado`.
  */
 function elementosDe(nodo: ReactNode): ReactElement[] {
   if (Array.isArray(nodo)) return nodo.flatMap(elementosDe);
   if (nodo === null || typeof nodo !== "object") return [];
   const elemento = nodo as ReactElement<{ children?: ReactNode }>;
   return [elemento, ...elementosDe(elemento.props?.children)];
+}
+
+/**
+ * Llama a un componente CON `useState` como función, con el estado PUESTO: `valores[i]` es lo que su `useState` número `i` devuelve en vez del inicial (`undefined` lo deja), y
+ * `setters[i]` el espía que recibe lo que el componente le pase. Devuelve el árbol (para `elementosDe`), los espías y cuántos `useState` se llamaron —la fila patrón: si el
+ * componente ganara o perdiera un estado, los índices de `valores` dejarían de ser los que la prueba cree—. Sin jsdom ni testing-library: es la forma de medir lo que un
+ * render estático no alcanza (Tanda 2 de la auditoría del PR-B: la rama del `<ElegirPaso>` del manejo nunca se pintaba, porque el estado inicial no cumple paso).
+ */
+function conEstado<P extends object>(componente: (props: P) => ReactNode, props: P, valores: readonly unknown[]) {
+  const setters = valores.map(() => vi.fn<(valor: unknown) => void>());
+  const manual = { valores: [...valores], setters, llamadas: 0 };
+  deps.estadoManual = manual;
+  try {
+    const arbol = componente(props);
+    return { arbol, setters, llamadas: manual.llamadas };
+  } finally {
+    deps.estadoManual = null;
+  }
 }
 
 function paso(seq: number, tipo: PasoParaElegir["tipo"], extra: Partial<PasoParaElegir> = {}): PasoParaElegir {
@@ -230,6 +263,33 @@ describe("ElegirPaso — el paso de la receta que cumple un registro, o ninguno"
     expect(ElegirPaso(props(despues)).key).not.toBe(ElegirPaso(props(repetido)).key);
     // ...y NO cambia con los mismos datos: un re-render que no trae nada nuevo no le quita al operario lo que eligió.
     expect(ElegirPaso(props(antes)).key).toBe(ElegirPaso(props(datos({ pasos: [paso(1, "inoculation"), paso(2, "addition")] }))).key);
+  });
+
+  it("ElegirPaso: elegir otro paso en el desplegable mueve el estado, y el estado es lo que el desplegable muestra —con «Ninguno», el motivo— (medido con el componente llamado con estado)", () => {
+    // Ninguna prueba de arriba invoca el `onChange` del select `recipeStepId`: `onChange={() => {}}` —el operario no puede corregir la propuesta— dejaba las 92 en verde
+    // (Tanda 2 de la auditoría del PR-B, B). El envoltorio `ElegirPaso` no tiene estado; el que lo tiene es el componente al que pone la llave, y es a ése al que se llama.
+    const d = datos({ pasos: [paso(1, "washing"), paso(2, "washing")] });
+    const envoltorio = ElegirPaso({ idBase: "t", declararTipo: false, datos: d });
+    const ConEstado = envoltorio.type as (p: Parameters<typeof ElegirPaso>[0]) => ReactNode;
+    const propsInternas = envoltorio.props as Parameters<typeof ElegirPaso>[0];
+    const selectorDe = (arbol: ReactNode) => elementosDe(arbol).find((e) => (e.props as { name?: string }).name === "recipeStepId");
+    const pideMotivo = (arbol: ReactNode) => elementosDe(arbol).some((e) => (e.props as { name?: string }).name === "motivoDesviacion");
+    const { arbol, setters, llamadas } = conEstado(ConEstado, propsInternas, [undefined]);
+    expect(llamadas, "control: el selector tiene exactamente un useState (el paso elegido)").toBe(1);
+    const select = selectorDe(arbol);
+    expect(select).toBeDefined();
+    // Sin estado puesto, el valor es la propuesta: el primer pendiente.
+    expect((select!.props as { value: string }).value).toBe("paso-1");
+    (select!.props as { onChange: (e: { target: { value: string } }) => void }).onChange({ target: { value: "paso-2" } });
+    expect(setters[0]).toHaveBeenCalledTimes(1);
+    expect(setters[0]).toHaveBeenCalledWith("paso-2");
+    // Y lo que el estado diga es lo que se muestra: con "paso-2", ése y sin motivo; con "" («Ninguno»), ninguno y el motivo.
+    const conOtro = conEstado(ConEstado, propsInternas, ["paso-2"]).arbol;
+    expect((selectorDe(conOtro)!.props as { value: string }).value).toBe("paso-2");
+    expect(pideMotivo(conOtro)).toBe(false);
+    const conNinguno = conEstado(ConEstado, propsInternas, [""]).arbol;
+    expect((selectorDe(conNinguno)!.props as { value: string }).value).toBe("");
+    expect(pideMotivo(conNinguno)).toBe(true);
   });
 
   it("ElegirPaso: cada etiqueta apunta al id de un control de su mismo HTML (el paso, el tipo declarado y el motivo)", () => {
@@ -572,6 +632,63 @@ describe("FilaDeLaLibre — lo que una fila de la Libre pide según el tipo que 
 });
 
 /**
+ * `PasosPlaneados` — el ESTADO de las filas de la Libre, medido llamando al componente como función con `conEstado` (Tanda 2 de la auditoría del PR-B, C). El guardia de
+ * fuente (`tests/arquitectura/pantallas-de-paso.test.ts`) ata que `quitar` filtre por clave y que `poner` y `quitar` se PASEN a cada fila; lo que `poner` escribe —en qué fila
+ * y en qué campo— y lo que `anadir` añade no lo ataba nadie: `f.clave === clave` → `!==` en `poner` (escribir en todas las filas MENOS la editada) dejaba las 92 pruebas en verde.
+ * Los setters reciben funciones de actualización; la prueba las aplica a las filas que puso y mira lo que devuelven.
+ */
+describe("PasosPlaneados — lo que sus manejadores hacen con el estado: poner escribe en la fila de SU clave, anadir añade con la clave siguiente, quitar quita por clave", () => {
+  const filas = [filaPlaneadaVacia(0), filaPlaneadaVacia(1), filaPlaneadaVacia(2)];
+  /** El árbol de `PasosPlaneados` con TRES filas y el contador en 3, y sus dos setters espiados (`setFilas`, `setSiguiente`). */
+  function tresFilas() {
+    const { arbol, setters, llamadas } = conEstado(PasosPlaneados, { opciones: opcionesLibre }, [filas, 3]);
+    expect(llamadas, "control: PasosPlaneados tiene exactamente dos useState (las filas y el contador)").toBe(2);
+    const pintadas = elementosDe(arbol).filter((e) => e.type === FilaDeLaLibre);
+    expect(pintadas.map((e) => e.key)).toEqual(["0", "1", "2"]);
+    const anadir = elementosDe(arbol).find((e) => e.type === AnadirPasoDeLaLibre);
+    expect(anadir, "no hay <AnadirPasoDeLaLibre>").toBeDefined();
+    return { pintadas, setFilas: setters[0]!, setSiguiente: setters[1]!, anadir: anadir!.props as { anadir: () => void; cuantas: number } };
+  }
+  /** La ÚLTIMA función de actualización que recibió un setter (un setter que recibiera un valor y no una función también cae aquí). */
+  function ultimoActualizador<F>(setter: Mock<(valor: unknown) => void>): F {
+    const llamada = setter.mock.calls.at(-1);
+    expect(llamada, "el setter no se llamó").toBeDefined();
+    expect(typeof llamada![0], "el setter recibe una función de actualización, no un valor").toBe("function");
+    return llamada![0] as F;
+  }
+  type Actualizador = (fs: FilaPlaneada[]) => FilaPlaneada[];
+
+  it("poner(clave, campo, valor) escribe ESE campo en la fila de ESA clave y devuelve las demás filas intactas (los mismos objetos); una clave que no existe no cambia nada", () => {
+    const { pintadas, setFilas } = tresFilas();
+    const { poner } = pintadas[1]!.props as { poner: (clave: number, campo: "intencion", valor: string) => void };
+    poner(1, "intencion", "lavar bien");
+    expect(setFilas).toHaveBeenCalledTimes(1);
+    const despues = ultimoActualizador<Actualizador>(setFilas)(filas);
+    expect(despues.map((f) => f.intencion)).toEqual(["", "lavar bien", ""]);
+    expect(despues[1]).toEqual({ ...filas[1]!, intencion: "lavar bien" });
+    expect(despues[0]).toBe(filas[0]);
+    expect(despues[2]).toBe(filas[2]);
+    // Control: se escribe por CLAVE, no por índice —la clave 7 no es de ninguna fila—.
+    poner(7, "intencion", "nadie");
+    expect(ultimoActualizador<Actualizador>(setFilas)(filas)).toEqual(filas);
+  });
+
+  it("quitar(clave) quita la fila de ESA clave y ninguna otra; anadir añade UNA fila vacía con la clave del contador, conserva las demás y avanza el contador", () => {
+    const { pintadas, setFilas, setSiguiente, anadir } = tresFilas();
+    const { quitar } = pintadas[1]!.props as { quitar: (clave: number) => void };
+    quitar(1);
+    expect(ultimoActualizador<Actualizador>(setFilas)(filas).map((f) => f.clave)).toEqual([0, 2]);
+    expect(anadir.cuantas).toBe(3);
+    anadir.anadir();
+    const conUnaMas = ultimoActualizador<Actualizador>(setFilas)(filas);
+    expect(conUnaMas.map((f) => f.clave)).toEqual([0, 1, 2, 3]);
+    expect(conUnaMas[3]).toEqual(filaPlaneadaVacia(3));
+    expect(conUnaMas.slice(0, 3)).toEqual(filas);
+    expect(ultimoActualizador<(n: number) => number>(setSiguiente)(3)).toBe(4);
+  });
+});
+
+/**
  * `PasosYMotivoDeLaLibre` — lo que elegir «Libre» en el formulario de abrir un proceso despliega (diseño §5.2; ronda de arreglo de T13D, hallazgo 1).
  *
  * **Por qué existe esta sección.** El primer render de `AbrirProcesoForm` empieza con el desplegable de receta en blanco, y no hay forma de elegir «Libre» antes de pintar: lo
@@ -650,6 +767,37 @@ describe("ManejoDeFermentacionForm — el manejo de una fermentación abierta", 
     expect(html).toContain('name="lotId"');
     // Y los dos tipos que sí cumplen un paso son exactamente los de la tabla del diseño.
     expect([...TIPOS_POR_REGISTRO.fermentationIntervention]).toEqual(["inoculation", "addition"]);
+  });
+
+  it("con «Inoculación» o «Adición» elegidas aparece el selector de paso, filtrado a los pasos de ESE tipo, sin declarar tipo y con la llave del tipo; con «Agitación» no aparece (medido con el estado puesto, no con el inicial)", () => {
+    // La prueba de arriba renderiza con el estado inicial —`agitation`, que no cumple paso— y la rama del `<ElegirPaso>` nunca se pintaba: `.includes(tipo + "x")` (ningún
+    // manejo ofrece paso; todo cae en desviación) y `datos={pasos}` (el selector enseña pasos de otro tipo) dejaban las 92 pruebas en verde (Tanda 2 de la auditoría del PR-B, A).
+    const pasos = datos({ pasos: [paso(1, "inoculation"), paso(2, "addition"), paso(3, "inoculation")], tipos: [] });
+    const props = { lotId: "lote-1", fermentationRunId: "f1", pasos };
+    const conElTipo = (tipo: string) => {
+      const { arbol, setters, llamadas } = conEstado(ManejoDeFermentacionForm, props, [tipo]);
+      expect(llamadas, "control: el formulario tiene exactamente un useState (el tipo)").toBe(1);
+      const elegir = elementosDe(arbol).find((e) => e.type === ElegirPaso);
+      const tipoSelect = elementosDe(arbol).find((e) => (e.props as { name?: string }).name === "interventionType");
+      expect(tipoSelect, "no hay selector de tipo").toBeDefined();
+      return { elegir, setTipo: setters[0]!, tipoSelect: tipoSelect! };
+    };
+    for (const [tipo, suyos] of [["inoculation", ["paso-1", "paso-3"]], ["addition", ["paso-2"]]] as const) {
+      const { elegir } = conElTipo(tipo);
+      expect(elegir, `con ${tipo} no hay <ElegirPaso>`).toBeDefined();
+      expect(elegir!.key).toBe(tipo);
+      const p = elegir!.props as { idBase: string; datos: PasosParaElegir | null; declararTipo: boolean };
+      expect(p.idBase).toBe("mf");
+      expect(p.declararTipo).toBe(false);
+      expect(p.datos?.pasos.map((x) => x.stepId), `con ${tipo} el selector no enseña sólo los pasos de ${tipo}`).toEqual([...suyos]);
+      expect(p.datos?.recetaTienePasos).toBe(true);
+    }
+    // Control, la respuesta contraria: agitar no cumple paso y no pinta el selector.
+    expect(conElTipo("agitation").elegir).toBeUndefined();
+    // Y el desplegable de tipo mueve el estado: elegir «Adición» llama al setter con "addition".
+    const { setTipo, tipoSelect } = conElTipo("agitation");
+    (tipoSelect.props as { onChange: (e: { target: { value: string } }) => void }).onChange({ target: { value: "addition" } });
+    expect(setTipo).toHaveBeenCalledWith("addition");
   });
 
   it("ManejoDeFermentacionForm: su etiqueta apunta al id de su control", () => {

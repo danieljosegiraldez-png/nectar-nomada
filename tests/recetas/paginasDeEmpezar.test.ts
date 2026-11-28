@@ -150,6 +150,23 @@ describe("las páginas de empezar una corrida — el paso de su registro", () =>
     expect(html).toContain('name="method"');
   });
 
+  it("la de secado no ofrece declarar el tipo aunque no haya paso que elegir —un secado sólo cumple «drying»—; la de fermentación, con los MISMOS datos, sí lo ofrece", async () => {
+    // `declararTipo={false}` → `declararTipo` en `DryingForm` dejaba las 99 pruebas en verde: el secado pintaría un selector de tipo que su acción descarta
+    // (`accionesDePaso.test.ts`: `startDryingAction` no manda `stepTypeValueId`), y el operario elegiría algo que no llega a ninguna parte (Tanda 2 de la auditoría del PR-B, E).
+    // El selector de tipo sólo se pinta sin paso elegido y con tipos que ofrecer: por eso una receta SIN pasos, con dos tipos.
+    const sinPasos = { visible: true, recetaTienePasos: false, pasos: [], tipos: [{ id: "tipo-sec", tipo: "drying" }, { id: "tipo-ferm", tipo: "fermentation" }] };
+    dep.pasos.mockResolvedValue(sinPasos);
+    const secado = await pintar(NewDryingPage);
+    expect(secado).toContain('name="method"');
+    expect(secado).not.toContain('name="stepTypeValueId"');
+    expect(secado).not.toContain('name="motivoDesviacion"');
+    // Control, la respuesta contraria: la de fermentación sí deja declarar el tipo (D6), con los mismos datos.
+    dep.pasos.mockResolvedValue(sinPasos);
+    const fermentacion = await pintar(NewFermentationPage);
+    expect(fermentacion).toContain('name="stepTypeValueId"');
+    expect(fermentacion).not.toContain('name="motivoDesviacion"');
+  });
+
   it("la de secado sin proceso abierto tampoco lee los pasos, y dice por qué", async () => {
     dep.puedeEmpezar.mockResolvedValue({ puede: false, motivo: "sin_proceso_abierto" });
     const html = await pintar(NewDryingPage);

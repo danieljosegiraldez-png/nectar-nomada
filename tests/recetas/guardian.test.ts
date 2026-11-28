@@ -421,6 +421,36 @@ describe("§4.2 — el paso es de la receta del proceso, y de un tipo que el reg
     expect(manejo.stepTypeValueId).toBe(tipo.inoculation);
     expect(manejo.motivoDesviacion).toBeNull();
   });
+
+  it("con un paso válido Y un motivo a la vez, el motivo NO se guarda —no hay desviación que explicar—, por las tres puertas; el mismo motivo SIN paso sí se guarda (decisión de la casa)", async () => {
+    // `motivoDesviacion: null` → `input.motivoDesviacion` en la rama con paso del guardián dejaba las 64 pruebas en verde: el motivo se guardaba en una corrida unida a su
+    // paso, y guardado se leería como una desviación (Tanda 2 de la auditoría del PR-B, D). Las pruebas de arriba comprueban `toBeNull()` sin haber MANDADO ningún motivo.
+    const motivo = `TEST: un motivo que sobra ${RUN}`;
+    for (const { nombre, clave, suPaso, empezar } of EMPEZAR) {
+      const l = await lote(`G6-${clave}`);
+      await abrirProcesoDePrueba(gestor, l, { processRecipeVersionId: conPasos });
+      const { run } = await empezar(l, { recipeStepId: suPaso(), motivoDesviacion: motivo });
+      expect(run.recipeStepId, nombre).toBe(suPaso());
+      expect(run.motivoDesviacion, `${nombre} guardó el motivo de una corrida unida a su paso`).toBeNull();
+      const enLaBase =
+        clave === "SEC"
+          ? await prisma.dryingRun.findUniqueOrThrow({ where: { id: run.id }, select: { motivoDesviacion: true } })
+          : await prisma.fermentationRun.findUniqueOrThrow({ where: { id: run.id }, select: { motivoDesviacion: true } });
+      expect(enLaBase.motivoDesviacion, nombre).toBeNull();
+      // Control, la respuesta contraria: sin paso, el mismo motivo es el de una desviación (§4.4) y SÍ se guarda.
+      const otro = await lote(`G6b-${clave}`);
+      await abrirProcesoDePrueba(gestor, otro, { processRecipeVersionId: conPasos });
+      expect((await empezar(otro, { motivoDesviacion: motivo })).run.motivoDesviacion, nombre).toBe(motivo);
+    }
+    // La tercera puerta, el manejo: una inoculación con su paso y un motivo.
+    const run = await fermentacionConPaso("G6M");
+    const manejo = await recordFermentationIntervention(gestor, {
+      fermentationRunId: run.id, interventionType: "inoculation", occurredAt: ahora(), recipeStepId: pasos.inoculation, motivoDesviacion: motivo,
+    });
+    expect(manejo.recipeStepId).toBe(pasos.inoculation);
+    expect(manejo.motivoDesviacion).toBeNull();
+    expect((await prisma.fermentationIntervention.findUniqueOrThrow({ where: { id: manejo.id }, select: { motivoDesviacion: true } })).motivoDesviacion).toBeNull();
+  });
 });
 
 describe("§4.4 — sin paso bajo una receta con pasos es una desviación: exige motivo y no bloquea", () => {

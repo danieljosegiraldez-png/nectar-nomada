@@ -797,6 +797,43 @@ describe("los fines salen sólo de lecturas MARCADAS (§5.3: «nunca deduce un u
     expect(await finesDe(r.versionId)).toEqual({ drying: [["moisture", "lte", "11.2", "%", ultima]] });
   }, 60000);
 
+  it("una lectura marcada IGUAL a la primera de su serie no tiene dirección: va en `sinDireccion` y no propone fin; una décima por debajo, propone `lte`", async () => {
+    // Los tres casos de `sinDireccion` de este archivo son manejos SIN serie (`primera === null`): `comparedTo(primera.value)` → `gt(primera.value) ? 1 : -1` —valores
+    // iguales leídos como «baja»— dejaba las 22 pruebas en verde (Tanda 2 de la auditoría del PR-B, F). Un secado que vuelve a la humedad con que empezó no enseña ningún umbral.
+    const armar = async (etiqueta: string, ultima: number) => {
+      const l = await libre(etiqueta, ["drying"]);
+      const seco = await lote(etiqueta, "drying");
+      const p = await procesoConReceta(seco, l.versionId);
+      const s = await startDryingRun(gestor, { lotId: seco, startedAt: T("02T08:00:00"), provenanceClass: "original_record", recipeStepId: l.pasos.drying });
+      const deElSecado = (value: number, hora: string) => lectura({ lotId: seco, value, occurredAt: T(hora), dryingRunId: s.run.id });
+      await deElSecado(45, "02T10:00:00");
+      await deElSecado(30, "04T10:00:00");
+      const marcada = await deElSecado(ultima, "06T10:00:00");
+      await endDryingRun(gestor, {
+        dryingRunId: s.run.id,
+        endedAt: T("06T11:00:00"),
+        outputLotCode: `${etiqueta}-perg-${RUN}`,
+        outputLotType: "parchment",
+        provenanceClass: "original_record",
+        lecturasDeCierre: [marcada],
+      });
+      // El proceso se cierra con OTRA lectura de humedad, sin corrida: la serie de la corrida sigue siendo 45 → 30 → `ultima`, y sólo la última está marcada.
+      await cerrar(p.id, seco);
+      const serie = await prisma.measurement.findMany({ where: { dryingRunId: s.run.id }, orderBy: { occurredAt: "asc" }, select: { id: true, value: true } });
+      expect(serie.map((m) => m.value.toString()), `control: la serie de ${etiqueta}`).toEqual(["45", "30", String(ultima)]);
+      expect((await prisma.processStepClosingReading.findMany({ where: { measurementId: { in: serie.map((m) => m.id) } } })).map((m) => m.measurementId)).toEqual([marcada]);
+      const r = await convertirLibre(encargado, { lotProcessId: p.id, nombre: `TEST Convertida ${etiqueta} ${RUN}` });
+      return { r, marcada, nuevos: await pasosDe(r.versionId), fines: await finesDe(r.versionId) };
+    };
+    const igual = await armar("B7", 45);
+    expect([igual.r.finesPropuestos, igual.r.sinDireccion]).toEqual([0, [{ stepId: igual.nuevos.drying, measurementId: igual.marcada }]]);
+    expect(igual.fines).toEqual({ drying: [] });
+    // Control, la respuesta contraria: la misma serie con la última una décima por debajo de la primera SÍ baja.
+    const casi = await armar("B8", 44.9);
+    expect([casi.r.finesPropuestos, casi.r.sinDireccion]).toEqual([1, []]);
+    expect(casi.fines).toEqual({ drying: [["moisture", "lte", "44.9", "%", casi.marcada]] });
+  }, 90000);
+
   it("la dirección se mide contra la serie de la MISMA variable: la primera lectura de la corrida, si es de otra variable, no cuenta", async () => {
     // Una corrida con DOS variables cuyas magnitudes no se parecen: la primera lectura es una conductividad (2,0 mS/cm) y las dos
     // siguientes son pH (5,4 y, la marcada, 4,8). El pH BAJÓ, así que el paso termina al llegar a 4,8 o por debajo (`lte`). Si la

@@ -123,10 +123,13 @@ async function lectura(o: {
   dryingRunId?: string;
   /** Una corrección CRUDA de esta lectura (sólo para armar lo que el servicio no deja: dos correcciones de la misma). */
   correctsId?: string;
+  /** Un id fijado a mano (sólo para medir el desempate por id de dos lecturas con la MISMA fecha). */
+  id?: string;
 }) {
   const id = (
     await prisma.measurement.create({
       data: {
+        id: o.id,
         variable: o.variable ?? "moisture",
         value: o.value,
         unit: o.unit ?? "%",
@@ -892,6 +895,64 @@ describe("R5: de qué lote es cada lectura, y quién puede citarla", () => {
     expect((await marcasDe({ dryingRunId: b.runId })).map((x) => x.measurementId)).toEqual([propias.b]);
     expect((await marcasDe({ lotProcessInterventionId: i.id })).map((x) => x.measurementId)).toEqual([deLaCereza]);
   }, 90000);
+});
+
+/**
+ * Cuatro uuid válidos, distintos en cada corrida y ORDENADOS por su último carácter: para fijar qué id es mayor cuando dos lecturas empatan en fecha
+ * (Tanda 2 de la auditoría del PR-B, G). La base genera los ids al azar; con ids al azar un desempate quitado acertaría la mitad de las veces.
+ */
+function idsOrdenados(): [string, string, string, string] {
+  const base = Date.now().toString(16).padStart(11, "0").slice(-11);
+  const id = (n: number) => `00000000-0000-4000-8000-${base}${n}`;
+  return [id(0), id(1), id(2), id(3)];
+}
+
+describe("a igual fecha, el orden es por id —una regla fija, no la que deje la consulta— (Tanda 2 de la auditoría del PR-B, G)", () => {
+  it("lecturasCandidatasDeCierre: dos lecturas de la corrida con la MISMA fecha salen por id ascendente, se escribieran en el orden que se escribieran", async () => {
+    // Quitar el `|| a.id.localeCompare(b.id)` dejaba las 40 pruebas en verde: ninguna tenía dos lecturas con la misma fecha. Dos corridas, con las dos lecturas escritas en
+    // los DOS órdenes posibles, para que el orden que devuelva la consulta no acierte por casualidad en las dos.
+    const a = await fermentacion("E1-A");
+    const b = await fermentacion("E1-B");
+    const cuando = T("03T10:00:00");
+    const [menorA, mayorA, menorB, mayorB] = idsOrdenados();
+    const deA = (id: string, value: number) => lectura({ id, lotId: a.lotId, value, occurredAt: cuando, variable: "ph", unit: "pH", fermentationRunId: a.runId });
+    const deB = (id: string, value: number) => lectura({ id, lotId: b.lotId, value, occurredAt: cuando, variable: "ph", unit: "pH", fermentationRunId: b.runId });
+    // A: la de id MAYOR se escribe primero; B: la de id MENOR se escribe primero.
+    await deA(mayorA, 4.4);
+    await deA(menorA, 4.3);
+    await deB(menorB, 4.6);
+    await deB(mayorB, 4.5);
+    // Fila patrón: las cuatro existen con el id pedido y empatan en fecha de verdad.
+    const filas = await prisma.measurement.findMany({ where: { id: { in: [menorA, mayorA, menorB, mayorB] } }, select: { id: true, occurredAt: true } });
+    expect(filas).toHaveLength(4);
+    expect(new Set(filas.map((m) => m.occurredAt.getTime())).size).toBe(1);
+    const candidatasDe = async (f: { runId: string; lotId: string }) =>
+      (await lecturasCandidatasDeCierre(prisma, { registro: "fermentationRun", registroId: f.runId, loteDeLaCorrida: f.lotId })).candidatas.map((l) => l.id);
+    expect(await candidatasDe(a), "la corrida donde la de id mayor se escribió primero").toEqual([menorA, mayorA]);
+    expect(await candidatasDe(b), "la corrida donde la de id menor se escribió primero").toEqual([menorB, mayorB]);
+  }, 40000);
+
+  it("vigenteDe: con la cadena bifurcada y las dos correcciones en la MISMA fecha gana la de id MAYOR, se escribiera antes o después", async () => {
+    // Quitar el `|| b.id.localeCompare(a.id)` dejaba las 40 en verde: el empate exacto de fecha no lo tenía ninguna prueba. Dos raíces, con la corrección de id mayor
+    // escrita primero en una y después en la otra.
+    const suelto = await lote("V3");
+    const raizA = await lectura({ lotId: suelto, value: 5.4, occurredAt: T("02T10:00:00"), variable: "ph", unit: "pH" });
+    const raizB = await lectura({ lotId: suelto, value: 4.2, occurredAt: T("02T10:00:00"), variable: "ph", unit: "pH" });
+    const cuando = T("02T10:20:00");
+    const [menorA, mayorA, menorB, mayorB] = idsOrdenados();
+    const cruda = (id: string, value: number, correctsId: string) => lectura({ id, lotId: suelto, value, occurredAt: cuando, variable: "ph", unit: "pH", correctsId });
+    await cruda(mayorA, 5.6, raizA);
+    await cruda(menorA, 5.5, raizA);
+    await cruda(menorB, 4.3, raizB);
+    await cruda(mayorB, 4.4, raizB);
+    // Fila patrón: dos correcciones por raíz, y las cuatro con la misma fecha.
+    expect([await prisma.measurement.count({ where: { correctsId: raizA } }), await prisma.measurement.count({ where: { correctsId: raizB } })]).toEqual([2, 2]);
+    const filas = await prisma.measurement.findMany({ where: { id: { in: [menorA, mayorA, menorB, mayorB] } }, select: { occurredAt: true } });
+    expect(filas).toHaveLength(4);
+    expect(new Set(filas.map((m) => m.occurredAt.getTime())).size).toBe(1);
+    const vigentes = await vigenteDe(prisma, [raizA, raizB]);
+    expect([vigentes.get(raizA)!.id, vigentes.get(raizB)!.id]).toEqual([mayorA, mayorB]);
+  }, 40000);
 });
 
 describe("`vigenteDe` lleva cada eslabón de una cadena de correcciones a su vigente (R4)", () => {

@@ -13,6 +13,10 @@
  *   que quien mira no ve — incluido el lote de entrada de la corrida (la prueba de rechazo es `tests/recetas/paraLasPantallas.test.ts`);
  * - y el propio `lecturasDeCierre.ts`, donde `marcarLecturasDeCierre` usa la primera dentro de la transacción de la puerta que ya autorizó.
  *
+ * **Y `marcarLecturasDeCierre` también tiene los suyos contados** (Tanda 2 de la auditoría del PR-B, H, 2026-11-14): ESCRIBE `process_step_closing_reading` y no autoriza
+ * el lote —lo autoriza la puerta que la llama, con `manage` ANTES de abrir la transacción—. Tenía sólo «≥1 consumidor» (`ritmo-con-quien-lo-lea`), así que una cuarta
+ * puerta que la importara sin autorizar no hacía caer nada. Sus llamadores son las tres puertas que cierran o registran: `drying.ts`, `fermentation.ts` y `lotProcess.ts`.
+ *
  * **Lo que NO mide.** Que cada uno de la lista autorice bien: lo prueba la suya. Ni que la lista tenga quien la use: lo exige `ritmo-con-quien-lo-lea` para lo
  * que allí se nombra. Éste dice sólo que no hay más.
  *
@@ -45,6 +49,7 @@ const PUERTA_DE_LAS_PANTALLAS = "lib/recetas/paraLasPantallas.ts";
 const SIMBOLOS: ReadonlyArray<{ simbolo: string; archivos: readonly string[] }> = [
   { simbolo: "lecturasCandidatasDeCierre", archivos: [DEFINE, CONVERTIR, PUERTA_DE_LAS_PANTALLAS] },
   { simbolo: "vigenteDe", archivos: [DEFINE, CONVERTIR] },
+  { simbolo: "marcarLecturasDeCierre", archivos: [DEFINE, "lib/traceability/drying.ts", "lib/traceability/fermentation.ts", "lib/traceability/lotProcess.ts"] },
 ];
 
 /** ¿Nombra el CÓDIGO de `fuente` (no un comentario) el símbolo `simbolo`? Una llamada, una importación, un alias o una re-exportación lo nombran. */
@@ -66,7 +71,7 @@ function fuentes(dir: string): string[] {
 const TODAS = CARPETAS.flatMap((c) => fuentes(join(RAIZ, c)));
 const leer = (f: string) => readFileSync(join(RAIZ, f), "utf8");
 
-describe("lecturasCandidatasDeCierre y vigenteDe tienen sus llamadores contados", () => {
+describe("lecturasCandidatasDeCierre, vigenteDe y marcarLecturasDeCierre tienen sus llamadores contados", () => {
   it("el detector ve la llamada, la importación, el alias, el typeof y la re-exportación, y no el comentario ni un nombre parecido (control del propio análisis)", () => {
     const a = "lecturasCandidatasDeCierre";
     expect(nombra("const { candidatas } = await lecturasCandidatasDeCierre(prisma, registro);", a)).toBe(true);
