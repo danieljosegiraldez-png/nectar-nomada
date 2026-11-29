@@ -13,7 +13,21 @@ node scripts/inventario-de-acceso.mjs --json   # una fila por operación
 
 ## Lo medido el 2026-09-05, actualizado el 2026-09-26 con las lecturas de la clasificación de verde y el 2026-10-01 con la Parte 1 (el proceso cubre al lote)
 
-**659 operaciones** que tocan la base, en **180 archivos** — medido el 2026-11-12 con `node scripts/inventario-de-acceso.mjs`, tras el hallazgo 1 de la ronda de arreglo AUD-1 de la tarea 13 del PR-B. Es **una más** que las 658 en 180 de la
+**662 operaciones** que tocan la base, en **180 archivos** — medido el 2026-11-29 con `node scripts/inventario-de-acceso.mjs` sobre la unión de la rama de la Parte 2a (PR-B, `443d5fc4`, ya con las dos tandas de la auditoría AUD-1) con
+`origin/main` (`0e899cdd`), para el PR #759. Son **tres más** que las 659 en 180 de la rama sola, y las tres vienen de `main`: `cerrarFloracion` y `floracionesDeLaPortada` (`lib/traceability/floracion.ts`, la floración de F1), las dos
+**guardia directo** —esa fila sube de 411 a 413—, y `consumosDeLaVisita` (`lib/traceability/operations.ts`, lo gastado en una visita), **depende del llamador** —de 109 a 110—; los dos archivos ya los contaba la rama, así que los archivos
+y las otras cinco filas no se mueven. **Contra `main` solo** (`0e899cdd`: 644 operaciones en 173 archivos) son **dieciocho más** en **siete archivos más**, y son las de la Parte 2a que cuentan las notas de abajo: `avanceDelProceso`
+(`lib/recetas/avance.ts`), `exigePasoCoherente` (`lib/recetas/guardian.ts`), las cuatro de las lecturas de cierre (`lib/recetas/lecturasDeCierre.ts`), las dos de convertir la Libre (`lib/recetas/convertir.ts`), las dos de la Libre (`lib/recetas/libre.ts`),
+las tres de `lib/recetas/pasos.ts` (`exigeVerLosLotesDeLaLibre`, `validarPasosPlaneados`, `escribirPasosPlaneados`), las cuatro de `lib/recetas/paraLasPantallas.ts` y `avisosDeRecepcion` (`lib/recetas/recepcion.ts`); 644 + 18 = 662 y 173 + 7 = 180.
+**Ninguna operación cambia de clase al unir:** medido comparando, fila por fila (archivo y nombre), el inventario de cada punta —cada una con el script en un worktree aparte, no leída de su documento— con el de la unión: 0 cambios de clase
+desde la rama y 0 desde `main`, y la unión es exactamente la rama más esas tres de `main`.
+
+**Lo que `main` midió por su lado mientras la rama avanzaba** (y por eso las dos puntas discrepaban en este párrafo al unirlas): el 2026-10-18, **644 operaciones** en **173 archivos**, sobre la rama `gasto-de-visita` juntada con `origin/main`
+(`5ef53785`, ya con la floración de F1): **una más** que las 643 de `main`, `consumosDeLaVisita` (`lib/traceability/operations.ts`), **depende del llamador**, de 102 a 103. Y el 2026-10-13, **643** en **173**, sobre la rama `f1-floracion`
+juntada con `origin/main` (`5ce5ca68`): **tres más** que las 640 del 2026-10-11, dos de F1 —`cerrarFloracion` y `floracionesDeLaPortada`, **guardia directo** con `requireLotAccess`, de 402 a 404— y `negativaDelAparato`
+(`lib/sync/deviceTokens.ts`, la revocación en las escrituras por token, #708), **depende del llamador**, de 101 a 102. Las otras cinco filas no se movían. (La rama contó esa misma `negativaDelAparato` al unir `1efa8d9c`, abajo.)
+
+**La medición anterior de la rama**, del 2026-11-12: **659 operaciones** en **180 archivos**, tras el hallazgo 1 de la ronda de arreglo AUD-1 de la tarea 13 del PR-B. Es **una más** que las 658 en 180 de la
 medición anterior (2026-10-16, tras la parte A) y es `exigeVerLosLotesDeLaLibre` (`lib/recetas/pasos.ts`), que ya existía y ahora se exporta (la primera nota de abajo): «guardia directo». Los archivos y las otras seis filas no se mueven.
 **La medición de la parte A** (2026-10-16): **658 operaciones** en **180 archivos**. Eran **cuatro más** que las 654 en 179 de la medición anterior, las cuatro de `lib/recetas/paraLasPantallas.ts` (un archivo nuevo), las cuatro «guardia directo».
 **La medición anterior**, también del 2026-10-16: **654 operaciones** en **179 archivos**, al unir `origin/main` (`1efa8d9c`) en la rama de la Parte 2a (PR-B) antes de la tarea 13.
@@ -66,10 +80,10 @@ las seis que aparecen y las catorce que cambian de clase están explicadas en la
 
 | Operaciones | Patrón | Qué significa |
 |---:|---|---|
-| **411** | guardia directo | Llama al servicio de autorización, directamente o por un guardia local del archivo |
+| **413** | guardia directo | Llama al servicio de autorización, directamente o por un guardia local del archivo |
 | **68** | guardia transitivo | **No** llama al servicio de autorización: llama a otra función —de su archivo o importada— que sí guarda. Hasta el 2026-10-04 esta fila **no existía**, y no porque no hubiera operaciones así: la clase era **inalcanzable por construcción** (`locales` y `transitivo` eran la misma expresión y `guardias` su unión), así que estas 59 se contaban en «guardia directo» |
 | **34** | acotado por construcción | La consulta filtra por el propio principal **dentro de un `where`** —o por un `resolve*Visibility` que sale de sus asignaciones—: **no puede** devolver lo ajeno. Firmar con él (`createdBy`, `actorUserAccountId`) no cuenta |
-| **109** | depende del llamador | No recibe principal. La autorización, si existe, está en quien la llama |
+| **110** | depende del llamador | No recibe principal. La autorización, si existe, está en quien la llama |
 | **10** | público por diseño | `lib/discover/service.ts` y su `PUBLIC_WHERE` (ADR-024 §3) |
 | **4** | previo a la sesión | El flujo de autenticación, incluido `lib/auth/config.ts` |
 | **23** | recibía principal sin guardia visible | Las dieciocho que ya estaban explicadas en el allowlist, más cinco que entraron después, menos `listScopeChoices`, que el AST movió a «depende del llamador» —su cuerpo no menciona `userAccountId`: el troceo por texto lo leía de la función de al lado—, 23 en total (la última, de la tarea 10 de la Parte 2a): `cerrarCorridaEnTransaccion` y `crearInspeccionEnTransaccion`, ayudantes transaccionales cuyo llamador autoriza antes de abrir la transacción; `fichaDeUnidad`, que autoriza por dentro con `colaDeSecado`; y `abrirProcesoEnTx`, `dividirProcesoEnTx` y `crearRecetaLibreEnTx` (que firma la receta Libre y su evento), que reciben el principal sólo para firmar |

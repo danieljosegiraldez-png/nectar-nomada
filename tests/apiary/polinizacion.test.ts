@@ -15,6 +15,7 @@ import {
   densidadDePolinizacion,
 } from "../../lib/apiary/polinizacion";
 import { colmenasDeLaVentana } from "../../lib/apiary/emplazamiento";
+import { vitalesDeSitios } from "../../lib/apiary/vitalesDelSitio";
 import { assertDefinedWhere } from "../helpers/assertDefinedWhere";
 
 const RUN_ID = `a99-pol-${Date.now()}`;
@@ -261,6 +262,48 @@ describe("A9.9 — el compromiso y el cociente", () => {
     await prisma.pollinationCommitment.deleteMany({ where: assertDefinedWhere({ id: ok.id }) });
   });
 
+  it("guarda el cultivo, la parcela y la ventana de floración, que es lo que la alerta necesita", async () => {
+    // ADR-130 añadió las columnas y la alerta de floración (`avisoDeFloracion`) las lee, pero el
+    // servicio no las aceptaba: hasta el 2026-10-14 un compromiso creado por aquí nacía sin floración,
+    // y la alerta no podía avisar nunca. ADR-200 §6.
+    const base = {
+      locationId,
+      clientOrganizationId: clienteId,
+      committedHectares: 10,
+      targetHivesPerHectareMin: 4,
+      targetHivesPerHectareMax: 6,
+      startsAt: new Date("2026-08-01"),
+    };
+    const c = await crearCompromisoDePolinizacion(userAccountId, {
+      ...base,
+      crop: "  Café robusta ",
+      parcelReference: "Lote 1",
+      bloomStartsAt: new Date("2026-11-10T00:00:00Z"),
+      bloomEndsAt: new Date("2026-11-30T00:00:00Z"),
+    });
+    const fila = await prisma.pollinationCommitment.findUniqueOrThrow({ where: { id: c.id } });
+    expect(fila.crop).toBe("Café robusta");
+    expect(fila.parcelReference).toBe("Lote 1");
+    expect(fila.bloomStartsAt?.toISOString()).toBe("2026-11-10T00:00:00.000Z");
+    expect(fila.bloomEndsAt?.toISOString()).toBe("2026-11-30T00:00:00.000Z");
+    await prisma.pollinationCommitment.deleteMany({ where: assertDefinedWhere({ id: c.id }) });
+
+    // Una floración al revés se rechaza con su propio código, antes de que la rechace el CHECK de la
+    // base con un error que nadie traduce.
+    await expect(
+      crearCompromisoDePolinizacion(userAccountId, {
+        ...base,
+        bloomStartsAt: new Date("2026-11-30T00:00:00Z"),
+        bloomEndsAt: new Date("2026-11-10T00:00:00Z"),
+      }),
+    ).rejects.toThrow(/floracion_invertida/);
+    // Control: sin floración sigue siendo válido, y los tres campos quedan vacíos, no inventados.
+    const sin = await crearCompromisoDePolinizacion(userAccountId, base);
+    const filaSin = await prisma.pollinationCommitment.findUniqueOrThrow({ where: { id: sin.id } });
+    expect([filaSin.crop, filaSin.parcelReference, filaSin.bloomStartsAt, filaSin.bloomEndsAt]).toEqual([null, null, null, null]);
+    await prisma.pollinationCommitment.deleteMany({ where: assertDefinedWhere({ id: sin.id }) });
+  });
+
   it("quien no tiene acceso al sitio no puede comprometer sus colonias", async () => {
     await expect(
       crearCompromisoDePolinizacion(sinAccesoUserAccountId, {
@@ -341,5 +384,152 @@ describe("A9.9 — el compromiso y el cociente", () => {
 
     await prisma.hivePlacement.deleteMany({ where: assertDefinedWhere({ locationId }) });
     await prisma.pollinationCommitment.deleteMany({ where: assertDefinedWhere({ id: compromiso.id }) });
+  });
+
+  /**
+   * **El aviso de floración llega al tablero** — paso 10 del plan del Apiario (ADR-200). La regla
+   * pura (`avisoDeFloracion`) ya estaba probada en `emplazamiento.test.ts`; lo que sólo se puede
+   * afirmar con la base es que `vitalesDeSitios` la llama con los compromisos de verdad y con el
+   * MISMO numerador que la ficha.
+   *
+   * **Con su propio reloj, en 2030**, porque las pruebas de arriba dejan compromisos en el sitio:
+   * en 2030 sus floraciones ya pasaron o no tienen, así que sólo avisa el de cada caso. Y cada caso
+   * borra el suyo en un `finally`, para que uno que falle no haga avisar al siguiente.
+   */
+  describe("el aviso de floración en el tablero", () => {
+    const CUANDO = new Date("2030-03-01T12:00:00Z");
+    const enDias = (n: number) => new Date(CUANDO.getTime() + n * MS_POR_DIA);
+    const avisa = async () =>
+      ((await vitalesDeSitios([locationId], CUANDO)).get(locationId)?.alertas ?? []).filter(
+        (a) => a.motivo === "floracion_con_meta_incompleta",
+      );
+    // 17 ha a 4 colmenas/ha: la meta es 68 y hay 3 colonias.
+    const META_SIN_CUBRIR = { committedHectares: 17, targetHivesPerHectareMin: 4, targetHivesPerHectareMax: 6 };
+
+    async function conCompromiso(datos: Record<string, unknown>, mirar: () => Promise<void>) {
+      const c = await crearCompromisoDePolinizacion(userAccountId, {
+        locationId,
+        clientOrganizationId: clienteId,
+        ...META_SIN_CUBRIR,
+        startsAt: enDias(-1),
+        ...datos,
+      } as Parameters<typeof crearCompromisoDePolinizacion>[1]);
+      try {
+        await mirar();
+      } finally {
+        await prisma.pollinationCommitment.deleteMany({ where: assertDefinedWhere({ id: c.id }) });
+      }
+    }
+
+    it("CONTROL: antes de nada, el sitio no avisa en 2030", async () => {
+      expect(await avisa()).toEqual([]);
+    });
+
+    it("con la floración a 10 días y la meta sin cubrir, avisa como aviso", async () => {
+      await conCompromiso({ bloomStartsAt: enDias(10) }, async () => {
+        expect(await avisa()).toEqual([{ nivel: "aviso", motivo: "floracion_con_meta_incompleta" }]);
+      });
+    });
+
+    it("a 30 días todavía no", async () => {
+      await conCompromiso({ bloomStartsAt: enDias(30) }, async () => {
+        expect(await avisa()).toEqual([]);
+      });
+    });
+
+    it("con la meta cubierta, no", async () => {
+      // 0,5 ha × 4 = 2, y hay 3 colonias.
+      await conCompromiso({ bloomStartsAt: enDias(10), committedHectares: 0.5 }, async () => {
+        expect(await avisa()).toEqual([]);
+      });
+    });
+
+    it("un compromiso que ya terminó no avisa, aunque la floración se acerque", async () => {
+      await conCompromiso({ bloomStartsAt: enDias(10), startsAt: enDias(-60), endsAt: enDias(-1) }, async () => {
+        expect(await avisa()).toEqual([]);
+      });
+    });
+
+    it("uno que todavía no empieza SÍ avisa: la floración se prepara antes del servicio", async () => {
+      await conCompromiso({ bloomStartsAt: enDias(10), startsAt: enDias(5) }, async () => {
+        expect(await avisa()).toEqual([{ nivel: "aviso", motivo: "floracion_con_meta_incompleta" }]);
+      });
+    });
+
+    it("cuenta con el MISMO numerador que la ficha: lo contado al salir manda sobre el sistema", async () => {
+      // Alguien contó 70 colonias en la última visita y el sistema sólo tiene 3. Con la regla de la
+      // ficha (`coloniasDelCociente`) la meta de 68 está cubierta y no avisa; con las 3 del
+      // sistema avisaría. El `afterEach` de arriba retira la visita.
+      await prisma.fieldSession.create({
+        data: {
+          locationId,
+          operatorPersonId: personId,
+          startedAt: enDias(-2),
+          status: "completed",
+          completedAt: enDias(-2),
+          coloniesAliveCount: 70,
+          provenanceClass: "original_record",
+        },
+      });
+      await conCompromiso({ bloomStartsAt: enDias(10) }, async () => {
+        expect(await avisa()).toEqual([]);
+        // Control: la ficha dice lo mismo del mismo compromiso, con la misma cifra.
+        const ficha = (await densidadDePolinizacion(locationId, CUANDO)).find((x) => x.hectareasComprometidas === 17 && x.colonias === 70);
+        expect(ficha?.deficitParaMin).toBe(0);
+      });
+    });
+  });
+
+  it("LA PROCEDENCIA SALE DEL DATO: sin contrato es una recomendación, con contrato un registro original (decisión 12b)", async () => {
+    // ADR-200 §6: la meta de Kiva no está pactada, y hasta esta decisión el servicio la guardaba como
+    // `original_record`, que afirma un pacto. Se lee de la FILA, no de lo que devuelve el servicio.
+    // Empiezan en 2031 para no entrar en ninguna lectura de las pruebas de arriba.
+    const base = {
+      locationId,
+      clientOrganizationId: clienteId,
+      committedHectares: 1,
+      targetHivesPerHectareMin: 4,
+      targetHivesPerHectareMax: 6,
+      startsAt: new Date("2031-01-01T00:00:00Z"),
+    };
+    const meta = await crearCompromisoDePolinizacion(userAccountId, base);
+    const pacto = await crearCompromisoDePolinizacion(userAccountId, { ...base, contractReference: "  Contrato 7  " });
+    const enBlanco = await crearCompromisoDePolinizacion(userAccountId, { ...base, contractReference: "   " });
+    try {
+      const fila = async (id: string) =>
+        prisma.pollinationCommitment.findUniqueOrThrow({ where: { id }, select: { provenanceClass: true, contractReference: true } });
+      expect(await fila(meta.id)).toEqual({ provenanceClass: "recommendation", contractReference: null });
+      expect(await fila(pacto.id)).toEqual({ provenanceClass: "original_record", contractReference: "Contrato 7" });
+      // Una referencia de espacios no es una referencia: ni pacto, ni texto guardado.
+      expect(await fila(enBlanco.id)).toEqual({ provenanceClass: "recommendation", contractReference: null });
+    } finally {
+      await prisma.pollinationCommitment.deleteMany({ where: assertDefinedWhere({ id: { in: [meta.id, pacto.id, enBlanco.id] } }) });
+    }
+  });
+
+  it("valida lo que GUARDA la base: un área que redondea a 0 no es positiva, y una cifra que no cabe se dice", async () => {
+    // El área es numeric(10,4) y la meta por hectárea numeric(6,2). Antes, 0,00004 ha pasaba el «> 0»
+    // y se guardaba como 0, y 10 000 colmenas/ha desbordaba la columna con un 500.
+    const base = {
+      locationId,
+      clientOrganizationId: clienteId,
+      committedHectares: 1,
+      targetHivesPerHectareMin: 4,
+      targetHivesPerHectareMax: 6,
+      startsAt: new Date("2031-01-01T00:00:00Z"),
+    };
+    await expect(crearCompromisoDePolinizacion(userAccountId, { ...base, committedHectares: 0.00004 })).rejects.toThrow(/hectareas_no_positivas/);
+    await expect(crearCompromisoDePolinizacion(userAccountId, { ...base, targetHivesPerHectareMin: 0.004 })).rejects.toThrow(/densidad_no_positiva/);
+    await expect(crearCompromisoDePolinizacion(userAccountId, { ...base, targetHivesPerHectareMax: 10_000 })).rejects.toThrow(/cifra_demasiado_grande/);
+    await expect(crearCompromisoDePolinizacion(userAccountId, { ...base, committedHectares: 1_000_000 })).rejects.toThrow(/cifra_demasiado_grande/);
+    // Control: lo más grande que cabe SÍ se guarda, y con su valor.
+    const limite = await crearCompromisoDePolinizacion(userAccountId, { ...base, committedHectares: 999_999.9999, targetHivesPerHectareMax: 9_999.99 });
+    try {
+      const fila = await prisma.pollinationCommitment.findUniqueOrThrow({ where: { id: limite.id } });
+      expect(fila.committedHectares.toString()).toBe("999999.9999");
+      expect(fila.targetHivesPerHectareMax.toString()).toBe("9999.99");
+    } finally {
+      await prisma.pollinationCommitment.deleteMany({ where: assertDefinedWhere({ id: limite.id }) });
+    }
   });
 });

@@ -12,12 +12,21 @@ import { EmitirReporteForm, CompletarVisitaForm, VitalesEnSitioForm } from "../.
 import { leerReporteDeVisita } from "../../../lib/traceability/reporteDeVisita";
 import { resumenDeVisita } from "../../../lib/apiary/bitacora";
 import { pendientesDeLaVisita } from "../../../lib/apiary/pendienteDeLaVisita";
+import { ACTIVIDADES } from "../../../lib/apiary/actividadDeVisita";
 import { FieldSyncControls } from "../../components/traceability/FieldSyncControls";
 import { mostrarInstante, mostrarFecha } from "../../../lib/time/mostrarInstante";
 import { ubicacionesEmparentadas } from "../../../lib/traceability/ubicacionesEmparentadas";
 import { intervencionesVigentes } from "../../../lib/traceability/intervenciones";
 import { reentradaDeIntervencion } from "../../../lib/traceability/carenciaDeIntervencion";
 import { textoDeTipoDeManejo as textoDeTipoDeManejoDe } from "../../components/traceability/etiquetasDeManejo";
+import { randomUUID } from "node:crypto";
+import { GastoDeVisitaForm } from "../../components/traceability/GastoDeVisitaForm";
+import { consumosDeLaVisita } from "../../../lib/traceability/operations";
+import { DEFAULT_NEW_RECORD_CLASSIFICATION, puedeGestionarLote } from "../../../lib/traceability/lots";
+import { cajaDelRegistro, queSeHizo } from "../../../lib/apiary/queSeHizo";
+import { ValoracionDeInspeccionForm } from "../../components/apiary/ValoracionDeInspeccionForm";
+import { ventanaDeValoracion } from "../../../lib/apiary/valoracionDeInspeccion";
+import { ApiaryAccessError, requireApiaryAccess } from "../../../lib/apiary/hives";
 
 export const dynamic = "force-dynamic";
 
@@ -51,6 +60,7 @@ export default async function FieldSessionPage({ params }: { params: Promise<{ i
   if (!user) redirect("/login");
 
   const t = await getTranslations("Traceability");
+  const ta = await getTranslations("Apiary");
 
   let timeline;
   try {
@@ -83,7 +93,58 @@ export default async function FieldSessionPage({ params }: { params: Promise<{ i
     pendientesDeLaVisita(id),
   ]);
 
+  // V-3: con propósitos declarados, el pendiente es el de cada propósito; sin ellos —las visitas
+  // anteriores a la pregunta—, el de siempre. Las tiras sin retirar se enseñan aunque no falte nada
+  // más: hasta entonces se escondían si se habían tocado todas las cajas.
+  const propositosConFaltas = pendiente?.porProposito?.filter((p) => p.faltan.length > 0) ?? [];
+  const hayPendiente =
+    pendiente != null &&
+    ((pendiente.porProposito ? propositosConFaltas.length > 0 : pendiente.sinTocar.length > 0) || pendiente.retiros.length > 0);
+
   const enCurso = session.endedAt == null;
+
+  // Lo gastado en la visita (ADR-200, defectos sin decisión). La lista se ve abierta y cerrada; el
+  // formulario, sólo con la visita abierta y sólo a quien el servicio va a dejar escribir: el mismo
+  // guardia, `lot:manage` en el sitio de la jornada.
+  const gastos = await consumosDeLaVisita(id);
+  const puedeAnotarGasto =
+    enCurso &&
+    (await puedeGestionarLote(user.userAccountId, {
+      locationId: session.locationId,
+      classification: DEFAULT_NEW_RECORD_CLASSIFICATION,
+    }));
+  // La valoración del técnico, una por inspección de la visita (Anexo E: el campo de cierre;
+  // ADR-154). Se escribe con la visita ya cerrada. La sección sólo la ve quien tiene `apiary:manage`
+  // en el sitio de la visita —el guardia del servicio—, y el formulario sólo se ofrece mientras el
+  // servicio lo va a aceptar: la regla de plazo es la misma función, `ventanaDeValoracion`. La
+  // autorización de verdad sigue en el servicio, por la colmena de cada colonia.
+  const inspecciones = events.flatMap((e) => (e.inspection ? [e.inspection] : []));
+  const puedeValorar =
+    !enCurso &&
+    inspecciones.length > 0 &&
+    (await requireApiaryAccess(user.userAccountId, "manage", [{ locationId: session.locationId }]).then(
+      () => true,
+      (error: unknown) => {
+        if (error instanceof ApiaryAccessError) return false;
+        throw error;
+      },
+    ));
+  const valoracionAbierta = ventanaDeValoracion([session], new Date()) === null;
+
+  const listaDeGastos =
+    gastos.length === 0 ? (
+      <p className="nn-muted">{t("gastoNada")}</p>
+    ) : (
+      <ul>
+        {gastos.map((g) => (
+          <li key={g.id}>
+            {[g.materialName, g.quantity != null ? `${g.quantity.toString()} ${g.unit ?? ""}`.trim() : null, g.batchLabel, g.notes]
+              .filter(Boolean)
+              .join(" · ")}
+          </li>
+        ))}
+      </ul>
+    );
 
   // Spec §3.5 — avisa, no impide: sólo mientras la jornada sigue abierta, y para
   // las intervenciones emparentadas con el sitio de la jornada (misma regla que
@@ -163,6 +224,10 @@ export default async function FieldSessionPage({ params }: { params: Promise<{ i
             {events.map((e) => (
               <li key={e.id}>
                 <strong>{e.eventKindValue.value}</strong> · {cuando(e.occurredAt, session.location.timezone)}
+                {/* V-6: de qué caja habla y qué se le hizo. Los registros que no son del apiario
+                    —mediciones, cosecha de café— no tienen ni lo uno ni lo otro y siguen igual. */}
+                {cajaDelRegistro(e) ? ` · ${cajaDelRegistro(e)}` : ""}
+                {queSeHizo(e, ta) ? ` · ${queSeHizo(e, ta)}` : ""}
                 {/* El operador del evento sólo se nombra cuando difiere del de
                     la jornada; repetirlo en cada línea sería ruido. */}
                 {e.operator && e.operator.id !== session.operatorPersonId ? ` · ${e.operator.displayName}` : ""}
@@ -180,24 +245,58 @@ export default async function FieldSessionPage({ params }: { params: Promise<{ i
           cerrarla», y aquí aparece también antes por una razón: una lista de lo que te falta
           que sólo sale cuando ya no puedes añadir eventos es una lista que no se puede
           atender. Al cerrar se sigue enseñando, como registro de lo que se dejó. */}
-      {pendiente && pendiente.sinTocar.length > 0 ? (
+      {pendiente && hayPendiente ? (
         <section className="nn-section">
           <h2>{t("pendienteHeading")}</h2>
+          {/* Qué se hizo, caja por caja, sin contar dos veces una caja en el total (V-3). */}
           <p className="nn-detail-meta">
-            {t("pendienteResumen", {
-              tocadas: pendiente.tocadas,
-              total: pendiente.tocadas + pendiente.sinTocar.length,
-              pobladas: pendiente.sinTocarPobladas,
-            })}
+            {t("pendienteCajasDelDia", { total: pendiente.total })}{" "}
+            {[
+              ...ACTIVIDADES.filter((a) => pendiente.porActividad[a] > 0).map((a) =>
+                t(`pendienteActividad_${a}`, { count: pendiente.porActividad[a] }),
+              ),
+              ...(pendiente.sinActividad > 0 ? [t("pendienteSinActividad", { count: pendiente.sinActividad })] : []),
+            ].join(" · ")}
           </p>
-          <ul className="nn-detail-meta">
-            {pendiente.sinTocar.map((c) => (
-              <li key={c.hiveId}>
-                {c.identifier}
-                {c.poblada ? "" : ` · ${t("pendienteSinColonia")}`}
-              </li>
-            ))}
-          </ul>
+          {pendiente.porProposito ? (
+            propositosConFaltas.map((p) => (
+              <div key={p.proposito}>
+                <h3>
+                  {t("pendienteFaltaProposito", {
+                    proposito: t(`visitPurpose_${p.proposito}`),
+                    count: p.faltan.length,
+                    pobladas: p.faltanPobladas,
+                  })}
+                </h3>
+                <ul className="nn-detail-meta">
+                  {p.faltan.map((c) => (
+                    <li key={c.hiveId}>
+                      {c.identifier}
+                      {c.poblada ? "" : ` · ${t("pendienteSinColonia")}`}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))
+          ) : pendiente.sinTocar.length > 0 ? (
+            <>
+              <p className="nn-detail-meta">
+                {t("pendienteResumen", {
+                  tocadas: pendiente.tocadas,
+                  total: pendiente.tocadas + pendiente.sinTocar.length,
+                  pobladas: pendiente.sinTocarPobladas,
+                })}
+              </p>
+              <ul className="nn-detail-meta">
+                {pendiente.sinTocar.map((c) => (
+                  <li key={c.hiveId}>
+                    {c.identifier}
+                    {c.poblada ? "" : ` · ${t("pendienteSinColonia")}`}
+                  </li>
+                ))}
+              </ul>
+            </>
+          ) : null}
           {/* Las tiras sin retirar: material que sigue dentro de una caja de este sitio. Es
               lo otro que todavía se puede resolver sin subir al carro. */}
           {pendiente.retiros.length > 0 ? (
@@ -248,6 +347,12 @@ export default async function FieldSessionPage({ params }: { params: Promise<{ i
           </section>
 
           <section className="nn-section">
+            <h2>{t("gastoHeading")}</h2>
+            {listaDeGastos}
+            {puedeAnotarGasto ? <GastoDeVisitaForm fieldSessionId={session.id} claveDeEnvio={randomUUID()} /> : null}
+          </section>
+
+          <section className="nn-section">
             <h2>{t("fieldSessionEndHeading")}</h2>
             <FieldSessionEndForm fieldSessionId={session.id} />
           </section>
@@ -278,6 +383,35 @@ export default async function FieldSessionPage({ params }: { params: Promise<{ i
               </p>
             </section>
           ) : null}
+          {puedeValorar ? (
+            <section className="nn-section">
+              <h2>{ta("valoracionHeading")}</h2>
+              <p className="nn-detail-meta">{ta("valoracionAyuda")}</p>
+              {reporteEmitido ? <p className="nn-detail-meta">{ta("valoracionTrasEmitir")}</p> : null}
+              {valoracionAbierta ? (
+                inspecciones.map((i) => (
+                  <ValoracionDeInspeccionForm
+                    key={i.id}
+                    fieldSessionId={session.id}
+                    inspectionId={i.id}
+                    guardada={i.assessment}
+                    caja={i.colony.hive.identifier}
+                  />
+                ))
+              ) : (
+                <>
+                  <p className="nn-muted">{ta("valoracionCerrada")}</p>
+                  <ul>
+                    {inspecciones.map((i) => (
+                      <li key={i.id}>
+                        <strong>{i.colony.hive.identifier}</strong>: {i.assessment ?? ta("reportNotRecorded")}
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
+            </section>
+          ) : null}
           {/* **El paso que faltaba, y el orden que importa.** `endedAt` dice
               cuándo se salió del sitio; `completedAt`, cuándo se terminó de
               escribir (A9.1 D4). Emitir el informe exige lo segundo, y nada lo
@@ -299,6 +433,12 @@ export default async function FieldSessionPage({ params }: { params: Promise<{ i
               <EmitirReporteForm fieldSessionId={session.id} />
             </section>
           )}
+          {gastos.length > 0 ? (
+            <section className="nn-section">
+              <h2>{t("gastoHeading")}</h2>
+              {listaDeGastos}
+            </section>
+          ) : null}
         </>
       )}
     </div>
