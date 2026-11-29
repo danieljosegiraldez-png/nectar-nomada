@@ -66,6 +66,23 @@ const CODIGOS_DE_LA_TAREA_4 = [
   "receta_libre_no_se_versiona",
 ];
 
+// Tarea 10 (receta Libre, diseño §5.2; los dos últimos, R6): sus seis códigos, escritos a mano por la misma razón que los de arriba y
+// APARTE de ellos: el total de la tarea 3 es exacto, y una lista que crece por cada tarea rompería ese control.
+const CODIGOS_DE_LA_TAREA_10 = [
+  "libre_sin_pasos",
+  "libre_parecida",
+  "libre_repetida",
+  "libre_con_receta",
+  "libre_demasiados_pasos",
+  "libre_con_lectura_de_cierre",
+];
+
+// Tarea 11 (convertir una Libre en receta, diseño §5.3): sus cuatro códigos, aparte de los de las tareas 3 y 10 por la misma razón.
+const CODIGOS_DE_LA_TAREA_11 = ["proceso_no_encontrado", "proceso_sin_cerrar_por_humedad", "no_es_libre", "ya_convertida"];
+
+// Ronda de arreglo AUD-1 de la tarea 13 (hallazgo 2): el código que rechaza convertir una Libre confidencial o de secreto comercial. Aparte por la misma razón.
+const CODIGOS_DE_AUD_1 = ["libre_confidencial_no_se_convierte"];
+
 /**
  * Los comentarios fuera, SALTANDO las cadenas. Copia de `sinComentarios` de `tests/traceability/mensajesDeProceso.test.ts`: no
  * se importa de allí porque ese archivo es una prueba y importarlo registraría sus `describe` aquí. Tiene su control abajo.
@@ -97,6 +114,24 @@ describe("los códigos de la receta tienen su texto en es y en", () => {
     expect([...CODIGOS_DE_RECETA_TRADUCIDOS]).toEqual(expect.arrayContaining(CODIGOS_DE_LA_TAREA_4));
   });
 
+  it("control: la lista trae los seis códigos de la tarea 10", () => {
+    expect(CODIGOS_DE_LA_TAREA_10.length).toBe(6);
+    expect([...CODIGOS_DE_RECETA_TRADUCIDOS]).toEqual(expect.arrayContaining(CODIGOS_DE_LA_TAREA_10));
+  });
+
+  it("control: la lista trae los cuatro códigos de la tarea 11", () => {
+    expect(CODIGOS_DE_LA_TAREA_11.length).toBe(4);
+    expect([...CODIGOS_DE_RECETA_TRADUCIDOS]).toEqual(expect.arrayContaining(CODIGOS_DE_LA_TAREA_11));
+  });
+
+  it("control: la lista trae el código de la ronda AUD-1 y sus dos textos dicen que no se convierte", () => {
+    expect(CODIGOS_DE_AUD_1.length).toBe(1);
+    expect([...CODIGOS_DE_RECETA_TRADUCIDOS]).toEqual(expect.arrayContaining(CODIGOS_DE_AUD_1));
+    // Lo que el texto promete: que la Libre no se convierte y que sigue en su proceso (es cierto: `convertirLibre` la rechaza y la Libre conserva su lote).
+    expect(es["error_receta_libre_confidencial_no_se_convierte"]).toMatch(/no se convierte/);
+    expect(en["error_receta_libre_confidencial_no_se_convierte"]).toMatch(/not turned into/);
+  });
+
   it("cada código tiene `Traceability.error_receta_<código>` en los dos idiomas", () => {
     const faltan: string[] = [];
     for (const c of CODIGOS_DE_RECETA_TRADUCIDOS) {
@@ -115,15 +150,62 @@ describe("los códigos de la receta tienen su texto en es y en", () => {
     expect(claveDeErrorDeReceta(new Error("version_no_es_borrador"))).toBeNull();
   });
 
-  it("el texto de una meta que no cabe en una recepción dice lo que cabe y no promete que se vigile o se compare (F1-4)", () => {
-    // La comparación de la recepción con las recepciones del lote es del PR-B: con sólo el PR-A la meta se guarda y nada la lee.
+  it("el texto de una meta que no cabe en una recepción dice lo que cabe y por qué: es lo único que se compara, y no promete bloquear (F1-4, tarea 12)", () => {
+    // Con el PR-A nada comparaba la meta de una recepción y el texto no decía el porqué (F1-4). Desde la tarea 12 `avisosDeRecepcion` compara el Brix inicial
+    // de cada recepción del lote con ella, y es lo único que compara: por eso es lo único que cabe. Ver también `textosDeLaRecepcion.test.ts`.
     const ESPERADO: [string, string, string][] = [
-      ["es", es.error_receta_meta_de_recepcion_no_se_vigila ?? "", "En un paso de recepción sólo cabe la meta de Brix inicial."],
-      ["en", en.error_receta_meta_de_recepcion_no_se_vigila ?? "", "A reception step only takes the initial Brix target."],
+      [
+        "es",
+        es.error_receta_meta_de_recepcion_no_se_vigila ?? "",
+        "En un paso de recepción sólo cabe la meta de Brix inicial, porque es lo único de la recepción que se compara.",
+      ],
+      [
+        "en",
+        en.error_receta_meta_de_recepcion_no_se_vigila ?? "",
+        "A reception step only takes the initial Brix target, because it is the only thing about a reception that is compared.",
+      ],
     ];
     for (const [idioma, texto, frase] of ESPERADO) {
       expect(texto, `${idioma}: error_receta_meta_de_recepcion_no_se_vigila`).toBe(frase);
-      expect(texto, `${idioma}: no promete`).not.toMatch(/vigila|compara|watched|compared|never/i);
+      expect(texto, `${idioma}: no promete`).not.toMatch(/bloque|rechaz|block|reject|never/i);
+    }
+  });
+
+  it("el texto de «no es Libre» no dice que el proceso ya sigue una receta: sale también con un proceso que no sigue ninguna", () => {
+    // `convertirLibre` lanza `no_es_libre` cuando el proceso no tiene una receta Libre, y eso incluye al proceso SIN receta (uno anterior a la
+    // receta obligatoria): «Éste ya sigue una receta» era falso ahí (docs/beneficio/21_rubrica_veracidad.md; ronda de arreglo del 2026-10-14,
+    // hallazgo 9). El texto dice sólo lo que es cierto en los dos caminos: se convierte un proceso que se definió como Libre.
+    for (const [idioma, textos, debe, noDebe] of [
+      ["es", es, [/Libre/], [/ya sigue/i, /sigue una receta/i]],
+      ["en", en, [/free-form/i], [/already follows/i, /follows a recipe/i]],
+    ] as const) {
+      const texto = textos.error_receta_no_es_libre ?? "";
+      expect(texto, `${idioma}: error_receta_no_es_libre existe`).not.toBe("");
+      for (const r of debe) expect(texto, `${idioma}: debe casar ${r}`).toMatch(r);
+      for (const r of noDebe) expect(texto, `${idioma}: no debe casar ${r}`).not.toMatch(r);
+    }
+  });
+
+  it("la frase que nombra la receta parecida existe en es y en, y lleva el marcador {receta} que la acción le pasa (adjudicación I3; ronda de arreglo del 2026-10-18, hallazgo 2)", () => {
+    // `abrirProcesoAction` pide `t("error_receta_libre_parecida_con", { receta })` cuando una Libre coincide con una receta publicada. Esa clave no la guarda nadie más: no viene
+    // de ningún código (es la variante CON nombre de `error_receta_libre_parecida`, que la prueba de arriba sí recorre); `claves-de-traduccion-existen.test.ts` SALTA
+    // `app/actions/traceability.ts`, porque sólo mira archivos con un único `getTranslations("X")` y éste hace 71 llamadas sobre dos espacios; y `accionesDePaso.test.ts` simula
+    // `getTranslations` y sólo ve la clave que se pide. Medido el 2026-10-18: quitar la clave de un idioma, o quitarle el marcador a la frase, dejaba todas las pruebas en verde,
+    // y en pantalla sale el nombre crudo de la clave o la frase sin decir CUÁL es la receta. El nombre del parámetro (`receta`) lo ata la otra mitad, `accionesDePaso.test.ts`.
+    const marcadores = (texto: string) => texto.match(/\{[^{}]+\}/g) ?? [];
+    for (const [idioma, textos] of [
+      ["es", es],
+      ["en", en],
+    ] as const) {
+      const con = textos.error_receta_libre_parecida_con ?? "";
+      expect(con, `${idioma}: error_receta_libre_parecida_con existe`).not.toBe("");
+      // Exactamente `{receta}`: es el único parámetro que la acción pasa, y un marcador que ella no pasa hace fallar el formateo del texto.
+      expect(marcadores(con), `${idioma}: los marcadores de la frase con nombre`).toEqual(["{receta}"]);
+      // Control: la frase SIN nombre, la que sale cuando nada coincide y que la acción pide sin parámetros, no lleva ninguno. Sin esto, «lleva el marcador» no distinguiría
+      // una frase que lo tiene de una que no.
+      const sin = textos.error_receta_libre_parecida ?? "";
+      expect(sin, `${idioma}: error_receta_libre_parecida existe`).not.toBe("");
+      expect(marcadores(sin), `${idioma}: la frase sin nombre no lleva marcadores`).toEqual([]);
     }
   });
 

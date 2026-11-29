@@ -6,6 +6,10 @@
  * ninguna prueba en el PR-A: nada escribe todavía una intervención sólo con tipo de paso, así que el día que el PR-B lo haga, volver a leer `i.catalogValue.value` sin guarda revienta
  * la pantalla del proceso de todo lote que tenga una. Esta prueba la pinta con las dos formas y con las dos a la vez.
  *
+ * **Desde el commit 4 de la tarea 13 (adjudicación I15)** el acto se pinta con su RÓTULO (`tipoPaso_<tipo>`: «Lavado»), no con el id crudo del catálogo (`washing`), y la página
+ * lee también los avisos de la recepción, los pasos del manejo y la Libre (`paraLasPantallas`): aquí se simulan vacíos, porque no son lo que esta prueba mide (lo miden
+ * `tests/recetas/paginaDelProceso.test.ts` y las de `paraLasPantallas`).
+ *
  * Hermética: la página es la función `async` que es, y se renderiza con `renderToReadableStream` y los textos REALES de `messages/es.json`; sólo se simulan los bordes que exigen
  * sesión y base (la sesión, el lote, la cobertura del proceso, los predicados y los formularios, que son componentes de cliente y aquí no se pintan). El patrón de
  * `tests/recetas/paginasDelEditor.test.ts`. Las otras dos mitades —lo que carga la cobertura y lo que cuenta el reporte— se prueban con base, en `bodegaConProceso.test.ts` y
@@ -48,6 +52,8 @@ vi.mock("../../lib/traceability/lotProcess", () => {
   };
 });
 vi.mock("../../lib/traceability/processTargets", () => ({ listRecipeVersionsForLot: async () => [] }));
+// Lo que la página lee de la receta con pasos (tarea 13): aquí no hay avisos, ni pasos, ni Libre que ofrecer. Sin esto la página llegaría a la base.
+vi.mock("../../lib/recetas/paraLasPantallas", () => ({ avisosParaLaPagina: async () => [], opcionesParaPlanear: async () => null, pasosParaElegir: async () => null }));
 vi.mock("../../lib/traceability/storage", () => ({ getCurrentStorageAssignment: async () => null }));
 vi.mock("../../app/components/traceability/ProcesoDelLote", () => {
   const nada = () => null;
@@ -107,7 +113,9 @@ beforeEach(() => {
 describe("la página del proceso nombra cada intervención, lleve o no valor de catálogo (F2-6)", () => {
   it("una intervención que sólo lleva tipo de paso se pinta con el acto, sin reventar; la que lleva valor de catálogo, con su «cómo»", async () => {
     const texto = await pintarProceso([intervencion("i1", "06", null, "washing", "con agua limpia"), intervencion("i2", "07", "anaerobico", null)]);
-    expect(texto).toContain("2026-03-06 · washing · con agua limpia");
+    // El acto sale con su rótulo en el idioma de la pantalla (I15), no con el id crudo del catálogo.
+    expect(texto).toContain("2026-03-06 · Lavado · con agua limpia");
+    expect(texto, "el acto no sale con su id crudo").not.toContain("washing");
     expect(texto).toContain("2026-03-07 · anaerobico");
     // Control: el proceso se pintó entero (no es una página en blanco que no contiene nada de lo anterior).
     expect(texto).toContain("Probar el lavado");
@@ -118,6 +126,8 @@ describe("la página del proceso nombra cada intervención, lleve o no valor de 
     const texto = await pintarProceso([intervencion("i1", "06", "anaerobico", "washing")]);
     expect(texto).toContain("2026-03-06 · anaerobico");
     expect(texto).not.toContain("washing");
+    // Ni con su rótulo: manda el «cómo» y el acto no se pinta.
+    expect(texto).not.toContain("2026-03-06 · Lavado");
   });
 
   it("control: sin intervenciones, la página dice que no hay ninguna (la prueba sabe cuándo la lista se pinta y cuándo no)", async () => {

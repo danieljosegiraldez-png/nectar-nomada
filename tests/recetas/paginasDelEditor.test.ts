@@ -184,8 +184,11 @@ const CON_PASOS = [
   paso("p2", 2, "fermentation", { opcional: true, horasSugeridas: 48 }),
 ];
 
-function pintarReceta(ok?: string): Promise<string> {
-  return RecipeDetailPage({ params: Promise.resolve({ id: "r1" }), searchParams: Promise.resolve(ok === undefined ? {} : { ok }) }).then(pintar);
+function pintarReceta(ok?: string, sinDireccion?: string): Promise<string> {
+  const busqueda: { ok?: string; sinDireccion?: string } = {};
+  if (ok !== undefined) busqueda.ok = ok;
+  if (sinDireccion !== undefined) busqueda.sinDireccion = sinDireccion;
+  return RecipeDetailPage({ params: Promise.resolve({ id: "r1" }), searchParams: Promise.resolve(busqueda) }).then(pintar);
 }
 
 beforeEach(() => {
@@ -414,6 +417,47 @@ describe("la pantalla de una receta (/recipes/[id])", () => {
     for (const [otro, otraFrase] of CONFIRMACIONES) {
       if (otro !== ok) expect(texto, `con ?ok=${ok} salió el texto de ?ok=${otro}`).not.toContain(otraFrase);
     }
+  });
+
+  describe("?ok=convertida&sinDireccion=<n>: los pasos con una lectura marcada sin dirección (AUD-1, hallazgo 5)", () => {
+    // La acción de convertir redirige con el recuento de pasos que quedaron con una lectura marcada de la que no se pudo medir la dirección; el editor lo dice para que el
+    // operario sepa qué fin completar a mano (diseño §5.3: «deja editar en borrador lo que la ejecución enseñó»). El parámetro lo escribe cualquiera: se valida y NO se
+    // usa para nada más que para pintar este aviso.
+    const AVISO = "sin dirección";
+    const CONFIRMA = "Receta creada desde la Libre, como borrador.";
+
+    it("lo pinta con el recuento, junto a la confirmación de siempre: uno en singular, varios en plural", async () => {
+      BORRADOR();
+      const varios = aTexto(await pintarReceta("convertida", "3"));
+      expect(varios).toContain(CONFIRMA);
+      expect(varios).toContain("3 pasos tienen una lectura marcada sin dirección");
+      expect(varios).toContain("completa su fin a mano");
+      const uno = aTexto(await pintarReceta("convertida", "1"));
+      expect(uno).toContain("Un paso tiene una lectura marcada sin dirección");
+      expect(uno).not.toContain("1 pasos");
+      // Control: sin el parámetro, la confirmación sola y ningún aviso.
+      const sin = aTexto(await pintarReceta("convertida"));
+      expect(sin).toContain(CONFIRMA);
+      expect(sin).not.toContain(AVISO);
+    });
+
+    it.each([["0"], ["-2"], ["abc"], ["2.5"], ["1e3"], ["02"], [" 2"], ["2 "], ["1000"], ["99999999999999999999"], [""]])(
+      "un valor que no es un entero de uno a 999 (%j) no pinta ningún aviso, pero la confirmación sí",
+      async (crudo) => {
+        BORRADOR();
+        const texto = aTexto(await pintarReceta("convertida", crudo));
+        expect(texto).toContain(CONFIRMA);
+        expect(texto, `con sinDireccion=${JSON.stringify(crudo)} se pintó el aviso`).not.toContain(AVISO);
+      },
+    );
+
+    it("sólo acompaña a la confirmación de convertir: con otro ?ok= o sin él no se pinta", async () => {
+      BORRADOR();
+      expect(aTexto(await pintarReceta("paso_guardado", "2"))).not.toContain(AVISO);
+      expect(aTexto(await pintarReceta(undefined, "2"))).not.toContain(AVISO);
+      // Control: con la confirmación de convertir, ese mismo valor sí se pinta.
+      expect(aTexto(await pintarReceta("convertida", "2"))).toContain("2 pasos tienen una lectura marcada sin dirección");
+    });
   });
 
   it("un código desconocido no confirma nada", async () => {
