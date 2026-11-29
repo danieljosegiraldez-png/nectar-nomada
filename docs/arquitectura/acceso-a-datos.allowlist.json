@@ -685,7 +685,7 @@
     },
     {
       "archivo": "lib/recetas/pasos.ts",
-      "razon": "Módulo de dominio: la receta como lista ordenada de pasos (Parte 2a, tarea 3, 2026-10-04). Sus seis operaciones exportadas autorizan antes de leer o escribir —las cinco que escriben, con `exigeAutoriaDeReceta` (`lib/recetas/autoria.ts`: el permiso `lot:approve_exception` del Coffee Process Manager, V16); `pasosDeLaVersion`, con esa misma regla o con `requireLotAccess(manage)` sobre un lote de la organización, como `getRecipeForEditor`, y, si la receta es Libre, con `requireLotAccess(view)` sobre el lote de cada proceso que la usa (R24)—, y `agregarPaso` y `actualizarPaso` piden además `requireLotAccess(view)` sobre el lote de cada lectura de cierre que un fin cita (R6), y toda escritura va en una transacción que bloquea la versión y vuelve a leer su estado."
+      "razon": "Módulo de dominio: la receta como lista ordenada de pasos (Parte 2a, tarea 3, 2026-10-04). Sus seis operaciones exportadas autorizan antes de leer o escribir —las cinco que escriben, con `exigeAutoriaDeReceta` (`lib/recetas/autoria.ts`: el permiso `lot:approve_exception` del Coffee Process Manager, V16); `pasosDeLaVersion`, con esa misma regla o con `requireLotAccess(manage)` sobre un lote de la organización, como `getRecipeForEditor`, y, si la receta es Libre, con `requireLotAccess(view)` sobre el lote de cada proceso que la usa (R24)—, y `agregarPaso` y `actualizarPaso` piden además `requireLotAccess(view)` sobre el lote de cada lectura de cierre que un fin cita (R6), y toda escritura va en una transacción que bloquea la versión y vuelve a leer su estado. Parte 2a, tarea 10: dos exportadas más, `validarPasosPlaneados` y `escribirPasosPlaneados`, NO autorizan —las llama `abrirProceso` (la segunda, por `crearRecetaLibreEnTx`) después de `loteGestionable`, para una receta Libre, que no pide la autoría de recetas (V13: abrir es `lot:manage`)—."
     },
     {
       "archivo": "lib/recetas/versiones.ts",
@@ -694,6 +694,22 @@
     {
       "archivo": "lib/recetas/catalogosDelEditor.ts",
       "razon": "Parte 2a, tarea 14: el vocabulario de los desplegables del editor de recetas (valores de catálogo). Módulo de dominio: es el sitio donde el acceso a datos vive por diseño."
+    },
+    {
+      "archivo": "lib/recetas/avance.ts",
+      "razon": "Parte 2a, tarea 6 (§4.3): importa el cliente SÓLO como tipo (`import type { prisma }`), para la firma que fija el plan, `avanceDelProceso(tx: Prisma.TransactionClient | typeof prisma, lotId)`, que deja leer con el cliente global fuera de una transacción. En tiempo de ejecución consulta con el `tx` que recibe; no abre conexión."
+    },
+    {
+      "archivo": "lib/recetas/libre.ts",
+      "razon": "Módulo de dominio: la receta Libre (Parte 2a, tarea 10, 2026-10-03). Importa el cliente global sólo para `parecidoDeLaLibre`, la pregunta que la pantalla de abrir hace antes de enviar: autoriza con `requireLotAccess(manage)` sobre el lote, ANTES de leer nada, y lee, sin escribir nada, las recetas publicadas de la organización de ese lote. Todo lo que escribe (`crearRecetaLibreEnTx`) va con el `tx` de la transacción de `abrirProceso`."
+    },
+    {
+      "archivo": "lib/recetas/convertir.ts",
+      "razon": "Parte 2a, tarea 11: convertir una receta Libre en receta de la organización (diseño §5.3). Módulo de dominio: es el sitio donde el acceso a datos vive por diseño."
+    },
+    {
+      "archivo": "lib/recetas/paraLasPantallas.ts",
+      "razon": "Parte 2a, tarea 13, parte A (2026-10-16; Rulings T06-INV, T11-INV y T12-INV): lo que las pantallas operativas leen de la receta con pasos. `pasosParaElegir`, `opcionesParaPlanear`, `lecturasParaMarcar` y `avisosParaLaPagina` piden `view` sobre el lote antes de leer nada (guardia directo) y devuelven vocabulario, recuentos de registros por paso, lecturas con su valor y avisos de recepción, nunca filas de lote. Es la PUERTA de tres lecturas que no autorizan: `avanceDelProceso` (de ella sale sólo un recuento por paso —ningún id ni fecha de los registros del hilo— y no se la llama si el proceso vive en un lote que quien mira no ve), `lecturasCandidatasDeCierre` (lo que devuelve se filtra lote por lote por lo que quien mira ve, el lote de entrada de la corrida incluido) y `avisosDeRecepcion` (de una recepción cuyos lotes quien mira no ve no sale ni el id, ni la fecha, ni el Brix: el aviso se reduce a su tipo y su banda). Quién importa las dos últimas lo fijan `tests/arquitectura/avisos-de-recepcion-por-una-puerta.test.ts` y `tests/arquitectura/lecturas-candidatas-por-sus-puertas.test.ts`; que la clasificación sea cierta lo prueba cada función con la cuenta que no debe (`tests/recetas/paraLasPantallas.test.ts` y `tests/recetas/avisosParaLaPagina.test.ts`). Un proceso que vive en un lote que quien mira no ve no enseña nada de lo suyo (R7). Las lee `app/` a través de este módulo —`app/**` no importa el cliente—, y la lógica pura que comparten con los componentes de cliente vive aparte, en `pasosDelFormulario.ts`."
     }
   ],
   "reciben_transaccion": [
@@ -821,11 +837,35 @@
     },
     {
       "archivo": "lib/recetas/pasos.ts",
-      "razon": "Parte 2a, tarea 3 (2026-10-04): sus ayudantes privados (`bloquearBorrador`, `idsEnOrden`, `apartar`, `colocar`, `escribirHijos`, `borrarHijos`, `leerPasos`) reciben el `tx` de la transacción que abre la propia operación exportada, después de autorizar; `leerPasos` recibe el cliente global cuando sólo se lee. Ninguno se exporta ni autoriza por su cuenta."
+      "razon": "Parte 2a, tarea 3 (2026-10-04): sus ayudantes privados (`bloquearBorrador`, `idsEnOrden`, `apartar`, `colocar`, `escribirHijos`, `borrarHijos`, `leerPasos`) reciben el `tx` de la transacción que abre la propia operación exportada, después de autorizar; `leerPasos` recibe el cliente global cuando sólo se lee. Ninguno autoriza por su cuenta, y los ayudantes privados siguen sin exportarse; las dos exportadas de la receta Libre (tarea 10), `validarPasosPlaneados` y `escribirPasosPlaneados`, están en `dependen_del_llamador`: las llama `abrirProceso` —la segunda por `crearRecetaLibreEnTx`— con el `tx` que ya autorizó."
     },
     {
       "archivo": "lib/recetas/versiones.ts",
       "razon": "Parte 2a, tarea 4: `copiarContenidoDeVersion` recibe el cliente de la transacción de quien la llama (`nuevaVersionBorrador` y `derivarReceta`, y —desde el PR-B— la conversión de una Libre de la tarea 11) y copia dentro de ella pasos, adiciones, fines, requisitos, metas y fases de una versión a otra. No abre conexión ni transacción propia, y no autoriza: sus llamadores ya pidieron `exigeAutoriaDeReceta` (el permiso del Coffee Process Manager, V16)."
+    },
+    {
+      "archivo": "lib/recetas/avance.ts",
+      "razon": "Parte 2a, tarea 6 (§4.3): `avanceDelProceso` recibe el cliente de quien la llama —el de su transacción, o el global si sólo lee— y con él lee el proceso que cubre al lote por el resolvedor (`procesoQueCubre`), los pasos de la versión de ese proceso, los valores de catálogo de sus tipos y los registros de las cuatro tablas de su hilo (fermentaciones, secados, intervenciones del proceso y manejos de fermentación), por los ids de los procesos del hilo. No escribe nada ni autoriza: quien la llama ya autorizó el lote."
+    },
+    {
+      "archivo": "lib/recetas/guardian.ts",
+      "razon": "Parte 2a, tarea 7: `exigePasoCoherente` recibe el cliente de la transacción de la puerta que escribe el registro —una corrida o un manejo de fermentación; desde la tarea 8 también una intervención del proceso— para decidir con el linaje ya bloqueado. No abre conexión ni importa lib/db, y no autoriza: sus llamadores ya pidieron gestionar el lote antes de abrir su transacción."
+    },
+    {
+      "archivo": "lib/recetas/libre.ts",
+      "razon": "Parte 2a, tarea 10: `crearRecetaLibreEnTx` y su ayudante privado `buscarParecida` reciben el `tx` de la transacción de `abrirProceso`, que ya autorizó el lote (`loteGestionable`, `requireLotAccess(manage)`) y bloqueó el linaje; `buscarParecida` recibe además el cliente global cuando sólo pregunta (`parecidoDeLaLibre`, que autoriza antes). Ninguno autoriza por su cuenta: una receta Libre no pide la autoría de recetas (V13: abrir un proceso, también con Libre, es `lot:manage`; diseño §5.2)."
+    },
+    {
+      "archivo": "lib/recetas/lecturasDeCierre.ts",
+      "razon": "Parte 2a, tarea 11: `lecturasCandidatasDeCierre`, `vigenteDe`, `exigeVerLosLotes` y `marcarLecturasDeCierre` reciben el cliente de la transacción de la puerta que cierra un registro —`endFermentationRun`, `cerrarCorridaEnTransaccion` (que comparten `endDryingRun` y bajar la última bandeja) y `registrarIntervencion` del proceso—. Las dos primeras sólo leen (las lecturas candidatas, y la vigente de una cadena de correcciones); `exigeVerLosLotes` lee los lotes y pide `view` sobre cada uno; `marcarLecturasDeCierre` escribe en esa transacción las marcas de las lecturas que motivaron el cierre. Ninguna abre conexión ni importa lib/db. Sus llamadores ya pidieron lot:manage sobre el lote del registro; lo que `marcarLecturasDeCierre` pide además es ver el lote de cada lectura que no es de ése (R5)."
+    },
+    {
+      "archivo": "lib/recetas/convertir.ts",
+      "razon": "Parte 2a, tarea 11: los ayudantes privados de convertir.ts (`leerProceso`, `proponerFines`) reciben el cliente de la transacción de `convertirLibre` —o el cliente global, `leerProceso`, cuando sólo lee— para releer el proceso y proponer fines con el linaje ya bloqueado. `convertirLibre` ya autorizó (lot:view sobre el lote del proceso y la autoría de recetas de su organización, `exigeAutoriaDeReceta`); ninguno abre conexión ni transacción propia."
+    },
+    {
+      "archivo": "lib/recetas/recepcion.ts",
+      "razon": "Parte 2a, tarea 12 (§4.5): `avisosDeRecepcion` recibe el cliente de quien la llama —el de su transacción, o el global si sólo lee— y con él lee, por el resolvedor (`procesoQueCubre`), el proceso que cubre al lote y, por `idsDeAscendencia`, su ascendencia; y por su cuenta, los pasos `reception` de la versión de ese proceso con sus metas de Brix y los vínculos del lote y de sus ancestros con las recepciones de cereza. No escribe nada ni autoriza: quien la llama ya autorizó el lote."
     }
   ],
   "operaciones_sin_patron": [
@@ -917,7 +957,7 @@
     {
       "archivo": "lib/traceability/drying.ts",
       "operacion": "cerrarCorridaEnTransaccion",
-      "razon": "Ayudante transaccional sin guardia propio. Sólo lo llaman `endDryingRun`, después de `requireLotAccess(\"manage\")`, y `bajarBandeja`, después de `corridaConPermiso` sobre el lote de la corrida. Recibe la transacción y el principal para cerrar el secado, crear la transformación y sellar su AuditEvent como una sola operación; no es una superficie autorizable independiente. Verificado al rebasar secado-2b el 2026-09-22."
+      "razon": "Ayudante transaccional sin guardia propio. Sólo lo llaman `endDryingRun`, después de `requireLotAccess(\"manage\")`, y `bajarBandeja`, después de `corridaConPermiso` sobre el lote de la corrida. Recibe la transacción y el principal para cerrar el secado, crear la transformación y sellar su AuditEvent como una sola operación; no es una superficie autorizable independiente. Verificado al rebasar secado-2b el 2026-09-22. Desde la tarea 11 de la Parte 2a (2026-10-14) también llama a `marcarLecturasDeCierre` (lib/recetas/lecturasDeCierre.ts), que pide `view` sobre el lote de cualquier lectura que no sea del lote de la corrida (R5); en un secado todas las lecturas candidatas son de ese lote, que ya autorizó su puerta, así que ese `view` no se ejerce aquí y la razón de arriba sigue en pie."
     },
     {
       "archivo": "lib/traceability/samplingEvents.ts",
@@ -940,6 +980,12 @@
       "operacion": "dividirProcesoEnTx",
       "razon": "Núcleo con `tx` de la división bajo un proceso abierto (R6): comprueba que no quede remanente fuera de la tolerancia de masa ni saldo en otro lote cubierto, cierra el proceso como `divided` con su auditoría y abre una copia por parte con `abrirProcesoEnTx`, todo en la misma transacción. Recibe el principal sólo para firmar el cierre y las aperturas, no para decidir nada: no autoriza. Su único llamador es `recordTransformation`, que pide `requireLotAccess(\"manage\")` sobre las entradas antes de abrir su transacción y bloquea sus linajes en `antesDeTransformar`, lo primero de esa transacción. Quien lo llame debe haber hecho las dos cosas antes.",
       "verificado": "2026-10-01"
+    },
+    {
+      "archivo": "lib/recetas/libre.ts",
+      "operacion": "crearRecetaLibreEnTx",
+      "razon": "Núcleo con `tx` que crea la receta Libre de un proceso: la receta publicada de la organización, con la clasificación del lote que le pasa quien llama (R8), su versión 1, sus pasos y fases, y su evento de auditoría, todo en la transacción de `abrirProceso`. Recibe el principal sólo para firmar `createdBy` y el evento: no decide nada ni autoriza. Su único llamador es `abrirProceso`, que pidió `requireLotAccess(\"manage\")` sobre el lote con `loteGestionable` antes de abrir su transacción y bloqueó el linaje con `bloquearLinaje` como lo primero de ella; y esa frase NO se sostiene sola (Ruling INV): `tests/arquitectura/pasos-planeados-un-solo-camino.test.ts` falla si otro archivo de `lib/`, `app/`, `scripts/` o `prisma/` nombra la función. No hay otro permiso que pedir, porque una Libre no exige la autoría de recetas (V13).",
+      "verificado": "2026-10-14"
     }
   ],
   "dependen_del_llamador": [
@@ -1560,6 +1606,48 @@
       "operacion": "negativaDelAparato",
       "razon": "No autoriza ni devuelve datos: lee sólo `revokedAt` del aparato cuyo access YA autenticó la firma, y dice si puede escribir. Recibe el `deviceId` del token, no un principal. Sus dos llamadores son las rutas de escritura por Bearer, `app/api/v1/sync/field-media` (los dos pasos) y `app/api/v1/devices`, y las dos la llaman justo después de `resolverPrincipal` y antes de tocar nada. Lo que escriben después lo decide su servicio, y no igual: `finalizeFieldMedia` y `requestFieldMediaUpload` autorizan con `requireLocationAttributeAccess` sobre la ubicación de la jornada; `registerDevice` sólo autentica, a propósito (ver su propia fila en este archivo: a un aparato lo acota quién lo registró). Es la misma comprobación que `pushFieldEvents` hace con el aparato del lote. Decisión de Daniel del 2026-10-10: la revocación muerde en cada escritura, no en cada lectura.",
       "verificado": "2026-10-10"
+    },
+    {
+      "archivo": "lib/recetas/avance.ts",
+      "operacion": "avanceDelProceso",
+      "razon": "No recibe principal. Para el lote que recibe, lee por el resolvedor el proceso que lo cubre y, sobre su hilo (él y los procesos de los que deriva por división o devolución, con su misma versión), los pasos de la receta y los registros que los cumplen; devuelve ids de pasos y de registros, sus fechas de inicio y el siguiente paso, no filas de lote. Al escribirse no la llama ninguna pantalla: la llamarán las de empezar corridas y registrar manejos (tarea 13 de la Parte 2a), después de que ellas autoricen ese mismo lote. Quien la llame debe haber autorizado el lote antes: ella no recibe quién pregunta.",
+      "verificado": "2026-10-12"
+    },
+    {
+      "archivo": "lib/recetas/guardian.ts",
+      "operacion": "exigePasoCoherente",
+      "razon": "Decide si un registro del lote cumple un paso de la receta del proceso (paso_de_otra_receta, paso_no_corresponde; el tipo se toma del paso) o es una desviación que exige motivo (desviacion_sin_motivo), diseño §4.2 y §4.4. Lee un paso y valores de tipo_paso; no escribe, no bloquea ni recibe principal. Corre dentro de la transacción de quien la llama, con el linaje ya bloqueado: startFermentationRun y startDryingRun (fermentation.ts, drying.ts), después de pedir gestionar el lote de la corrida y de procesoAbiertoParaCorrida; y recordFermentationIntervention (fermentation.ts), después de pedir gestionar el lote de entrada de la corrida y de bloquearLinaje. Quien la llame debe haber autorizado el lote antes; lo prueba tests/recetas/guardian.test.ts puerta por puerta.",
+      "verificado": "2026-10-12"
+    },
+    {
+      "archivo": "lib/recetas/pasos.ts",
+      "operacion": "validarPasosPlaneados",
+      "razon": "No recibe principal. Valida los pasos que una Libre planea —el tope de pasos, el tipo de cada uno, los ejes que le tocan, los números posibles y los valores de SU catálogo— leyendo sólo catálogos, y rechaza sin leer nada todo fin que cite una lectura de cierre (R6: una Libre se define antes de ejecutarse); no lee ni escribe nada de ninguna organización. La llama `abrirProceso`, después de `loteGestionable` (`requireLotAccess(manage)` sobre el lote): una Libre no pide la autoría de recetas (V13). Quien la llame debe haber autorizado el lote antes; lo que devuelve son los pasos ya validados, que sólo `escribirPasosPlaneados` escribe.",
+      "verificado": "2026-10-14"
+    },
+    {
+      "archivo": "lib/recetas/pasos.ts",
+      "operacion": "escribirPasosPlaneados",
+      "razon": "No recibe principal. Escribe con el `tx` de quien la llama los pasos de la versión SIN pasos de una receta Libre —lo comprueba ella misma al leer la versión: una de otra clase de receta, o que ya tiene pasos, se rechaza (R14)—, con sus hijas, y deriva sus fases; no audita (lo hace `crearRecetaLibreEnTx`, con el resultado). Su único llamador es `crearRecetaLibreEnTx`, dentro de la transacción de `abrirProceso`, que ya autorizó el lote y bloqueó el linaje, y `tests/arquitectura/pasos-planeados-un-solo-camino.test.ts` lo fija. Quien la llame debe haberlo hecho antes.",
+      "verificado": "2026-10-14"
+    },
+    {
+      "archivo": "lib/recetas/lecturasDeCierre.ts",
+      "operacion": "lecturasCandidatasDeCierre",
+      "razon": "Sólo lee, con el cliente de quien la llama: la definición ÚNICA de qué lecturas se pueden marcar en un registro (diseño §5.3, adjudicaciones I4 y R5) —la lectura vigente de cada cadena de correcciones cuya raíz es de la corrida y del lote que entró en ella, o del lote del proceso o un descendiente suyo—. No recibe principal ni autoriza. La llaman `marcarLecturasDeCierre` (de este archivo, después de que su puerta pidió lot:manage sobre el lote del registro), `convertirLibre` (para la serie de una corrida del hilo, cuyos lotes autoriza antes de escribir) y, a partir de la tarea 13, la lista que ofrece la pantalla, que la envuelve con su propia autorización de lectura del lote. Quien la llame debe haber autorizado el lote.",
+      "verificado": "2026-10-14"
+    },
+    {
+      "archivo": "lib/recetas/lecturasDeCierre.ts",
+      "operacion": "vigenteDe",
+      "razon": "Sólo lee, con el cliente de quien la llama: lleva cada id de lectura a la vigente de su cadena de correcciones (R4) y devuelve su valor, unidad, fecha y lote. No recibe principal ni autoriza. La llaman `convertirLibre` y `puedeConvertirLibre`, que con el lote de cada vigente piden `view` sobre todos (`exigeVerLosLotes`) antes de usar un valor o de devolver nada. Quien la llame debe haber autorizado los lotes de lo que use.",
+      "verificado": "2026-10-14"
+    },
+    {
+      "archivo": "lib/recetas/recepcion.ts",
+      "operacion": "avisosDeRecepcion",
+      "razon": "No recibe principal. Para el lote que recibe, lee por el resolvedor el proceso que lo cubre y, si la receta de ese proceso declara un paso `reception`, las recepciones de cereza de la ascendencia del lote (id, fecha de recibo y Brix) contra la banda de Brix del paso; devuelve esas cifras y los avisos —también el de que la receta no declara el paso o su banda, PE-77/78—, no filas de recepción ni de lote. Devuelve datos de las recepciones de TODA la ascendencia, incluidas las de lotes que quien mira quizá no ve (Ruling INV). Al escribirse no la llama nadie fuera de sus pruebas: la llamará avisosParaLaPagina (lib/recetas/paraLasPantallas.ts, tarea 13 de la Parte 2a), que autoriza el lote con requireLotAccess(view) y filtra lo que enseña de las recepciones de lotes que quien mira no ve, antes de pasarle el cliente global. Quien la llame debe haber autorizado el lote antes, y que nadie más que esa puerta la importe lo fija tests/arquitectura/avisos-de-recepcion-por-una-puerta.test.ts (R15).",
+      "verificado": "2026-10-16"
     }
   ]
 }

@@ -6,6 +6,10 @@ import { getCurrentUser } from "../../lib/auth/session";
 import { bajarBandeja, BandejaError, cargarBandeja, moverBandeja } from "../../lib/traceability/bandejasDelSecado";
 import { TraceabilityAccessError } from "../../lib/traceability/lots";
 import { DryingValidationError } from "../../lib/traceability/drying";
+import { LotProcessError } from "../../lib/traceability/errorDeProceso";
+import { RecipeError } from "../../lib/recetas/errorDeReceta";
+import { lecturasDelFormulario } from "../../lib/recetas/pasosDelFormulario";
+import { CODIGOS_DE_LECTURA_DE_CIERRE } from "../beneficio/bandejas/errorDeSecado";
 import {
   CantidadDeSecadoInvalida,
   desenlaceDelSecado,
@@ -36,6 +40,12 @@ function codigo(error: unknown): string {
   if (error instanceof DryingValidationError) return "estado_salida_invalido";
   if (error instanceof BandejaError) return error.codigo;
   if (error instanceof TraceabilityAccessError) return "sin_acceso";
+  // Parte 2a, tarea 13 (§5.3): las lecturas de cierre las valida el servicio (tarea 11) y rechaza con dos códigos de `LotProcessError`. Esos DOS tienen su propia
+  // frase en este espacio de mensajes (`error_lectura_reemplazada`, `error_lectura_de_cierre_ajena`): reintentar con las mismas casillas falla igual, y decir
+  // «vuelve a intentarlo» dejaría al operario sin saber qué marcar (revisión del 2026-10-05, R11).
+  if (error instanceof LotProcessError && (CODIGOS_DE_LECTURA_DE_CIERRE as readonly string[]).includes(error.message)) return error.message;
+  // Cualquier otro rechazo del proceso o de la receta no tiene texto en este espacio: sale como «no se pudo completar» (`error_desconocido`, que ya existe) y no como un 500.
+  if (error instanceof LotProcessError || error instanceof RecipeError) return "desconocido";
   throw error;
 }
 
@@ -88,6 +98,8 @@ export async function bajarBandejaAction(_prev: Estado, formData: FormData): Pro
         unit: textoOVacio(formData.get("unit")),
         provenanceClass: "original_record",
         endedOutcome,
+        // Parte 2a, tarea 13 (§5.3): sólo la última bandeja cierra el secado, y sólo entonces hay lecturas de cierre que marcar.
+        lecturasDeCierre: lecturasDelFormulario(formData),
       } : null,
     });
   } catch (error) {

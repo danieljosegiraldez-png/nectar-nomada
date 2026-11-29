@@ -1,7 +1,7 @@
 "use client";
 
 import { CampoNumerico } from "../CampoNumerico";
-import { useActionState } from "react";
+import { useActionState, useState } from "react";
 import { useTranslations } from "next-intl";
 import {
   abrirProcesoAction,
@@ -12,12 +12,50 @@ import {
   registrarIntervencionAction,
   type TraceabilityActionState,
 } from "../../actions/traceability";
+import { OPCION_LIBRE, type OpcionesParaPlanear, type PasosParaElegir } from "../../../lib/recetas/pasosDelFormulario";
+import { ElegirPaso } from "./ElegirPaso";
+import { PasosPlaneados } from "./PasosPlaneados";
+import { LecturasDeCierre } from "./LecturasDeCierre";
 
 const inicial: TraceabilityActionState = {};
 
 export interface OpcionSimple {
   id: string;
   label: string;
+}
+
+/**
+ * Lo que elegir «Libre» en el desplegable de receta despliega: los pasos planeados y, opcional, el motivo por el que no es una receta ya publicada (§5.2).
+ *
+ * Es un componente aparte y **sin estado propio** —recibe la elección y el motivo por props—: así una prueba lo pinta ya con «Libre» elegida
+ * (`tests/recetas/pantallasDePaso.test.ts`). El primer render de `AbrirProcesoForm` empieza con el desplegable en blanco y no podía, así que ni el despliegue ni el
+ * nombre del campo del motivo —el que lee `libreDelFormulario`— los veía nadie (ronda de arreglo de T13D, hallazgo 1). Que `AbrirProcesoForm` le dé SU elección y SU
+ * motivo, y que su desplegable la mueva, lo ata `tests/arquitectura/pantallas-de-paso.test.ts`; el estado en sí no se prueba renderizando.
+ */
+export function PasosYMotivoDeLaLibre({
+  seleccionada,
+  libre,
+  motivo,
+  onMotivo,
+}: {
+  /** El valor del desplegable de receta: «Libre» es `OPCION_LIBRE`; cualquier otro es una versión publicada o nada. */
+  seleccionada: string;
+  /** Los vocabularios de la Libre; `null` y la opción «Libre» no se ofrece, así que tampoco se despliega nada. */
+  libre: OpcionesParaPlanear | null;
+  motivo: string;
+  onMotivo: (valor: string) => void;
+}) {
+  const t = useTranslations("Traceability");
+  return seleccionada === OPCION_LIBRE && libre !== null ? (
+    <>
+      <PasosPlaneados opciones={libre} />
+      <div className="nn-field">
+        <label htmlFor="p-libre-motivo">{t("libreMotivoLabel")}</label>
+        <textarea id="p-libre-motivo" name="motivoDeLibre" rows={2} value={motivo} onChange={(e) => onMotivo(e.target.value)} />
+        <p className="nn-muted">{t("libreMotivoHelp")}</p>
+      </div>
+    </>
+  ) : null;
 }
 
 /**
@@ -33,14 +71,22 @@ export function AbrirProcesoForm({
   recetas,
   grados,
   estadosDeCereza,
+  libre,
 }: {
   lotId: string;
   recetas: OpcionSimple[];
   grados: OpcionSimple[];
   estadosDeCereza: OpcionSimple[];
+  /** Los vocabularios de la receta Libre; `null` y la opción «Libre» no se ofrece. */
+  libre: OpcionesParaPlanear | null;
 }) {
   const [estado, accion, pending] = useActionState(abrirProcesoAction, inicial);
   const t = useTranslations("Traceability");
+  // Parte 2a, tarea 13 (§5.1 y §5.2): abrir exige receta, y «Libre» es una receta pequeña que se escribe aquí. La elección y el motivo son estado
+  // CONTROLADO: React 19 reinicia los campos sin controlar cuando una acción termina, también con un error, y una Libre rechazada por parecida a una
+  // publicada no puede obligar a elegir otra vez ni a escribir de nuevo el motivo (los pasos, que también lo son, viven en `PasosPlaneados`).
+  const [receta, setReceta] = useState("");
+  const [motivoDeLibre, setMotivoDeLibre] = useState("");
 
   return (
     <form action={accion} className="nn-form" style={{ maxWidth: 480 }}>
@@ -98,16 +144,19 @@ export function AbrirProcesoForm({
 
       <div className="nn-field">
         <label htmlFor="p-recipe">{t("processRecipeLabel")}</label>
-        <select id="p-recipe" name="processRecipeVersionId" defaultValue="">
-          <option value="">{t("processNoRecipe")}</option>
+        <select id="p-recipe" name="processRecipeVersionId" value={receta} onChange={(e) => setReceta(e.target.value)} required>
+          <option value="">{t("processRecipeChoose")}</option>
           {recetas.map((r) => (
             <option key={r.id} value={r.id}>
               {r.label}
             </option>
           ))}
+          {libre !== null ? <option value={OPCION_LIBRE}>{t("processRecipeLibreOption")}</option> : null}
         </select>
-        <p className="nn-muted">{t("processNoRecipeHelp")}</p>
+        <p className="nn-muted">{t("processRecipeHelp")}</p>
       </div>
+
+      <PasosYMotivoDeLaLibre seleccionada={receta} libre={libre} motivo={motivoDeLibre} onMotivo={setMotivoDeLibre} />
 
       <div className="nn-field">
         <label htmlFor="p-notes">{t("notesLabel")}</label>
@@ -126,20 +175,33 @@ export function AbrirProcesoForm({
   );
 }
 
-/** Registrar un manejo: flotado, choque térmico, trasiego. */
+/**
+ * Registrar un manejo: despulpado, lavado, flotado, choque térmico, trasiego.
+ *
+ * Parte 2a, tarea 13 (§4.1, decisión de Daniel del 2026-10-03): **el acto es el tipo de paso.** El despulpado y el lavado no tenían con qué registrarse
+ * —los catálogos de manejo son ejes, no actos—, así que ahora el formulario deja elegir el paso de la receta (que trae su tipo) o, sin paso, declarar el
+ * acto; y el valor de catálogo pasa a ser el «cómo», opcional. Con paso, el servicio toma el tipo del paso; sin paso bajo una receta con pasos es una
+ * desviación y pide su motivo (`ElegirPaso`). Y (commit 5, tarea 11 §5.3) deja marcar las lecturas que lo motivaron: la cuarta puerta de `lecturasDeCierre`.
+ */
 export function IntervencionForm({
   lotProcessId,
   lotId,
   opciones,
+  paso,
+  lecturas,
 }: {
   lotProcessId: string;
   lotId: string;
   opciones: OpcionSimple[];
+  /** Los pasos que un manejo puede cumplir y los actos que se pueden declarar (los tipos de la tarea 8); `null` si no se leyeron. */
+  paso: PasosParaElegir | null;
+  /** Las lecturas que se pueden marcar como las que motivaron el manejo (`lecturasParaMarcar`), con su etiqueta ya hecha. */
+  lecturas: { id: string; etiqueta: string }[];
 }) {
   const [estado, accion, pending] = useActionState(registrarIntervencionAction, inicial);
   const t = useTranslations("Traceability");
 
-  if (opciones.length === 0) {
+  if (opciones.length === 0 && (paso?.tipos.length ?? 0) === 0) {
     return <p className="nn-muted">{t("processNoInterventionVocabulary")}</p>;
   }
 
@@ -147,21 +209,26 @@ export function IntervencionForm({
     <form action={accion} className="nn-form" style={{ maxWidth: 480 }}>
       <input type="hidden" name="lotProcessId" value={lotProcessId} />
       <input type="hidden" name="lotId" value={lotId} />
-      <div className="nn-field">
-        <label htmlFor="i-kind">{t("processInterventionLabel")}</label>
-        <select id="i-kind" name="catalogValueId" defaultValue="" required>
-          <option value="">{t("chooseOption")}</option>
-          {opciones.map((o) => (
-            <option key={o.id} value={o.id}>
-              {o.label}
-            </option>
-          ))}
-        </select>
-      </div>
+      <ElegirPaso idBase="i" datos={paso} declararTipo />
+      {opciones.length > 0 ? (
+        <div className="nn-field">
+          <label htmlFor="i-kind">{t("processInterventionLabel")}</label>
+          <select id="i-kind" name="catalogValueId" defaultValue="">
+            <option value="">{t("chooseOption")}</option>
+            {opciones.map((o) => (
+              <option key={o.id} value={o.id}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+          <p className="nn-muted">{t("processInterventionHowHelp")}</p>
+        </div>
+      ) : null}
       <div className="nn-field">
         <label htmlFor="i-notes">{t("notesLabel")}</label>
         <input id="i-notes" name="notes" type="text" />
       </div>
+      <LecturasDeCierre idBase="i" lecturas={lecturas} ayuda="manejo" />
       {estado.error ? (
         <p className="nn-error" role="alert">
           {estado.error}

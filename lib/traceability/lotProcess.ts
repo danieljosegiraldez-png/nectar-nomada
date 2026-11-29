@@ -15,6 +15,9 @@
  * tarea 8 de la Parte 1 (R7) no reabre nada: abre una continuación unida al proceso cerrado.
  */
 import { exigirPersonaPermitida } from "../people/quienLoHizo";
+import { RecipeError } from "../recetas/errorDeReceta";
+import { crearRecetaLibreEnTx, type LibreAlAbrir } from "../recetas/libre";
+import { validarPasosPlaneados } from "../recetas/pasos";
 import { prisma } from "../db";
 import { recordAuditEvent } from "../audit";
 import { requireLotAccess, TraceabilityAccessError } from "./lots";
@@ -32,6 +35,9 @@ import {
   procesosParaEntrada,
   type OrigenDelProceso,
 } from "./procesoDelLinaje";
+import { exigePasoCoherente } from "../recetas/guardian";
+import { marcarLecturasDeCierre } from "../recetas/lecturasDeCierre";
+import { TIPOS_POR_REGISTRO } from "../recetas/vocabulario";
 import { Prisma } from "../../generated/prisma/client";
 import type { ProvenanceClass } from "../../generated/prisma/client";
 
@@ -97,11 +103,20 @@ export const CATALOGOS_DE_INTERVENCION: readonly string[] = [
 export interface AbrirProcesoInput {
   lotId: string;
   /**
-   * La versión de receta con la que se abre (Parte 2a, §3.3, tarea 5a): si se pasa, tiene que estar PUBLICADA, ser de una receta no
-   * archivada y de la organización del lote o compartida (`exigeRecetaParaAbrir`). Null, ausente o en blanco sigue siendo «Sin receta»,
-   * que el reporte agrupa aparte (decisión de Daniel) y que la tarea 5b deja de aceptar: la receta pasa a ser obligatoria (§5.1).
+   * **Obligatoria desde la Parte 2a** (§5.1, decisión de Daniel del 2026-10-02): una versión PUBLICADA de una receta no
+   * archivada, de la organización del lote o compartida —o, en su lugar, una Libre que se define al abrir (`libre`, §5.2)—. El
+   * tipo la deja anulable porque el formulario manda `null` con el desplegable vacío, y el servicio lo rechaza con
+   * `sin_receta` —una frase— en vez de con un error de tipos que la pantalla no puede enseñar. «Sin receta» sigue existiendo sólo en los procesos de antes (R9), que el reporte agrupa aparte.
    */
   processRecipeVersionId?: string | null;
+  /**
+   * **La receta Libre** (Parte 2a, §5.2, tarea 10, 2026-10-03): en vez de elegir una receta publicada, se DEFINE una pequeña al abrir
+   * —los pasos planeados y, si coinciden con los de una receta publicada que la organización puede usar, el motivo de por qué ésta
+   * es distinta— y el proceso se abre con ella. La intención es `intent` y el grado, `processGradeValueId`. **Excluyente con
+   * `processRecipeVersionId`** (`libre_con_receta`): o una receta publicada, o una Libre. No exige la autoría de recetas: abrir,
+   * también con una Libre, es `lot:manage` (V13).
+   */
+  libre?: LibreAlAbrir | null;
   /**
    * La intención de ESTE batch. **Obligatoria aunque no haya receta**, por
    * corrección del dueño: «se puso tanto peso whole cherries, proceso natural
@@ -174,9 +189,10 @@ async function loteGestionable(userAccountId: string, lotId: string) {
  * `SELECT` con `OF r, v`: la receta primero y la versión después. El orden linaje → receta → versión no cierra ningún ciclo:
  * ninguna otra operación de la 2a toma las dos filas (medido en los planes de las tareas 3 y 4: cada una toma una sola).
  *
- * Cuatro rechazos, en este orden: la versión no existe (`recipe_version_not_found`); es de OTRA organización
+ * Cinco rechazos, en este orden: la versión no existe (`recipe_version_not_found`); es de OTRA organización
  * (`receta_de_otra_organizacion`); no está publicada (`version_no_publicada`: un borrador todavía se edita); su receta está
- * archivada (`recipe_archived`). **La organización va antes que el estado**, como en el tueste: una versión o una receta ajena se
+ * archivada (`recipe_archived`); su receta es una Libre pedida por su id (`receta_libre_no_se_elige`, tarea 10: una Libre se define al
+ * abrir, no se elige). **La organización va antes que el estado**, como en el tueste: una versión o una receta ajena se
  * rechaza por ser ajena, y su estado no se le cuenta a quien no es de esa organización. Una receta sin organización es
  * compartida y vale para todas: la misma regla que el tueste (`roasting.ts`, `recipe_belongs_to_another_organization`).
  * El selector (`listRecipeVersionsForLot`) ya no ofrece nada de eso; esto es la puerta, para un formulario manipulado o una
@@ -194,7 +210,7 @@ async function exigeRecetaParaAbrir(tx: Prisma.TransactionClient, recipeVersionI
   if (bloqueada.length === 0) throw new LotProcessError("recipe_version_not_found");
   const version = await tx.processRecipeVersion.findUniqueOrThrow({
     where: { id: recipeVersionId },
-    select: { status: true, recipe: { select: { status: true, organizationId: true } } },
+    select: { status: true, recipe: { select: { status: true, organizationId: true, esLibre: true } } },
   });
   // La organización PRIMERO (ronda de arreglo del 2026-10-06, H3), como en el tueste: quien no es de la organización de la receta no aprende si su
   // versión es un borrador o si la receta está archivada; recibe el rechazo de una ajena publicada.
@@ -203,6 +219,39 @@ async function exigeRecetaParaAbrir(tx: Prisma.TransactionClient, recipeVersionI
   }
   if (version.status !== "approved") throw new LotProcessError("version_no_publicada");
   if (version.recipe.status === "archived") throw new LotProcessError("recipe_archived");
+  // Parte 2a, tarea 10 (§5.2): una Libre se DEFINE al abrir, para el proceso que la usa; no se elige de una lista (el selector no
+  // las ofrece) ni por su id. Va después de la organización (T05a la puso antes que el estado): la Libre de otra organización sigue
+  // siendo «de otra organización».
+  if (version.recipe.esLibre) throw new LotProcessError("receta_libre_no_se_elige");
+}
+
+/**
+ * Los campos de la restricción que chocó en un `P2002`. **La forma está medida, no deducida** (`lib/sync/pushFieldEvents.ts`,
+ * 2026-09-16): con el adaptador de driver que usa este proyecto, Prisma NO pone las columnas en `error.meta.target`, como documenta
+ * el caso clásico, sino en `error.meta.driverAdapterError.cause.constraint.fields`. Se mira la documentada por si el adaptador
+ * cambia, y la medida, que es la que ocurre aquí; `tests/recetas/libre.test.ts` la vuelve a medir con errores reales de la base.
+ */
+function camposDelP2002(error: Prisma.PrismaClientKnownRequestError): string[] {
+  const meta = error.meta as
+    | { target?: unknown; driverAdapterError?: { cause?: { constraint?: { fields?: unknown } } } }
+    | undefined;
+  const campos = meta?.target ?? meta?.driverAdapterError?.cause?.constraint?.fields;
+  return Array.isArray(campos) ? campos.map(String) : [];
+}
+
+/**
+ * Qué es, para quien abre un proceso, un `P2002` (violación de un índice único) de la transacción de `abrirProceso`. **Parte 2a,
+ * tarea 10** (reconocimiento u6, sorpresa 3): hasta hoy cualquier `P2002` salía como `process_already_open`, y desde que la Libre crea
+ * una receta dentro de la misma transacción, un choque con `@@unique([organizationId, name])` de `ProcessRecipe` —la misma
+ * intención sobre el mismo lote el mismo día— habría salido como «ya hay un proceso abierto», que es mentira. Se decide por el
+ * ÍNDICE que chocó: el único con una columna `name` que esta transacción escribe es el de la receta (`libre_repetida`); el resto
+ * es, como siempre, la red del índice parcial de «un proceso abierto por lote» (`process_already_open`). Otra cosa que no sea un
+ * `P2002` no se traduce (nulo): quien llama la relanza.
+ */
+export function traducirP2002DeApertura(error: unknown): RecipeError | LotProcessError | null {
+  if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== "P2002") return null;
+  if (camposDelP2002(error).includes("name")) return new RecipeError("libre_repetida");
+  return new LotProcessError("process_already_open");
 }
 
 /**
@@ -219,10 +268,16 @@ async function exigeRecetaParaAbrir(tx: Prisma.TransactionClient, recipeVersionI
  * regla es del café y no del lote: se mira todo el linaje, y la hace
  * `abrirProcesoEnTx` dentro de la transacción, con el linaje bloqueado.
  *
- * **Y la versión que se pasa se valida** (Parte 2a, §3.3, 2026-10-03; tarea 5a): publicada, de una receta viva y de la organización del lote
- * o compartida (`exigeRecetaParaAbrir`). Sin versión sigue abriendo «Sin receta»: la receta obligatoria es de la tarea 5b. La regla vive AQUÍ,
- * en lo que abre un proceso a pedido de alguien, y no en `abrirProcesoEnTx`: la división (R6) y la devolución a secado (R7) copian el
+ * **Y no se abre sin receta** (Parte 2a, §5.1, 2026-10-03): `sin_receta`; y la versión tiene que estar publicada, su
+ * receta viva y ser de la organización del lote o compartida (`exigeRecetaParaAbrir`). La regla vive AQUÍ, en lo que abre
+ * un proceso a pedido de alguien, y no en `abrirProcesoEnTx`: la división (R6) y la devolución a secado (R7) copian el
  * proceso vigente tal cual, y un proceso viejo sin receta se sigue pudiendo dividir y devolver.
+ *
+ * **O con una Libre** (Parte 2a, §5.2, tarea 10): `libre` define una receta pequeña al abrir (los pasos planeados, y el motivo si
+ * coinciden con una receta publicada), y esta función la crea DENTRO de la transacción, con el linaje bloqueado y después de
+ * comprobar que no hay otro proceso abierto, y abre el proceso con ella (`crearRecetaLibreEnTx`). No exige la autoría de recetas
+ * (V13): basta gestionar el lote. Excluyente con `processRecipeVersionId`. Y una Libre ya hecha NO se elige por su id
+ * (`receta_libre_no_se_elige`): se define al abrir, para el proceso que la usa.
  */
 export async function abrirProceso(userAccountId: string, input: AbrirProcesoInput) {
   const lote = await loteGestionable(userAccountId, input.lotId);
@@ -230,9 +285,16 @@ export async function abrirProceso(userAccountId: string, input: AbrirProcesoInp
   // El CHECK de la base la rechaza igual; aquí sale con una frase legible.
   if (input.intent.trim().length === 0) throw new LotProcessError("intent_required");
 
-  // Parte 2a, §3.3 (5a): la versión que se pasa se valida DENTRO de la transacción, con su fila bloqueada (`exigeRecetaParaAbrir`).
-  // Sin versión sigue abriendo «Sin receta»: la receta obligatoria (`sin_receta`) es de la 5b.
-  const recetaVersionId = input.processRecipeVersionId?.trim() || null;
+  // Parte 2a, §5.1 y §5.2: se abre con UNA receta publicada, o con una Libre que se define aquí; sin ninguna no se abre. Va donde iba
+  // la comprobación de la receta, antes del grado y de la cereza: es un dato que falta, como la intención. Las dos a la vez son una
+  // contradicción (`libre_con_receta`), no una opción: no se elige en silencio la una ni la otra. Una Libre sin pasos no es una
+  // receta: «se define y se ejecuta», y definirla es escribir sus pasos. Lo demás de la receta —que exista, publicada, viva y de
+  // esta organización— se mira DENTRO de la transacción, con la fila de la versión bloqueada (`exigeRecetaParaAbrir`).
+  const libre = input.libre ?? null;
+  const recetaVersionId = input.processRecipeVersionId?.trim() ?? "";
+  if (libre && recetaVersionId) throw new RecipeError("libre_con_receta");
+  if (libre && libre.pasos.length === 0) throw new RecipeError("libre_sin_pasos");
+  if (!libre && !recetaVersionId) throw new LotProcessError("sin_receta");
 
   // Se comprueban SIEMPRE, no «si vienen»: son obligatorios, y una cadena vacía
   // que llegara de un formulario mal armado tiene que salir con una frase, no
@@ -241,17 +303,39 @@ export async function abrirProceso(userAccountId: string, input: AbrirProcesoInp
   if (!input.cherryStateValueId?.trim()) throw new LotProcessError("cherry_state_required");
   await exigeDelCatalogo(input.processGradeValueId, CATALOGO_GRADO_PROCESO, "process_grade");
   await exigeDelCatalogo(input.cherryStateValueId, CATALOGO_ESTADO_CEREZA, "cherry_state");
+  // §5.2: los pasos de la Libre se validan ANTES de abrir la transacción, como las operaciones de `lib/recetas/pasos.ts`: el tipo de
+  // cada uno, los ejes que le tocan, los números posibles y los valores de SU catálogo. Un paso malo no deja nada escrito.
+  const planeados = libre ? await validarPasosPlaneados(libre.pasos) : null;
 
   // R2 (Parte 1, 2026-10-01): la comprobación de «otro proceso abierto» ya no se hace aquí, con el cliente
   // global y fuera de la transacción: la hace `abrirProcesoEnTx` dentro, con el linaje bloqueado.
   try {
     return await prisma.$transaction(async (tx) => {
       await bloquearLinaje(tx, input.lotId);
-      // Parte 2a, §3.3: la versión se bloquea DESPUÉS del linaje —el linaje siempre primero, el orden de R2—.
-      if (recetaVersionId) await exigeRecetaParaAbrir(tx, recetaVersionId, lote.organizationId);
+      let versionDelProceso = recetaVersionId;
+      if (libre && planeados) {
+        // §5.2: ANTES de crear la receta, la misma pregunta que `abrirProcesoEnTx` repite después. Un doble envío del formulario es el
+        // choque más probable, y sin esto el segundo llegaría a crear una receta con el nombre de la primera y saldría
+        // `libre_repetida` en vez de la verdad: ya hay un proceso abierto. Además, un lote de miel, dividido o en bodega se rechaza
+        // antes de escribir nada.
+        await exigeSinOtroProcesoAbierto(tx, input.lotId);
+        const creada = await crearRecetaLibreEnTx(tx, userAccountId, {
+          organizationId: lote.organizationId,
+          lotCode: lote.lotCode,
+          classification: lote.classification,
+          startedAt: input.startedAt,
+          intencion: input.intent.trim(),
+          planeados,
+          motivoDeLibre: libre.motivoDeLibre ?? null,
+        });
+        versionDelProceso = creada.recipeVersionId;
+      } else {
+        // Parte 2a, §3.3: la versión se bloquea DESPUÉS del linaje —el linaje siempre primero, el orden de R2—.
+        await exigeRecetaParaAbrir(tx, recetaVersionId, lote.organizationId);
+      }
       return abrirProcesoEnTx(tx, userAccountId, {
         lotId: input.lotId,
-        processRecipeVersionId: recetaVersionId,
+        processRecipeVersionId: versionDelProceso,
         intent: input.intent.trim(),
         processGradeValueId: input.processGradeValueId,
         cherryStateValueId: input.cherryStateValueId,
@@ -263,11 +347,11 @@ export async function abrirProceso(userAccountId: string, input: AbrirProcesoInp
       });
     }, TRANSACCION_DEL_LINAJE);
   } catch (error) {
-    // El índice único parcial es la red: si algo se colara entre el bloqueo y la escritura, sale con
-    // nombre y no como un error de restricción ilegible.
-    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
-      throw new LotProcessError("process_already_open");
-    }
+    // El índice único parcial es la red: si algo se colara entre el bloqueo y la escritura, sale con nombre y no como un error de
+    // restricción ilegible. Parte 2a, tarea 10: ya NO todo `P2002` es «ya hay un proceso abierto» —el nombre de una receta Libre
+    // repetido también es un `P2002`—: se decide por el índice que chocó.
+    const traducido = traducirP2002DeApertura(error);
+    if (traducido) throw traducido;
     throw error;
   }
 }
@@ -369,21 +453,67 @@ export async function cambiarIntencion(
 
 export interface RegistrarIntervencionInput {
   lotProcessId: string;
-  /** De uno de los catálogos de `CATALOGOS_DE_INTERVENCION`. */
-  catalogValueId: string;
+  /**
+   * El «cómo» del manejo, de uno de los catálogos de `CATALOGOS_DE_INTERVENCION`: con qué medio se lavó, qué cepa se
+   * inoculó, qué condición de oxígeno. **Opcional desde la Parte 2a cuando hay tipo de paso o paso** (decisión de
+   * Daniel, 2026-10-03: el acto es el tipo de paso). Sin ninguno de los dos es lo único que dice qué se hizo. Si es un
+   * alias, se guarda su canónico (Ruling I7).
+   */
+  catalogValueId?: string | null;
+  /**
+   * El ACTO —despulpado, desmucilaginado, lavado, flotación…—: un valor del catálogo `tipo_paso` que una intervención
+   * cumpla (`TIPOS_POR_REGISTRO.lotProcessIntervention`, diseño §4.1). Con `recipeStepId` no hace falta: el tipo se toma
+   * del paso (§4.2).
+   */
+  stepTypeValueId?: string | null;
+  /** El paso de la receta del proceso que esta intervención cumple (§4.2). */
+  recipeStepId?: string | null;
+  /**
+   * Por qué este manejo se sale de la receta. Hace falta sólo sin paso y bajo una receta con pasos (§4.4,
+   * `desviacion_sin_motivo`); una desviación no bloquea, queda marcada.
+   */
+  motivoDesviacion?: string | null;
   occurredAt: Date;
   operatorPersonId?: string | null;
   notes?: string | null;
+  /**
+   * Las lecturas que motivaron este manejo (Parte 2a, tarea 11, §5.3), opcionales: la lectura VIGENTE de cada cadena del lote donde
+   * vive el proceso o de un descendiente suyo, tomadas desde que el proceso empezó. Se marcan en la misma transacción
+   * (`lib/recetas/lecturasDeCierre.ts`); una que no cumpla rechaza la intervención entera.
+   */
+  lecturasDeCierre?: readonly string[];
 }
 
 /**
- * Registra un manejo que no es una fermentación ni un secado: flotado,
- * despulpado, reposo, mover a sombra.
+ * Registra un manejo del proceso que no es una fermentación ni un secado: despulpado, desmucilaginado, lavado,
+ * flotación, sanitización, inoculación o adición (diseño 2a §4.1), o un cambio del vocabulario de manejos —atmósfera,
+ * choque térmico, trasiego—.
  *
- * **El valor tiene que pertenecer al catálogo de intervenciones**, no a
- * cualquiera. Sin esa comprobación se podría colgar aquí un valor de
- * `medio_lavado` o de cultivar y la lista quedaría contaminada, con una FK
- * perfectamente válida diciendo que todo está bien.
+ * **El acto es el tipo de paso** (Daniel, 2026-10-03). Hasta la 2a una intervención exigía un valor de catálogo, y esos
+ * catálogos son ejes —oxígeno, medio, cereza flotada—, no actos: el despulpado y el lavado no se podían registrar. Desde
+ * la 2a lleva `stepTypeValueId` y, con él, el valor de catálogo es opcional y sigue diciendo el «cómo». Sin paso, tipo
+ * ni valor no se sabría qué se hizo (`intervencion_sin_acto`; la base lo exige con
+ * `lot_process_intervention_catalogo_o_tipo`).
+ *
+ * **El valor, si viene, tiene que ser del catálogo de intervenciones**, no de cualquiera. Sin esa comprobación se podría
+ * colgar aquí un valor de `grado_proceso` o de cultivar y la lista quedaría contaminada, con una FK perfectamente válida
+ * diciendo que todo está bien. **Un alias se guarda como su canónico** (`aliasOfId ?? id`; Ruling I7, 2026-10-04): es el
+ * mismo valor escrito de otra forma, y `opcionesParaProceso` ya no lo ofrece.
+ *
+ * **Decide dentro de la transacción, con el linaje bloqueado** (registro de la 2a, 2026-10-03). Antes leía «cerrado»
+ * fuera de la transacción y sin bloqueo: un cierre o una división concurrentes podían colar la intervención en un proceso
+ * ya cerrado, y con el paso de la receta sería además el paso de un proceso que ya no es el vigente. Como
+ * `cerrarProceso`: el linaje primero, y lo que sigue se decide con él tomado. Lo de fuera es una salida temprana con
+ * frase, no la decisión.
+ *
+ * **El paso lo juzga `exigePasoCoherente`** (§4.2 y §4.4, tarea 7), el guardián único: el paso es de la versión de este
+ * proceso, su tipo es uno que una intervención cumple, el tipo se toma del paso, y sin paso bajo una receta con pasos es
+ * una desviación con motivo. Se guarda lo que el guardián DEVUELVE, no lo que se pidió.
+ *
+ * **El acceso al lote se pide antes de cualquier comprobación de la receta, del paso o del vocabulario** (Ruling INV): lo
+ * único que se lee antes es el proceso y su lote, para saber de cuál es y si existen (`process_not_found`, `lot_not_found`),
+ * y ninguno de esos dos rechazos cuenta nada de la receta. El guardián recibe sólo la transacción y no autoriza, así que
+ * quien no puede gestionar el lote recibe el rechazo de acceso y nunca uno que le cuente qué hay en la receta del proceso.
  */
 export async function registrarIntervencion(userAccountId: string, input: RegistrarIntervencionInput) {
   const proceso = await prisma.lotProcess.findUnique({ where: { id: input.lotProcessId } });
@@ -392,25 +522,70 @@ export async function registrarIntervencion(userAccountId: string, input: Regist
   await exigirPersonaPermitida(userAccountId, input.operatorPersonId, [{ projectId: lote.projectId, locationId: lote.locationId }]);
   if (proceso.endedAt !== null) throw new LotProcessError("process_already_closed");
 
-  const valor = await prisma.variableCatalogValue.findUnique({
-    where: { id: input.catalogValueId },
-    include: { catalog: true },
-  });
-  if (!valor) throw new LotProcessError("catalog_value_not_found");
-  if (!CATALOGOS_DE_INTERVENCION.includes(valor.catalog.key)) {
-    throw new LotProcessError("catalog_value_wrong_catalog");
+  // Una cadena en blanco es «no viene»: la acción manda `""` con el desplegable sin elegir.
+  const valorPedido = input.catalogValueId?.trim() || null;
+  const stepTypeValueId = input.stepTypeValueId?.trim() || null;
+  const recipeStepId = input.recipeStepId?.trim() || null;
+  const motivoDesviacion = input.motivoDesviacion?.trim() || null;
+  // Con paso, el tipo sale del paso. Sin paso ni tipo, el valor de catálogo es lo único que dice qué se hizo.
+  if (valorPedido === null && stepTypeValueId === null && recipeStepId === null) {
+    throw new LotProcessError("intervencion_sin_acto");
   }
 
+  const valor =
+    valorPedido === null
+      ? null
+      : await prisma.variableCatalogValue.findUnique({ where: { id: valorPedido }, include: { catalog: true } });
+  if (valorPedido !== null) {
+    if (!valor) throw new LotProcessError("catalog_value_not_found");
+    if (!CATALOGOS_DE_INTERVENCION.includes(valor.catalog.key)) {
+      throw new LotProcessError("catalog_value_wrong_catalog");
+    }
+  }
+  // Ruling I7 (cruce del 2026-10-04): un alias es el mismo valor escrito de otra forma y lo que se guarda es el CANÓNICO, como
+  // hacen `fieldSessions.ts` y `intervenciones.ts` con los tipos de evento. Un alias apunta directo a su canónico, nunca a
+  // otro alias, y nunca a otro catálogo, así que el canónico es del mismo catálogo que ya se comprobó arriba.
+  const catalogValueId = valor === null ? null : (valor.aliasOfId ?? valor.id);
+
   return prisma.$transaction(async (tx) => {
+    await bloquearLinaje(tx, proceso.lotId);
+    const vigente = await tx.lotProcess.findUniqueOrThrow({ where: { id: proceso.id } });
+    if (vigente.endedAt !== null) throw new LotProcessError("process_already_closed");
+    const recetaTienePasos =
+      vigente.processRecipeVersionId !== null &&
+      (await tx.processRecipeStep.count({ where: { recipeVersionId: vigente.processRecipeVersionId } })) > 0;
+    const paso = await exigePasoCoherente(tx, {
+      registro: "lotProcessIntervention",
+      recipeVersionIdDelProceso: vigente.processRecipeVersionId,
+      recetaTienePasos,
+      recipeStepId,
+      stepTypeValueId,
+      motivoDesviacion,
+    });
+
     const intervencion = await tx.lotProcessIntervention.create({
       data: {
-        lotProcessId: input.lotProcessId,
-        catalogValueId: input.catalogValueId,
+        lotProcessId: vigente.id,
+        catalogValueId,
+        stepTypeValueId: paso.stepTypeValueId,
+        recipeStepId: paso.recipeStepId,
+        motivoDesviacion: paso.motivoDesviacion,
         occurredAt: input.occurredAt,
         operatorPersonId: input.operatorPersonId ?? null,
         notes: input.notes?.trim() || null,
         createdBy: userAccountId,
       },
+    });
+
+    // Parte 2a, tarea 11 (§5.3): las lecturas que motivaron el manejo, en la MISMA transacción y con el linaje ya bloqueado.
+    // `vigente` es el proceso releído DESPUÉS de bloquear: su lote y su inicio son los que deciden qué lecturas son suyas.
+    await marcarLecturasDeCierre(tx, {
+      registro: "lotProcessIntervention",
+      registroId: intervencion.id,
+      measurementIds: input.lecturasDeCierre ?? [],
+      marcadoPor: userAccountId,
+      loteDelProceso: vigente.lotId,
+      desde: vigente.startedAt,
     });
 
     await recordAuditEvent(
@@ -426,7 +601,7 @@ export async function registrarIntervencion(userAccountId: string, input: Regist
     );
 
     return intervencion;
-  });
+  }, TRANSACCION_DEL_LINAJE);
 }
 
 export interface CerrarProcesoInput {
@@ -777,7 +952,9 @@ export async function opcionesParaProceso(userAccountId: string, lotId: string) 
       : null;
   const [valores, mediciones] = await Promise.all([
     prisma.variableCatalogValue.findMany({
-      where: { catalog: { key: { in: [...CATALOGOS_DE_INTERVENCION] } } },
+      // Ruling I7 (2026-10-04): sólo los CANÓNICOS. Un alias es el mismo valor escrito de otra forma y apunta a uno de ellos
+      // (`aliasOfId`); ofrecerlo duplicaría la opción, como evitan los demás desplegables de la casa (`aliasOfId: null`).
+      where: { aliasOfId: null, catalog: { key: { in: [...CATALOGOS_DE_INTERVENCION] } } },
       include: { catalog: true },
       orderBy: [{ catalog: { key: "asc" } }, { displayOrder: "asc" }, { value: "asc" }],
     }),
@@ -798,7 +975,7 @@ export async function opcionesParaProceso(userAccountId: string, lotId: string) 
     ),
   ]);
 
-  const [grados, estados, motivos] = await Promise.all([
+  const [grados, estados, motivos, tiposDeIntervencion] = await Promise.all([
     prisma.variableCatalogValue.findMany({
       where: { catalog: { key: CATALOGO_GRADO_PROCESO } },
       orderBy: [{ displayOrder: "asc" }, { value: "asc" }],
@@ -812,13 +989,31 @@ export async function opcionesParaProceso(userAccountId: string, lotId: string) 
       where: { catalog: { key: CATALOGO_MOTIVO_DEVOLUCION } },
       orderBy: [{ displayOrder: "asc" }, { value: "asc" }],
     }),
+    // Parte 2a, tarea 8: los tipos de paso que una intervención puede cumplir (diseño §4.1). El orden lo pone
+    // `TIPOS_POR_REGISTRO`, no la base.
+    prisma.variableCatalogValue.findMany({
+      where: { catalog: { key: "tipo_paso" }, value: { in: [...TIPOS_POR_REGISTRO.lotProcessIntervention] } },
+      select: { id: true, value: true },
+    }),
   ]);
+  const idDelTipo = new Map(tiposDeIntervencion.map((v) => [v.value, v.id]));
 
   return {
     grados: grados.map((v) => ({ id: v.id, label: v.value })),
     estadosDeCereza: estados.map((v) => ({ id: v.id, label: v.value })),
     motivosDeDevolucion: motivos.map((v) => ({ id: v.id, label: v.value })),
     intervenciones: valores.map((v) => ({ id: v.id, label: `${v.catalog.name} · ${v.value}` })),
+    /**
+     * Parte 2a, tarea 8: los tipos de paso que una intervención cumple (`TIPOS_POR_REGISTRO.lotProcessIntervention`, en
+     * su orden), con el id de su valor de `tipo_paso`; el rótulo lo pone la pantalla con `Traceability.tipoPaso_<tipo>`.
+     * **Van APARTE de `intervenciones`, a propósito**: el formulario de hoy (`IntervencionForm`) manda cada opción de esa
+     * lista como `catalogValueId`, y un tipo de paso ahí saldría `catalog_value_wrong_catalog`. Un tipo que no esté
+     * sembrado no se ofrece.
+     */
+    tiposDePasoDeIntervencion: TIPOS_POR_REGISTRO.lotProcessIntervention.flatMap((tipo) => {
+      const id = idDelTipo.get(tipo);
+      return id === undefined ? [] : [{ id, tipo }];
+    }),
     // El código del lote va en la etiqueta cuando la medición NO es de este lote: ofrecer una
     // humedad de otro lote sin decir de cuál es pedirle al operario que adivine (ADR-080: un id
     // no significa nada, un código sí).

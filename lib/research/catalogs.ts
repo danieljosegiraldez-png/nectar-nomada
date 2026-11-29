@@ -345,6 +345,14 @@ export const VARIABLE_CATALOGS: readonly VariableCatalogDef[] = [
         definition:
           "Reuso de mosto de una fermentación previa. De qué lote vino se registra vía Medio de lavado (mosto_de_otro_lote) cuando ese mosto también se usa como medio; si además hubo inoculación con él, ambos ejes se marcan.",
       },
+      // Parte 2a (2026-10-04, registro I7): los otros nombres que el paquete «farm-to-green v2» da a `doble_mosto`
+      // (`processing_methods.json`, M02 «Backslopping / mossto» y su grupo S9). Alias DENTRO del mismo catálogo, que es lo
+      // único que la semilla admite: un alias no cruza catálogos. Al FINAL, para no mover el orden de los tres de siempre.
+      // Sin definición propia: es el mismo valor escrito de otra forma, y la del canónico es la que vale.
+      { value: "mosto", aliasOf: "doble_mosto" },
+      { value: "mossto", aliasOf: "doble_mosto" },
+      { value: "lixiviado", aliasOf: "doble_mosto" },
+      { value: "previous-batch starter", aliasOf: "doble_mosto" },
     ],
   },
   {
@@ -789,7 +797,7 @@ export const VARIABLE_CATALOGS: readonly VariableCatalogDef[] = [
       {
         value: "reception",
         definition:
-          "Recepción de la cereza: masa, °Brix, mezcla de madurez, flotadores y temperatura al llegar (paquete, R6 §7.2). Ningún registro del proceso la cumple.",
+          "Recepción de la cereza: masa, °Brix, mezcla de madurez, flotadores y temperatura al llegar (paquete, R6 §7.2). Ningún registro del proceso la cumple. De todo eso la receta sólo compara el Brix: cada recepción de la que viene el lote contra el Mínimo y el Máximo de la meta de Brix inicial de este paso. La masa, la mezcla de madurez, los flotadores y la temperatura no se comparan con nada.",
       },
       {
         value: "sorting_flotation",
