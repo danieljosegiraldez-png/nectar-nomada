@@ -82,6 +82,12 @@ de que los acentos se leen. Lo literal de cada una, con su procedencia, en
 
 ## 2. Lo que se entregó — más nuevo primero
 
+### 2026-11-29 · Parte 2a completa: la receta con pasos gobierna el proceso (#715, #759)
+
+**Dos PR.** #715 (2026-10-12): esquema, vocabulario, autoría y editor. **#759** (2026-11-29, 96 archivos, sin migraciones): abrir un proceso exige receta; el **guardián de pasos** (`lib/recetas/guardian.ts`, §4.2 y §4.4) bloquea `paso_de_otra_receta` y `paso_no_corresponde` y sin paso exige motivo; el avance (§4.3); las lecturas por paso en la cola, el tablero y `compareRunToTargets`; la **receta Libre** al abrir (§5.2) y su parecido; las lecturas de cierre por las cuatro puertas y **convertir** la Libre en receta; los avisos de recepción (§4.5); y las pantallas operativas.
+**Auditado antes de fusionar:** AUD-1 (ocho hallazgos y la Parte E) y una segunda tanda de calidad de pruebas —nueve mutaciones que sobrevivían y dos guardias que faltaban—, cada una con su flip por nombre. Fusionado con merge commit (`7a49db39`) bajo el turno; el árbol de `main` quedó idéntico al head medido (`2af406f8`).
+**Lo que enseñó:** el único conflicto con `main` fue `docs/arquitectura/inventario-de-acceso.md`, y se resolvió **midiendo la unión** (662 operaciones en 180 archivos, 0 cambios de clase) en vez de sumar las dos prosas. El carril hermético murió con 134 en su propio `typecheck` por el montón de Node; con `--max-old-space-size=4096` pasó (289 archivos). Y Auto-fix no se puede encender desde una sesión en worktree: la app no casa el repositorio con la carpeta.
+
 ### 2026-10-11 · Por cookie, una foto de campo ya no queda a nombre de un aparato revocado o inexistente (#718)
 
 `field-media?paso=finalizar` guardaba en `FieldEvent.deviceId` el aparato del cuerpo sin consultarlo. Medido por el `POST` real: uno **revocado** daba 200 y quedaba como autor, y uno **inexistente** reventaba contra `field_event_device_id_fkey` como 500. Hoy `finalizeFieldMedia` lo valida como `pushFieldEvents` (403 `device_revoked` / `device_not_found`, sin `FieldEvent` ni `Asset`), y una prueba compara las dos rutas —estado, error y filas escritas— para cuatro aparatos. Ningún cliente llamaba a field-media por cookie: sólo lo alcanzaba una petición fabricada. Vercel `success`; la ruta no se probó en producción.
@@ -178,12 +184,14 @@ esta entrada pedía ya la tomaste: recepción y selección dicen `sin_registro`,
 instrumentos, así que **la capacidad nunca quedó ejercida con unidades reales** — el bloque
 salía «0 de 0». Verde no es lo mismo que probado.
 
-#### Recetas: TRES planes sin construir, y una cifra sin medir (rescatado de #626, medido el 2026-10-05)
+#### Recetas: la 2a está en `main`; la 2b sin construir; la 2c con su PR 1 (medido el 2026-12-07)
 
-La rama `recetas-parte-2a` lleva **tres** diseños —2a la receta con pasos, 2b lo que vigila, y **2c
-equipos y capacidades**, que la entrada archivada no nombraba— y ninguno se ha construido; esperan tu
-visto bueno. Y sigue sin medir `TRANSACCION_DEL_LINAJE` = `{ timeout: 60_000, maxWait: 10_000 }`, en
-**6** archivos de `lib/`, sin contrastar con Neon ni con el máximo de Vercel.
+De los **tres** diseños de `docs/superpowers/specs/` —2a la receta con pasos, 2b lo que vigila, 2c equipos y
+capacidades—, la **2a está construida y fusionada** (#715, #759: §2). La **2b** no tiene PR, ni fusionado ni
+abierto, y su diseño sigue «pendiente de su lectura». De la **2c** está en `main` su PR 1 (#717: tanques,
+bandejas y retirar un equipo); el resto del diseño no tiene PR. Y sigue sin medir `TRANSACCION_DEL_LINAJE` =
+`{ timeout: 60_000, maxWait: 10_000 }`, hoy en **7** archivos de `lib/` (eran 6; el séptimo es
+`lib/recetas/convertir.ts`), sin contrastar con Neon ni con el máximo de Vercel.
 
 #### Recolectores: darles su perfil (de Daniel)
 
