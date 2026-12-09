@@ -125,15 +125,6 @@ El #674 trae el informe con los detalles de la inspección dentro, su fecha y la
 **#676 es la entrega local de Codex** —muestra, tueste y cata—, medida contra el `main` de ese día. Su carril con base salió en rojo por una razón que no era de forma: `roastSessionId` en `SensoryLinkageEntry` chocaba con la lista blanca de ADR-043, el límite de la evaluación a ciegas. Tu decisión fue **ensanchar la lista con su razón escrita dentro del guardia**, dejando intactas las dos aserciones que cazan una fuga real, y corregir el doc de la función, que prometía no devolver nunca el mapping — una promesa que ya era falsa.
 **Y corrigió una regla de `~/.claude/CLAUDE.md`:** tras un *squash* `ahead_by` **no discrimina** — cuatro PR fusionados dieron 7, 3, 5 y 6 y uno sin fusionar dio 2, o sea el veredicto invertido. Lo que lo dice es el **contenido**.
 
-### 2026-10-06 · Kiva Estate tiene su geografía y sus dos fincas, y Luis, Kenis y Chris sus permisos (#668, #670)
-
-Producción, **sin ningún borrado**, cada cifra releída por una lectura independiente. `Panamá → Coclé → Penonomé → Toabre → {Finca 1, Finca 2}` (provincias 2→3, localidades 4→6): el `site` que se llamaba como su organización es **Finca 1** y **Finca 2** se creó con `crearFinca` (`151f91e2…`). Bob y Robert Huerbsch eran la misma persona y quedaron unidos (Huerbsch 4→3, personas 19→18, las 14 asignaciones intactas); Chris, el 5-10. Luis: Farm Manager en las dos fincas. Kenis: sus dos apiarios — el guion pedía `Apiario Finca Rosina` y `Apiario Las Nubes`, nombres a los que los llevaría un renombrado **que nunca se aplicó**; hoy son `Apiario 1/2 — Finca Rosina` (#668). A Chris se le retiró su Platform Admin **global** con `revokeRole` (la fila queda `revoked`); conserva Café, Apiario y Cerro Azul.
-
-**Lo que enseñó:** un `tsc` en un worktree sin `node_modules` sale 0 sin comprobar nada; y las filas «repetidas» de Chris eran **tres ámbitos distintos** —mi `join` imprimía `(plataforma)` donde el proyecto no resolvía—: casi retiro justo las que describían lo que Daniel quería.
-
-**Queda tuyo:** aprobar el diseño del #672 y su ADR **(hecho: ADR-198, ver arriba)**; **`Las Nubes` tenía `organization_id` nulo en producción (resuelto el 2026-10-09, ver arriba)**, y siete guiones de datos llevan `Lote N` donde un renombrado dirá `Parcela N`, tres de ellos **crean una parcela nueva en vez de abortar**.
-
-
 ## 3. Bloqueado, y en qué
 
 > **Auditado bloque por bloque el 2026-10-04:** once afirmaciones ciertas (listadas con su control en
@@ -192,6 +183,15 @@ abierto, y su diseño sigue «pendiente de su lectura». De la **2c** está en `
 bandejas y retirar un equipo); el resto del diseño no tiene PR. Y sigue sin medir `TRANSACCION_DEL_LINAJE` =
 `{ timeout: 60_000, maxWait: 10_000 }`, hoy en **7** archivos de `lib/` (eran 6; el séptimo es
 `lib/recetas/convertir.ts`), sin contrastar con Neon ni con el máximo de Vercel.
+
+#### Guiones de datos que todavía dicen «Lote N» (rescatado de la entrada de Kiva Estate, medido el 2026-12-09)
+
+La entrada archivada del 2026-10-06 decía que siete guiones de datos llevan `Lote N` donde el renombrado dirá
+`Parcela N`, y que tres crean una parcela nueva en vez de abortar. Hoy: **10** archivos de `scripts/` nombran
+`Lote <n>` —uno es el propio renombrado, `parcelas-no-se-llaman-lotes.ts` (`npm run data:parcelas-no-son-lotes`,
+seco por defecto)— y **0** dicen `Parcela <n>`; tres tienen un `create` de ubicación (`import-cafelino-pe.ts`,
+`p1-lote-7.ts`, `p1-siembra-2022.ts`). Si el renombrado ya corrió en producción no se midió desde aquí. **Queda
+tuyo:** si esos guiones son históricos y no se vuelven a correr, o hay que alinearlos antes.
 
 #### Recolectores: darles su perfil (de Daniel)
 
