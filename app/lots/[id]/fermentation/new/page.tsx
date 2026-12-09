@@ -6,6 +6,7 @@ import { getLotSummary, TraceabilityAccessError } from "../../../../../lib/trace
 import { coberturaDelLote, puedeAbrirProceso, puedeEmpezarCorrida, LotProcessError } from "../../../../../lib/traceability/lotProcess";
 import { recipientesParaFermentar } from "../../../../../lib/equipos/equipos";
 import { FermentationForm } from "../../../../components/traceability/FermentationForm";
+import { pasosParaElegir, type PasosParaElegir } from "../../../../../lib/recetas/paraLasPantallas";
 
 export const dynamic = "force-dynamic";
 
@@ -37,12 +38,16 @@ export default async function NewFermentationPage({ params }: { params: Promise<
   // dividido, con otra corrida abierta o sobre la cereza ya consumida.
   let aviso: string | null = null;
   let recetaDelProceso: string | null = null;
+  // Parte 2a, tarea 13 (§4.2–§4.4): los pasos de la receta que una fermentación puede cumplir, para que el formulario ofrezca el que sigue. Sólo se leen
+  // donde se va a ofrecer el formulario: con `puedeEmpezarCorrida` afirmativo.
+  let pasos: PasosParaElegir | null = null;
   try {
     const empezar = await puedeEmpezarCorrida(user.userAccountId, lot.id);
     if (empezar.puede) {
       const cobertura = await coberturaDelLote(user.userAccountId, lot.id);
       // Un vigente `oculto` vive en un lote que quien mira no puede ver: su receta no se enseña (revisión final, ronda de arreglo 1).
       recetaDelProceso = cobertura.vigente?.oculto ? t("processRecipeHidden") : (cobertura.vigente?.recetaConVersion ?? null);
+      pasos = await pasosParaElegir(user.userAccountId, lot.id, "fermentationRun");
     } else if (empezar.motivo === "sin_proceso_abierto") {
       const puede = await puedeAbrirProceso(user.userAccountId, lot.id);
       aviso = puede.puede ? t("startRunNeedsOpenProcess") : t(`processCannotOpen_${puede.motivo}`);
@@ -69,7 +74,7 @@ export default async function NewFermentationPage({ params }: { params: Promise<
           <Link href={`/lots/${id}/process`}>{aviso}</Link>
         </p>
       ) : (
-        <FermentationForm lotId={lot.id} recetaDelProceso={recetaDelProceso} recipientes={recipientes} />
+        <FermentationForm lotId={lot.id} recetaDelProceso={recetaDelProceso} recipientes={recipientes} pasos={pasos} />
       )}
     </div>
   );

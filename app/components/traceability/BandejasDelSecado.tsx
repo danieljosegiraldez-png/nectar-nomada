@@ -6,6 +6,7 @@ import { bajarBandejaAction, cargarBandejaAction, moverBandejaAction } from "../
 import { BotonDeEnvio } from "../BotonDeEnvio";
 import { CampoNumerico } from "../CampoNumerico";
 import type { BandejaEnCorrida, PosicionParaMover } from "../../../lib/traceability/bandejasDelSecado";
+import { LecturasDeCierre } from "./LecturasDeCierre";
 import { claveDeErrorDeSecado, DESENLACES_DEL_SECADO } from "../../beneficio/bandejas/errorDeSecado";
 
 type Fila = Omit<BandejaEnCorrida, "desde" | "hasta"> & { desde: string; hasta: string | null };
@@ -20,9 +21,11 @@ type Props = {
   tiposDeSalida: { valor: string; etiqueta: string }[];
   /** Paso 3b: las posiciones a las que se puede mover cada bandeja CARGADA (ya filtradas a las que esta cuenta ve). */
   posicionesPorBandeja: Record<string, PosicionParaMover[]>;
+  /** Las lecturas que se pueden marcar como las que motivaron el cierre, con su etiqueta ya hecha (Parte 2a, tarea 13, §5.3): la última bandeja cierra el secado. */
+  lecturasDeCierre: { id: string; etiqueta: string }[];
 };
 
-export function BandejasDelSecado({ lotId, dryingRunId, filas, disponibles, puedeRegistrar, tiposDeSalida, posicionesPorBandeja }: Props) {
+export function BandejasDelSecado({ lotId, dryingRunId, filas, disponibles, puedeRegistrar, tiposDeSalida, posicionesPorBandeja, lecturasDeCierre }: Props) {
   const t = useTranslations("BandejasDelSecado");
   const [cargar, accionCargar] = useActionState(cargarBandejaAction, {});
   const [bajar, accionBajar] = useActionState(bajarBandejaAction, {});
@@ -79,6 +82,7 @@ export function BandejasDelSecado({ lotId, dryingRunId, filas, disponibles, pued
             <p id="salida-secado-ayuda" className="nn-muted">{t("tipoSalidaAyuda")}</p>
             <label>{t("cantidad")}<CampoNumerico name="quantity" inputMode="decimal" step="any" min={0} /></label>
             <label>{t("unidad")}<input name="unit" type="text" /></label>
+            <LecturasDeCierre idBase={`bandeja-${f.id}`} lecturas={lecturasDeCierre} ayuda="cierre" />
             <BotonDeEnvio className="nn-button">{t("bajarYCerrar")}</BotonDeEnvio>
           </form>)}
         {/* Fix round 1 (Tarea 3, hallazgo 3): un equipo fijo no tiene destino

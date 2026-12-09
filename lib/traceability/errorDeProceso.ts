@@ -42,15 +42,34 @@ export const CODIGOS_DE_PROCESO_TRADUCIDOS = [
   "moisture_above_target",
   "no_closing_moisture",
   "process_already_closed",
+  // Parte 2a, tarea 13 (adjudicación I13): los tres campos obligatorios al abrir un proceso. El formulario los marca `required`, así que sólo llegan con un
+  // envío fabricado; sin su texto salían por el genérico, con el código crudo. `abrirProceso` los lanza uno tras otro (intención, grado, estado de la cereza).
+  "intent_required",
+  "process_grade_required",
+  "cherry_state_required",
   // Parte 2a, tarea 5a (2026-10-03): lo que se exige de la versión que se pasa a `abrirProceso` (diseño 2a, §3.3). Los lanza sólo
   // `abrirProceso`, y llegan a la pantalla por `abrirProcesoAction` → `friendlyError` → `claveDeErrorDeProceso`. (`sin_receta`, la
   // obligatoriedad, lo añade la 5b delante de éstos.)
+  // Parte 2a, tarea 5b (2026-10-03): la receta obligatoria (diseño 2a, §5.1). Lo lanza sólo `abrirProceso`.
+  "sin_receta",
   "version_no_publicada",
   "receta_de_otra_organizacion",
   // Los dos que `abrirProceso` ya lanzaba desde la Parte 1 y salían crudos por el mensaje genérico (ronda de arreglo del
   // 2026-10-04, C14): una receta archivada ENTRE cargar la pantalla y enviarla es un caso real, no sólo un formulario fabricado.
   "recipe_archived",
   "recipe_version_not_found",
+  // Parte 2a, tarea 7 (2026-10-03): el guardián de pasos (`lib/recetas/guardian.ts`, diseño §4.2 y §4.4).
+  "paso_de_otra_receta",
+  "paso_no_corresponde",
+  "desviacion_sin_motivo",
+  // Parte 2a, tarea 8: una intervención del proceso sin paso, sin tipo de paso y sin valor de catálogo no dice qué se hizo
+  // (decisión de Daniel, 2026-10-03: el acto es el tipo de paso). La base lo exige igual (`lot_process_intervention_catalogo_o_tipo`).
+  "intervencion_sin_acto",
+  // Parte 2a, tarea 10 (2026-10-04): una Libre se define al abrir, no se elige por su id (diseño §5.2). Lo lanza `abrirProceso`.
+  "receta_libre_no_se_elige",
+  // Parte 2a, tarea 11 (2026-10-03/04): las lecturas de cierre (`lib/recetas/lecturasDeCierre.ts`, diseño §5.3).
+  "lectura_de_cierre_ajena",
+  "lectura_reemplazada",
 ] as const;
 
 export type CodigoDeProcesoTraducido = (typeof CODIGOS_DE_PROCESO_TRADUCIDOS)[number];

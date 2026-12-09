@@ -18,6 +18,14 @@ export const dynamic = "force-dynamic";
 type PasoDeLaPagina = Awaited<ReturnType<typeof pasosDeLaVersion>>[number];
 
 /**
+ * Cuántos pasos de la receta recién convertida tienen una lectura marcada sin dirección (`?sinDireccion=<n>`, AUD-1 hallazgo 5), o `null` si el parámetro no es un entero de
+ * uno a 999. El parámetro lo escribe cualquiera que arme la URL: se valida y NO se usa para nada más que para pintar el aviso —ni para leer nada, ni para decidir qué se puede hacer—.
+ */
+function pasosSinDireccion(crudo: string | undefined): number | null {
+  return crudo !== undefined && /^[1-9]\d{0,2}$/.test(crudo) ? Number(crudo) : null;
+}
+
+/**
  * Una receta como lista de pasos — diseño §6. Parte 2a, tarea 14 (2026-10-03; integrada el 2026-10-04).
  *
  * Arriba, la versión que se trabaja: en un BORRADOR, y sólo con el permiso de autoría, se añaden, mueven, quitan y editan pasos y se publica (con al menos un
@@ -39,7 +47,7 @@ export default async function RecipeDetailPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ ok?: string }>;
+  searchParams: Promise<{ ok?: string; sinDireccion?: string }>;
 }) {
   const user = await getCurrentUser();
   if (!user) redirect("/login");
@@ -63,6 +71,7 @@ export default async function RecipeDetailPage({
     puedeAutoriaDeReceta(user.userAccountId, recipe.organizationId),
   ]);
   const puedeAutorar = autoria && !recipe.esLibre;
+  const sinDireccion = pasosSinDireccion(query.sinDireccion);
   // F1-6: lo que quien mira puede ver. El borrador es de quien lo escribe: para los demás no se lee ni sus pasos.
   const versiones = puedeAutorar ? recipe.versions : recipe.versions.filter((v) => v.status !== "draft");
   const pasosPorVersion = new Map<string, PasoDeLaPagina[]>(
@@ -154,6 +163,7 @@ export default async function RecipeDetailPage({
       {query.ok === "borrador_creado" ? <p className="nn-ok" role="status">{t("recetaEditor_okBorradorCreado")}</p> : null}
       {query.ok === "receta_derivada" ? <p className="nn-ok" role="status">{t("recetaEditor_okRecetaDerivada")}</p> : null}
       {query.ok === "convertida" ? <p className="nn-ok" role="status">{t("recetaEditor_okConvertida")}</p> : null}
+      {query.ok === "convertida" && sinDireccion !== null ? <p className="nn-warn" role="status">{t("recetaEditor_okConvertidaSinDireccion", { count: sinDireccion })}</p> : null}
 
       {puedeAutorar ? (
         <section className="nn-section">
