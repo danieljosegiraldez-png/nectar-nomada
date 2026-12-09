@@ -187,7 +187,7 @@ salía «0 de 0». Verde no es lo mismo que probado.
 #### Recetas: la 2a está en `main`; la 2b sin construir; la 2c con su PR 1 (medido el 2026-12-07)
 
 De los **tres** diseños de `docs/superpowers/specs/` —2a la receta con pasos, 2b lo que vigila, 2c equipos y
-capacidades—, la **2a está construida y fusionada** (#715, #759: §2). La **2b** no tiene PR, ni fusionado ni
+capacidades—, la **2a está construida y fusionada** (#715 el 2026-10-12, #759 el 2026-11-29). La **2b** no tiene PR, ni fusionado ni
 abierto, y su diseño sigue «pendiente de su lectura». De la **2c** está en `main` su PR 1 (#717: tanques,
 bandejas y retirar un equipo); el resto del diseño no tiene PR. Y sigue sin medir `TRANSACCION_DEL_LINAJE` =
 `{ timeout: 60_000, maxWait: 10_000 }`, hoy en **7** archivos de `lib/` (eran 6; el séptimo es
