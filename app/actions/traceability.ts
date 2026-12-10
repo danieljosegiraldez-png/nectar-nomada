@@ -174,8 +174,8 @@ export interface TraceabilityActionState {
   /**
    * Lo que el operario mandó en un formulario RECHAZADO, para pintarlo otra vez en vez de lo guardado (`lib/formularios/loEnviado.ts`, que dice por qué y
    * cómo). Sólo lo devuelve una acción cuyo formulario ya lo sepa pintar: abrir un proceso (el piloto del 2026-12-10) y, desde la Tanda 2, las otras cinco
-   * del proceso del lote (registrar un manejo, cerrar, cambiar el objetivo, cambiar la intención y devolver a secado), convertir la Libre, y añadir y
-   * guardar un paso de receta.
+   * del proceso del lote (registrar un manejo, cerrar, cambiar el objetivo, cambiar la intención y devolver a secado), convertir la Libre, añadir y
+   * guardar un paso de receta, y registrar una medición.
    */
   enviado?: LoEnviado;
   /**
@@ -537,6 +537,26 @@ export async function recordReceivingAction(
 
 // --- Record Measurement, §30 screen 5 (contextual component) ------------
 
+/**
+ * Los campos de `MeasurementForm` que un rechazo devuelve (`loEnviado`, como el piloto `abrirProcesoAction`): el número y todo lo que el operario elige
+ * alrededor, con la hora corregida. No la clave de envío, el lote, la procedencia ni las corridas, que son ocultos que pone la página; ni el desfase, que lo
+ * escribe el navegador. La inspección de la pasada (`samplingEventId`) SÍ, aunque viaje oculta: no la pone la página, sino el operario en su desplegable o
+ * la respuesta del guardado anterior (`inspeccionId`), y un rechazo la perdería —la lectura siguiente abriría otra inspección para la misma pasada—.
+ */
+const CAMPOS_DE_REGISTRAR_MEDICION = [
+  "variable",
+  "value",
+  "unit",
+  "occurredAt",
+  "materialState",
+  "instrumentId",
+  "instrumentModeId",
+  "samplingEventId",
+  "samplingZone",
+  "operatorPersonId",
+  "notes",
+] as const;
+
 export async function recordMeasurementAction(
   _prevState: TraceabilityActionState,
   formData: FormData,
@@ -589,7 +609,7 @@ export async function recordMeasurementAction(
     });
     inspeccionId = medida.inspeccionId;
   } catch (error) {
-    return { error: await friendlyError(t, error) };
+    return { error: await friendlyError(t, error), enviado: loEnviado(formData, CAMPOS_DE_REGISTRAR_MEDICION) };
   }
 
   revalidatePath(`/lots/${lotId}`);
