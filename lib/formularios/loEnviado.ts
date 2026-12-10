@@ -16,7 +16,7 @@
  * contraseña o de token lo está devolviendo al navegador, y eso se decide en la lista de la acción, no aquí.
  *
  * **Tal cual se escribió**: sin recortar los espacios ni convertir nada. Lo que vuelve es lo que el operario ve otra vez, y el servicio ya juzgó lo enviado.
- * Con un nombre repetido devuelve el primero, que es el que lee `formData.get`.
+ * Con un nombre repetido devuelve el primero, que es el que lee `formData.get`; un grupo de casillas con un mismo `name` va por `loEnviadoRepetido`, abajo.
  */
 export type LoEnviado = Readonly<Record<string, string>>;
 
@@ -33,5 +33,24 @@ export function loEnviado(formData: FormData, campos: readonly CampoQueSeDevuelv
     if (typeof valor !== "string" || Object.hasOwn(enviado, nombre)) continue;
     if (campos.some((campo) => nombra(campo, nombre))) enviado[nombre] = valor;
   }
+  return enviado;
+}
+
+/**
+ * Lo enviado en los campos de `name` REPETIDO —un grupo de casillas: las lecturas que motivaron un manejo (`lecturasDeCierre`), las capacidades que pide un
+ * paso (`capacidadesRequeridas`)—: TODOS sus valores, en el orden del envío. `loEnviado` sólo devuelve el primero, y por eso esto va aparte (Tanda 2).
+ *
+ * **Aparte, y no dentro de `LoEnviado`, a propósito.** `LoEnviado` es de cadenas y ya lo pintan los formularios del piloto en adelante: cambiar su tipo los
+ * rompería, y unir los valores en una cadena (con comas, con lo que sea) perdería el que lleve ese separador. La acción devuelve las dos cosas, cada una
+ * con su lista (`CAMPOS_DE_…` para las sueltas, `REPETIDOS_DE_…` para éstas), y el formulario marca una casilla si su valor vino aquí.
+ *
+ * **Cada nombre vuelve SIEMPRE, con `[]` si no se marcó ninguna.** En un grupo de casillas «ninguna» es lo que se mandó, y es lo que hay que volver a pintar.
+ * Por lo demás, las reglas de `loEnviado`: sólo los nombres que se dan (exactos: un grupo no lleva índice), como cadenas, tal cual, y nunca un archivo.
+ */
+export type LoEnviadoRepetido = Readonly<Record<string, readonly string[]>>;
+
+export function loEnviadoRepetido(formData: FormData, nombres: readonly string[]): LoEnviadoRepetido {
+  const enviado: Record<string, string[]> = {};
+  for (const nombre of nombres) enviado[nombre] = formData.getAll(nombre).filter((valor): valor is string => typeof valor === "string");
   return enviado;
 }
