@@ -3,6 +3,7 @@
 import { useActionState } from "react";
 import { useTranslations } from "next-intl";
 import { convertirLibreAction, type TraceabilityActionState } from "../../actions/traceability";
+import { useVueltaDeLaAccion } from "../useVueltaDeLaAccion";
 
 const inicial: TraceabilityActionState = {};
 
@@ -17,16 +18,19 @@ const inicial: TraceabilityActionState = {};
 export function ConvertirLibreForm({ lotProcessId, lotId }: { lotProcessId: string; lotId: string }) {
   const [estado, accion, pending] = useActionState(convertirLibreAction, inicial);
   const t = useTranslations("Traceability");
+  // Como `AbrirProcesoForm` (el piloto, `lib/formularios/loEnviado.ts`): un rechazo trae el nombre escrito —el campo que se rechaza— y el `<form>` se
+  // remonta con cada respuesta (`useVueltaDeLaAccion` dice por qué). Un éxito redirige a la receta nueva, como antes.
+  const vuelta = useVueltaDeLaAccion(estado);
 
   return (
-    <form action={accion} className="nn-form" style={{ maxWidth: 480 }}>
+    <form key={vuelta} action={accion} className="nn-form" style={{ maxWidth: 480 }}>
       <h3>{t("convertirLibreHeading")}</h3>
       <p className="nn-muted">{t("convertirLibreHelp")}</p>
       <input type="hidden" name="lotProcessId" value={lotProcessId} />
       <input type="hidden" name="lotId" value={lotId} />
       <div className="nn-field">
         <label htmlFor={`convertir-nombre-${lotProcessId}`}>{t("convertirLibreNombreLabel")}</label>
-        <input id={`convertir-nombre-${lotProcessId}`} name="nombre" type="text" required />
+        <input id={`convertir-nombre-${lotProcessId}`} name="nombre" type="text" required defaultValue={estado.enviado?.nombre} />
       </div>
       {estado.error ? (
         <p className="nn-error" role="alert">

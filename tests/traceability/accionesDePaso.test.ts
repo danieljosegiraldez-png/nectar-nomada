@@ -484,17 +484,17 @@ describe("convertirLibreAction — la oferta de convertir la Libre de un proceso
 
   it("un rechazo de la receta sale como una frase y no como un 500; sin el permiso de autoría sale la suya", async () => {
     dep.convertir.mockRejectedValueOnce(new RecipeError("nombre_repetido"));
-    await expect(convertirLibreAction({}, convertir())).resolves.toEqual({ error: "error_receta_nombre_repetido" });
+    await expect(convertirLibreAction({}, convertir())).resolves.toMatchObject({ error: "error_receta_nombre_repetido" });
     dep.convertir.mockRejectedValueOnce(new RecipeError("ya_convertida"));
-    await expect(convertirLibreAction({}, convertir())).resolves.toEqual({ error: "error_receta_ya_convertida" });
+    await expect(convertirLibreAction({}, convertir())).resolves.toMatchObject({ error: "error_receta_ya_convertida" });
     dep.convertir.mockRejectedValueOnce(new RecipeError("sin_permiso_de_autoria"));
-    await expect(convertirLibreAction({}, convertir())).resolves.toEqual({ error: "error_receta_sin_permiso_de_autoria" });
+    await expect(convertirLibreAction({}, convertir())).resolves.toMatchObject({ error: "error_receta_sin_permiso_de_autoria" });
   });
 
   it("quien no ve el lote del proceso recibe la frase del acceso y la acción no sigue: ni revalida ni redirige (el servicio pide `view` sobre el lote del proceso)", async () => {
     dep.convertir.mockRejectedValueOnce(new TraceabilityAccessError("not_found"));
     vi.mocked(revalidatePath).mockClear();
-    await expect(convertirLibreAction({}, convertir())).resolves.toEqual({ error: "error_access|not_found" });
+    await expect(convertirLibreAction({}, convertir())).resolves.toMatchObject({ error: "error_access|not_found" });
     expect(revalidatePath).not.toHaveBeenCalled();
     // Control, la respuesta contraria: sin rechazo la misma entrada sigue hasta el final —revalida y redirige a la receta nueva.
     await expect(convertirLibreAction({}, convertir())).rejects.toThrow("redirect:/recipes/receta-nueva?ok=convertida");
@@ -546,7 +546,8 @@ describe("quien no puede, no consigue nada (Ruling INV)", () => {
     // Desde el piloto del 2026-12-10 su rechazo trae además lo que se mandó (`loEnviado`), sin el lote oculto: `abrirProcesoConservaLoEscrito.test.ts`.
     { nombre: "abrirProcesoAction", llamar: () => abrirProcesoAction({}, form({ ...lote, intent: "probar", targetMoisturePct: "11.5", processRecipeVersionId: "v1" })), servicio: dep.abrir, error: { error: "error_access|forbidden", enviado: { intent: "probar", targetMoisturePct: "11.5", processRecipeVersionId: "v1" } } },
     { nombre: "bajarBandejaAction", llamar: () => bajarBandejaAction({}, form({ ...lote, dryingRunTrayId: "t1" })), servicio: dep.bajar, error: { error: "sin_acceso" } },
-    { nombre: "convertirLibreAction", llamar: () => convertirLibreAction({}, form({ ...lote, lotProcessId: "p1", nombre: "Lavado de la finca" })), servicio: dep.convertir, error: { error: "error_access|forbidden" } },
+    // Desde la Tanda 2 su rechazo trae el nombre escrito, sin el proceso ni el lote ocultos: `convertirLibreConservaLoEscrito.test.ts`.
+    { nombre: "convertirLibreAction", llamar: () => convertirLibreAction({}, form({ ...lote, lotProcessId: "p1", nombre: "Lavado de la finca" })), servicio: dep.convertir, error: { error: "error_access|forbidden", enviado: { nombre: "Lavado de la finca" } } },
   ];
   // El resultado de una acción que SÍ llegó al final: unas redirigen (el redirect simulado lanza) y otras devuelven su estado. Para el control sólo importa que el servicio fue llamado.
   const hastaElFinal = (llamar: () => Promise<unknown>) => llamar().then(() => undefined, () => undefined);

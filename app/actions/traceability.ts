@@ -174,7 +174,7 @@ export interface TraceabilityActionState {
   /**
    * Lo que el operario mandó en un formulario RECHAZADO, para pintarlo otra vez en vez de lo guardado (`lib/formularios/loEnviado.ts`, que dice por qué y
    * cómo). Sólo lo devuelve una acción cuyo formulario ya lo sepa pintar: abrir un proceso (el piloto del 2026-12-10) y, desde la Tanda 2, las otras cinco
-   * del proceso del lote (registrar un manejo, cerrar, cambiar el objetivo, cambiar la intención y devolver a secado).
+   * del proceso del lote (registrar un manejo, cerrar, cambiar el objetivo, cambiar la intención y devolver a secado) y convertir la Libre.
    */
   enviado?: LoEnviado;
   /** Lo mismo para los grupos de casillas con un mismo `name`, que `enviado` no puede llevar enteros (`loEnviadoRepetido`): las lecturas de un manejo. */
@@ -2786,6 +2786,9 @@ export async function abrirProcesoAction(
   redirect(`/lots/${lotId}/process`);
 }
 
+/** Los campos de `ConvertirLibreForm` que un rechazo devuelve (`loEnviado`): el nombre de la receta nueva. No el proceso ni el lote, que los pone la página. */
+const CAMPOS_DE_CONVERTIR_LIBRE = ["nombre"] as const;
+
 /**
  * Convertir la receta Libre de un proceso terminado en una receta de la organización — Parte 2a, tarea 13 (commit 5), diseño §5.3 y tarea 11.
  *
@@ -2794,6 +2797,7 @@ export async function abrirProcesoAction(
  * (`nombre_requerido`, `nombre_repetido`). Aquí sólo se leen los dos campos y se traduce lo que rechaza. Vuelve a la receta nueva, que nace en borrador: es donde se edita lo que la ejecución
  * enseñó (tarea 14). Con `?ok=convertida`: el editor de la 14 (en `main` con el PR-A) lo lee y dice que la receta viene de una Libre; y, si algún paso quedó con una lectura marcada
  * sin dirección, con `&sinDireccion=<n>` (AUD-1, hallazgo 5): el editor dice cuántos pasos hay que completar a mano. `redirect` lanza, así que va fuera del `try`.
+ * Un rechazo devuelve el nombre que se escribió (`CAMPOS_DE_CONVERTIR_LIBRE`, como el piloto): es el campo que se rechaza, y borrarlo obligaba a recordarlo.
  */
 export async function convertirLibreAction(
   _prevState: TraceabilityActionState,
@@ -2816,7 +2820,7 @@ export async function convertirLibreAction(
     // variable). Se cuentan los PASOS con alguna, que es lo que el operario tiene que completar a mano en el borrador; el editor lo dice con este recuento.
     sinDireccion = new Set(convertida.sinDireccion.map((s) => s.stepId)).size;
   } catch (error) {
-    return { error: await friendlyError(t, error) };
+    return { error: await friendlyError(t, error), enviado: loEnviado(formData, CAMPOS_DE_CONVERTIR_LIBRE) };
   }
 
   revalidatePath(`/lots/${lotId}/process`);
