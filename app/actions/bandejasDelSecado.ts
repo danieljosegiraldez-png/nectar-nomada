@@ -17,8 +17,17 @@ import {
   type DesenlaceDelSecado,
   numeroOpcionalDeSecado,
 } from "../beneficio/bandejas/errorDeSecado";
+import { loEnviado, type LoEnviado } from "../../lib/formularios/loEnviado";
 
-type Estado = { error?: string };
+/** `enviado`: lo que el operario mandó en un formulario RECHAZADO, para pintarlo otra vez (`lib/formularios/loEnviado.ts`). Hoy sólo lo devuelve mover. */
+type Estado = { error?: string; enviado?: LoEnviado };
+
+/**
+ * Los campos de mover una bandeja que un rechazo devuelve (`loEnviado`, el piloto del 2026-12-10): la posición elegida. No el equipo ni el lote, que
+ * los pone la página. Lo pinta `FormularioMoverBandeja` (`/beneficio/bandejas`); el formulario de mover de la ficha del lote (`BandejasDelSecado.tsx`)
+ * comparte esta acción, manda el mismo `posicionId`, y lo ignora mientras no lo pinte.
+ */
+const CAMPOS_DE_MOVER_BANDEJA = ["posicionId"] as const;
 
 // Sin `export`: de un archivo "use server" sólo salen funciones async.
 function textoOVacio(v: FormDataEntryValue | null): string | null {
@@ -122,7 +131,7 @@ export async function moverBandejaAction(_prev: Estado, formData: FormData): Pro
       occurredAt: new Date(),
     });
   } catch (error) {
-    return { error: codigo(error) };
+    return { error: codigo(error), enviado: loEnviado(formData, CAMPOS_DE_MOVER_BANDEJA) };
   }
   if (lotId) revalidatePath(`/lots/${lotId}`);
   revalidatePath("/beneficio/bandejas");
