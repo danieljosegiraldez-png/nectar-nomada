@@ -87,6 +87,11 @@ vi.mock("../../lib/rbac/service", async (original) => {
   const real = await original<typeof import("../../lib/rbac/service")>();
   return { ...real, permissionKeysAnywhere: vi.fn(real.permissionKeysAnywhere) };
 });
+// La regla de autoría REAL, envuelta sólo para ver POR QUÉ organización se pregunta: `escribeRecetasEnAlguna` la importa de aquí.
+vi.mock("../../lib/recetas/autoria", async (original) => {
+  const real = await original<typeof import("../../lib/recetas/autoria")>();
+  return { ...real, puedeAutoriaDeReceta: vi.fn(real.puedeAutoriaDeReceta) };
+});
 
 import RootLayout from "../../app/layout";
 import RecipesPage from "../../app/recipes/page";
@@ -125,9 +130,13 @@ let gestorDeP: string;
 let ambos: string;
 let nombreDeLaRecetaDeR: string;
 
-/** Una organización con su sitio (y un lote ahí si `conLote`). Devuelve el sitio. */
-async function finca(etiqueta: string, conLote: boolean, opciones: { clasificacion?: "internal" | "confidential"; padre?: string } = {}) {
-  const org = await prisma.organization.create({ data: { name: `ENTRADAMENU ${etiqueta} ${RUN}`, organizationType: "farm" } });
+/** Una organización con su sitio (y un lote ahí si `conLote`). Devuelve el sitio. `id` fija el de la organización, para decidir cómo ordena. */
+async function finca(
+  etiqueta: string,
+  conLote: boolean,
+  opciones: { clasificacion?: "internal" | "confidential"; padre?: string; id?: string } = {},
+) {
+  const org = await prisma.organization.create({ data: { id: opciones.id, name: `ENTRADAMENU ${etiqueta} ${RUN}`, organizationType: "farm" } });
   organizaciones.push(org.id);
   const clasificacion = opciones.clasificacion ?? "internal";
   const lugar = await prisma.location.create({
@@ -502,9 +511,23 @@ describe("lo que cuesta la entrada: la cabecera se pinta en CADA página (hallaz
     expect(antes, "control: a quien lleva la clave sí se le pregunta la autoría").toBeGreaterThan(await consultasDe(() => permissionKeysAnywhere(gestor)));
     const conLotes = () => prisma.organization.count({ where: { id: { in: organizaciones }, lots: { some: {} } } });
     const conLotesAntes = await conLotes();
-    for (const i of [1, 2, 3]) await finca(`ajena${i}`, true);
+    // **Las ajenas ordenan ANTES que A, a propósito (ronda 2 de la revisión, H1).** `escribeRecetasEnAlguna` recorre sus candidatas por id
+    // ascendente y para en el primer sí, que es A. Con ids al azar, un mutante que volviera candidatas a TODAS las organizaciones —la misma
+    // conducta, otro coste— sólo preguntaba de más si alguna ajena ordenaba antes que A: medido con ese mutante, la prueba caía 7 de 10
+    // corridas y sobrevivía 3. Con el prefijo `00000000-` las tres van delante de A siempre, y el control de abajo lo afirma.
+    const ajenas: string[] = [];
+    for (const i of [1, 2, 3]) {
+      ajenas.push((await finca(`ajena${i}`, true, { id: `00000000-0000-4000-8000-${randomUUID().slice(-12)}` })).orgId);
+    }
+    for (const id of ajenas) expect(id < fincaA.orgId, `control: la ajena ${id} ordena antes que A (${fincaA.orgId})`).toBe(true);
     expect(await conLotes(), "control: hay tres organizaciones ajenas con lotes más").toBe(conLotesAntes + 3);
+
+    vi.mocked(puedeAutoriaDeReceta).mockClear();
     expect(await consultasDe(() => menuDeLaCuenta(gestor))).toBe(antes);
+    // Y lo que el coste no dice por sí solo: POR QUÉ organizaciones se preguntó la regla. A sí —el control de que el espía ve—, ninguna ajena.
+    const preguntadas = vi.mocked(puedeAutoriaDeReceta).mock.calls.map(([, organizationId]) => organizationId);
+    expect(preguntadas, "control: el espía ve la pregunta por A").toContain(fincaA.orgId);
+    expect(preguntadas.filter((o) => o !== null && ajenas.includes(o)), "a ninguna organización ajena se le pregunta la autoría").toEqual([]);
     expect(await destinos(gestor), "y sigue viendo la entrada").toContain("/recipes");
   });
 });
