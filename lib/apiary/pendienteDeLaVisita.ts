@@ -1,7 +1,7 @@
 import type { VisitPurpose } from "../../generated/prisma/client";
 import { prisma } from "../db";
 import { ACTIVIDADES, LO_QUE_PIDE, type Actividad } from "./actividadDeVisita";
-import { mostrarFecha, ZONA_POR_DEFECTO } from "../time/mostrarInstante";
+import { diaDelSitio, sitioEnElDia, tocaElDia, type Colocacion } from "./sitioDeLaCaja";
 import { retirosPendientes, type RetiroPendiente } from "./cierreDeEvento";
 
 /**
@@ -72,7 +72,6 @@ export interface PendienteDeLaVisita {
   retiros: RetiroPendiente[];
 }
 
-const DIA_MS = 24 * 3600_000;
 
 export async function pendientesDeLaVisita(
   fieldSessionId: string,
@@ -140,30 +139,36 @@ export async function pendientesDeLaVisita(
   // reales el 2026-09-15 — las diez de Apiario Las Nubes, por un guion que no la abria. Una
   // consulta que mire solo colocaciones devuelve CERO para esas diez.
   //
-  // **Se mide el DIA de la visita, no el instante** (V-4/V-H2, Daniel, 2026-10-08). El traslado es
-  // de dia (ADR-112): cierra la colocacion de origen y abre la de destino a medianoche UTC del dia
-  // que se teclea. #685 miraba la colocacion que cubre el instante de inicio, y con eso una visita
-  // al origen la manana del traslado ya no veia la caja, y una al destino si. La regla de Daniel es
-  // la contraria: **la caja sigue en el origen todo ese dia y cuenta en el destino desde el
-  // siguiente.** Asi que, de las colocaciones que tocan el dia, manda la mas antigua. El dia es el
-  // del sitio, en su zona (Panama si no la declara).
-  const dia = new Date(`${mostrarFecha(visita.startedAt, visita.location.timezone ?? ZONA_POR_DEFECTO)}T00:00:00.000Z`);
-  const tocaElDia = { startedAt: { lt: new Date(dia.getTime() + DIA_MS) }, OR: [{ endedAt: null }, { endedAt: { gte: dia } }] };
+  // **Se mide el DIA de la visita, no el instante** (V-4/V-H2, Daniel, 2026-10-08): la caja sigue en
+  // el origen todo el dia del traslado y cuenta en el destino desde el siguiente, y el dia es el del
+  // sitio. #685 miraba el instante de inicio, y una visita al origen la manana del traslado ya no
+  // veia la caja. **La regla vive en `sitioDeLaCaja.ts`**, la misma que usa el tablero de sitios:
+  // hasta el 2026-12-09 este archivo la tenia copiada a mano, y dos copias de una regla acaban
+  // diciendo cosas distintas del mismo dia.
+  const dia = diaDelSitio(visita.startedAt, visita.location.timezone);
+  const delDia = tocaElDia(dia);
 
   const [aqui, apuntanAqui] = await Promise.all([
-    prisma.hivePlacement.findMany({ where: { locationId: visita.locationId, ...tocaElDia }, select: { hiveId: true } }),
+    prisma.hivePlacement.findMany({ where: { locationId: visita.locationId, ...delDia }, select: { hiveId: true } }),
     prisma.hive.findMany({ where: { locationId: visita.locationId }, select: { id: true } }),
   ]);
   const candidatas = [...new Set([...aqui.map((c) => c.hiveId), ...apuntanAqui.map((h) => h.id)])];
   const colocacionesDelDia = candidatas.length
     ? await prisma.hivePlacement.findMany({
-        where: { hiveId: { in: candidatas }, ...tocaElDia },
+        where: { hiveId: { in: candidatas }, ...delDia },
+        // El orden decide el empate entre dos colocaciones que empiezan a la vez: `sitioEnElDia` se
+        // queda con la primera que encuentra.
         orderBy: [{ startedAt: "asc" }, { id: "asc" }],
-        select: { hiveId: true, locationId: true },
+        select: { hiveId: true, locationId: true, startedAt: true, endedAt: true },
       })
     : [];
+  const porCaja = new Map<string, Colocacion[]>();
+  for (const c of colocacionesDelDia) porCaja.set(c.hiveId, [...(porCaja.get(c.hiveId) ?? []), c]);
   const sitioDelDia = new Map<string, string>();
-  for (const c of colocacionesDelDia) if (!sitioDelDia.has(c.hiveId)) sitioDelDia.set(c.hiveId, c.locationId);
+  for (const [hiveId, suyas] of porCaja) {
+    const sitio = sitioEnElDia(suyas, dia);
+    if (sitio) sitioDelDia.set(hiveId, sitio);
+  }
   const apuntan = new Set(apuntanAqui.map((h) => h.id));
   const ids = candidatas.filter((id) => (sitioDelDia.has(id) ? sitioDelDia.get(id) === visita.locationId : apuntan.has(id)));
 
