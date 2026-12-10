@@ -38,7 +38,7 @@ import { puedeAutoriaDeReceta } from "../recetas/autoria";
 import { exigeAutoriaDeReceta } from "../recetas/autoria";
 import { RecipeError } from "../recetas/errorDeReceta";
 import { MAX_HORAS } from "../recetas/vocabulario";
-import { CLAVE_DE_AUTORIA_DE_RECETAS } from "../navigation";
+import { CLAVE_DE_AUTORIA_DE_RECETAS } from "../recetas/claveDeAutoria";
 import { ambitosConLaClave } from "../rbac/service";
 import { organizacionesDeLoQueCuelgaDe, resolveOrganizationForLocation } from "./locations";
 

@@ -12,8 +12,9 @@
  * cambio el Coffee Process Manager de una finca pagaba 130 con 3 organizaciones con lotes y 364 con 12. Las cifras de hoy y la prueba que
  * fija que no crecen están en `tests/recetas/entradaDelMenu.test.ts`.
  */
-import { buildNavigation, CLAVE_DE_AUTORIA_DE_RECETAS, type NavEntry } from "./navigation";
+import { buildNavigation, type NavEntry } from "./navigation";
 import { permissionKeysAnywhere } from "./rbac/service";
+import { CLAVE_DE_AUTORIA_DE_RECETAS } from "./recetas/claveDeAutoria";
 import { escribeRecetasEnAlguna } from "./traceability/processTargets";
 
 export async function menuDeLaCuenta(userAccountId: string): Promise<NavEntry[]> {

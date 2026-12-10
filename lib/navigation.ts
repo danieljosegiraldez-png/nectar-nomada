@@ -24,6 +24,7 @@
  */
 
 import { esSitioDeAbejas } from "./apiary/sitioDeAbejas";
+import { CLAVE_DE_AUTORIA_DE_RECETAS } from "./recetas/claveDeAutoria";
 
 export interface NavEntry {
   /** Key under the `Nav` namespace in messages/*.json. */
@@ -46,13 +47,6 @@ interface NavDefinition extends NavEntry {
    */
   pideQueEscribaRecetas?: true;
 }
-
-/**
- * La clave sin la cual nadie escribe recetas: `exigeAutoriaDeReceta` sólo dice que sí con un `can()` de
- * `lot:approve_exception`, y `can()` exige esa clave exacta en alguna asignación activa (`lib/rbac/resolve.ts`).
- * Por eso tenerla es condición NECESARIA del sí del servidor —nunca suficiente— y sirve para no preguntarlo.
- */
-export const CLAVE_DE_AUTORIA_DE_RECETAS = "lot:approve_exception";
 
 const NAV: readonly NavDefinition[] = [
   { labelKey: "myNectar", href: "/my-nectar", requiresAnyOf: [] },
