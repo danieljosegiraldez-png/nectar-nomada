@@ -9,7 +9,14 @@ import { LocationAccessError } from "../../lib/traceability/locations";
 import { mensajeDeConcesion } from "../beneficio/ajustes/mensajes";
 import { loEnviado, type LoEnviado } from "../../lib/formularios/loEnviado";
 
-export type BeneficioFormState = { error?: string };
+/** `enviado`: lo que el operario mandó en un formulario RECHAZADO, para pintarlo otra vez en vez de lo guardado (`lib/formularios/loEnviado.ts`). */
+export type BeneficioFormState = { error?: string; enviado?: LoEnviado };
+
+/**
+ * Los campos de `FormularioBeneficio` que un rechazo devuelve (`loEnviado`): el sitio, la organización y el nombre. No el `locationId` oculto de la
+ * edición. «Sin finca» no tiene campo propio —su desplegable pierde el `name`—, así que lo dice que falte `parentLocationId`, y el formulario lo deduce.
+ */
+const CAMPOS_DE_GUARDAR_BENEFICIO = ["parentLocationId", "organizationId", "name"] as const;
 
 export async function guardarBeneficioFormAction(_state: BeneficioFormState, form: FormData): Promise<BeneficioFormState> {
   const user = await getCurrentUser();
@@ -29,12 +36,14 @@ export async function guardarBeneficioFormAction(_state: BeneficioFormState, for
       });
     }
   } catch (error) {
+    // Un rechazo devuelve lo enviado y `FormularioBeneficio` lo pinta en vez de vaciarlo (el piloto del 2026-12-10, `lib/formularios/loEnviado.ts`).
+    const enviado = loEnviado(form, CAMPOS_DE_GUARDAR_BENEFICIO);
     if (error instanceof LocationAccessError) {
       // Un id que no existe no es una negativa de permiso: decirle a quien
       // guarda que la ubicación no está, en vez de que crea que le falta acceso.
-      return { error: error.message === "location_not_found" ? "no_encontrado" : "sin_acceso" };
+      return { error: error.message === "location_not_found" ? "no_encontrado" : "sin_acceso", enviado };
     }
-    if (error instanceof BeneficioError) return { error: error.message };
+    if (error instanceof BeneficioError) return { error: error.message, enviado };
     throw error;
   }
   revalidatePath("/beneficio/ajustes");
