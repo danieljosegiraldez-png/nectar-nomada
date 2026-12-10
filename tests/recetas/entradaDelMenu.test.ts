@@ -82,6 +82,12 @@ vi.mock("../../lib/traceability/processTargets", async (original) => {
   return { ...real, escribeRecetasEnAlguna: vi.fn(real.escribeRecetasEnAlguna) };
 });
 
+// La resolución de claves REAL, envuelta sólo para contar quién la llama: `menuDeLaCuenta` la importa de aquí.
+vi.mock("../../lib/rbac/service", async (original) => {
+  const real = await original<typeof import("../../lib/rbac/service")>();
+  return { ...real, permissionKeysAnywhere: vi.fn(real.permissionKeysAnywhere) };
+});
+
 import RootLayout from "../../app/layout";
 import RecipesPage from "../../app/recipes/page";
 import { prisma } from "../../lib/db";
@@ -215,6 +221,7 @@ afterAll(async () => {
 beforeEach(() => {
   sesion.cuenta = null;
   vi.mocked(escribeRecetasEnAlguna).mockClear();
+  vi.mocked(permissionKeysAnywhere).mockClear();
 });
 
 async function pintar(jsx: ReactElement): Promise<string> {
@@ -465,6 +472,27 @@ describe("lo que cuesta la entrada: la cabecera se pinta en CADA página (hallaz
       expect(claves, `${quien}: control, la resolución de claves sí consulta`).toBeGreaterThan(0);
       expect(await consultasDe(() => menuDeLaCuenta(cuenta)), quien).toBe(claves);
     }
+  });
+
+  /**
+   * **Hallazgo 3 de la revisión: nada fijaba que un visitante sin sesión no consulte la base desde la cabecera** (medido entonces: 0). La
+   * cabecera se pinta también para quien no ha entrado, así que un menú calculado «por si acaso» —con un id inventado— sería una consulta
+   * por visita anónima, y la entrada «Recetas» la habría hecho más cara.
+   */
+  it("un visitante sin sesión no le cuesta a la base ni una consulta: ni claves, ni el predicado de la entrada", async () => {
+    sesion.cuenta = null;
+    consultas.n = 0;
+    const html = await pintar(await RootLayout({ children: null }));
+    expect(html, "control: es la cabecera de quien no ha entrado").toContain('href="/login"');
+    expect(vi.mocked(permissionKeysAnywhere), "la resolución de claves").toHaveBeenCalledTimes(0);
+    expect(vi.mocked(escribeRecetasEnAlguna), "el predicado de la entrada").toHaveBeenCalledTimes(0);
+    expect(consultas.n, "consultas SQL").toBe(0);
+
+    // Control: los dos espías y el contador sí ven las llamadas cuando hay sesión.
+    await enlacesDeLaCabecera(gestor);
+    expect(vi.mocked(permissionKeysAnywhere)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(escribeRecetasEnAlguna)).toHaveBeenCalledTimes(1);
+    expect(consultas.n).toBeGreaterThan(0);
   });
 
   it("el menú del Coffee Process Manager de finca NO crece al añadir organizaciones ajenas con lotes", async () => {
