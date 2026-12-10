@@ -57,7 +57,8 @@ export default async function PlotsPage() {
           esa regla tiene razón — una sección de registro puntual no compite
           con Lotes, Parcelas o Investigación por un sitio ahí arriba.
 
-          (Ese «≤8» es hoy una afirmación falsa: `NAV` tiene 10 entradas y el
+          (Ese «≤8» es hoy una afirmación falsa: `NAV` tiene más de ocho
+          entradas —cuántas lo fija `tests/navigation.test.ts`, no esta nota— y el
           fixture del test era una lista de permisos escrita a mano que no
           llegaba a abrirlas todas. Está anotado en `SESSION_STATE.md` §3. Lo que
           motivaba la decisión —234 px de cabecera— lo resolvió el PR #643 por
