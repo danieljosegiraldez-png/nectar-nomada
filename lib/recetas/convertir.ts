@@ -24,7 +24,8 @@
  * (que a su vez heredó la de su lote, tarea 10, R8) y no con la de por omisión. Pero ese nivel no protege nada por sí solo: nadie lo lee, y `listRecipes` enseña
  * las recetas de la organización a quien opera algún lote suyo. Por eso sólo se convierten las Libres de public, registered, partner e internal
  * (`seConvierteSegunSuClasificacion`): confidential y trade_secret se quedan en el proceso que las guarda, con `libre_confidencial_no_se_convierte`, y la oferta no se
- * pinta. Es una decisión conservadora; la de producto es de Daniel.
+ * pinta. **Es DECISIÓN DE DANIEL (2026-12-10): se mantiene.** Nació como la salida conservadora a la espera de su decisión, y su decisión fue «dejarlo así». La
+ * alternativa que descartó —que la receta herede el nivel y que listar y abrir recetas lo respete en todo el sistema— sería un PR propio.
 
  * **La dirección** (`gte` o `lte`) no está en una lectura, y la condición de fin la exige. Se MIDE de la serie de la propia corrida:
  * si la variable BAJÓ entre la primera lectura de esa corrida y la marcada, el paso termina al llegar a ese valor o por debajo
@@ -141,8 +142,11 @@ function evaluar(
  *
  * Por qué no basta heredar el nivel (R24): la intención cruda de la Libre viaja en la `description` de la receta nueva, y NADIE lee `ProcessRecipe.classification`
  * —`git grep`: sólo escrituras— mientras `listRecipes` (`processTargets.ts`) enseña las recetas de la organización a quien opera algún lote suyo. El nivel heredado
- * era protección por comentario (Ruling INV); lo que protege es no sacar la intención del lote que la guarda. La decisión de producto —si algún día se convierten con
- * otro tratamiento— es de Daniel.
+ * era protección por comentario (Ruling INV); lo que protege es no sacar la intención del lote que la guarda.
+ *
+ * **DECISIÓN DE DANIEL (2026-12-10): esta regla se mantiene** («dejarlo así»). Hasta ese día era la salida conservadora a la espera de su decisión. La alternativa
+ * descartada era convertirlas todas, que la receta herede el nivel de la Libre y que listar y abrir recetas respete ese nivel en todo el sistema: eso sería un PR
+ * propio, no un cambio de esta función.
  */
 function seConvierteSegunSuClasificacion(clasificacion: ClassificationLevel): boolean {
   const nivel = CLASSIFICATION_LEVELS.indexOf(clasificacion);
