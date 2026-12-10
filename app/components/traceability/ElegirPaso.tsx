@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useTranslations } from "next-intl";
 import { propuestoEntre, type PasoParaElegir, type PasosParaElegir } from "../../../lib/recetas/pasosDelFormulario";
+import type { LoEnviado } from "../../../lib/formularios/loEnviado";
 
 /**
  * Elegir el paso de la receta que cumple un registro del lote, o decir que está fuera de ella — Parte 2a, tarea 13 (2026-10-03).
@@ -19,14 +20,19 @@ import { propuestoEntre, type PasoParaElegir, type PasosParaElegir } from "../..
  * - Proceso que vive en un lote que quien mira no puede ver (R7): sin pasos —no se enseñan—, sólo el motivo, y no obligatorio: la pantalla no
  *   sabe si hará falta, y si hace falta el servicio lo dice con su frase.
  *
- * El desplegable es CONTROLADO: React 19 reinicia los campos sin controlar cuando una acción termina, y un rechazo del servicio no puede
- * deshacer la elección del operario. Pero tras un registro CORRECTO la propuesta cambia (el paso recién cumplido deja de ser el que sigue), y el componente
- * se remonta por su propia llave (`llaveDeLosPasos`, más abajo): la elección se conserva mientras los datos no cambien y se rehace cuando sí.
+ * El desplegable es CONTROLADO, y **eso solo no salvaba la elección tras un rechazo** (corregido el 2026-12-10; decía que sí): React 19 reinicia el `<form>`
+ * al terminar la acción con un `form.reset()` nativo, que deja también un desplegable controlado en su primera opción mientras el estado dice otra cosa
+ * (`useVueltaDeLaAccion` lo cuenta). Lo que la conserva es que el formulario que lo contiene se remonte con cada respuesta (`key={vuelta}`) y que el paso,
+ * el acto y el motivo nazcan de `enviado`, lo que el operario mandó (`lib/formularios/loEnviado.ts`). Tras un registro CORRECTO la propuesta cambia (el paso
+ * recién cumplido deja de ser el que sigue), y el componente se remonta por su propia llave (`llaveDeLosPasos`, más abajo): la elección se conserva mientras
+ * los datos no cambien y se rehace cuando sí.
  */
 interface Props {
   idBase: string;
   datos: PasosParaElegir | null;
   declararTipo: boolean;
+  /** Lo que el operario mandó en un envío RECHAZADO, si lo hubo: el paso, el acto declarado y el motivo nacen de ahí y no de la propuesta. Sin él, como siempre. */
+  enviado?: LoEnviado;
 }
 
 /**
@@ -54,9 +60,14 @@ export function ElegirPaso(props: Props) {
   return <ElegirPasoConEstado key={llaveDeLosPasos(props.datos)} {...props} />;
 }
 
-function ElegirPasoConEstado({ idBase, datos, declararTipo }: Props) {
+function ElegirPasoConEstado({ idBase, datos, declararTipo, enviado }: Props) {
   const t = useTranslations("Traceability");
-  const [elegido, setElegido] = useState<string>(datos === null ? "" : (propuestoEntre(datos.pasos) ?? ""));
+  // Lo enviado manda sobre la propuesta, también «Ninguno» (`""`); pero sólo un paso que el desplegable ofrece: uno que ya no está dejaría el estado
+  // diciendo una cosa y el desplegable enseñando otra, que es el desfase que esto existe para quitar.
+  const delEnvio = enviado?.recipeStepId;
+  const [elegido, setElegido] = useState<string>(
+    datos === null ? "" : delEnvio !== undefined && (delEnvio === "" || datos.pasos.some((p) => p.stepId === delEnvio)) ? delEnvio : (propuestoEntre(datos.pasos) ?? ""),
+  );
   if (datos === null) return null;
 
   const { visible, recetaTienePasos, pasos, tipos } = datos;
@@ -92,7 +103,7 @@ function ElegirPasoConEstado({ idBase, datos, declararTipo }: Props) {
       {!conPaso && declararTipo && tipos.length > 0 ? (
         <div className="nn-field">
           <label htmlFor={`${idBase}-tipo`}>{t("pasoTipoLabel")}</label>
-          <select id={`${idBase}-tipo`} name="stepTypeValueId" defaultValue="">
+          <select id={`${idBase}-tipo`} name="stepTypeValueId" defaultValue={enviado?.stepTypeValueId ?? ""}>
             <option value="">{t("pasoSinDeclarar")}</option>
             {tipos.map((x) => (
               <option key={x.id} value={x.id}>
@@ -105,7 +116,7 @@ function ElegirPasoConEstado({ idBase, datos, declararTipo }: Props) {
       {!conPaso && (recetaTienePasos || !visible) ? (
         <div className="nn-field">
           <label htmlFor={`${idBase}-motivo`}>{t("pasoMotivoLabel")}</label>
-          <textarea id={`${idBase}-motivo`} name="motivoDesviacion" rows={2} required={visible} />
+          <textarea id={`${idBase}-motivo`} name="motivoDesviacion" rows={2} required={visible} defaultValue={enviado?.motivoDesviacion} />
           <p className="nn-muted">{t("pasoMotivoAyuda")}</p>
         </div>
       ) : null}

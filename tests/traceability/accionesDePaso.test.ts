@@ -170,7 +170,7 @@ describe("registrarIntervencionAction — el acto es el tipo de paso", () => {
 
   it("un manejo sin acto sale con su frase", async () => {
     dep.intervencion.mockRejectedValueOnce(new LotProcessError("intervencion_sin_acto"));
-    await expect(registrarIntervencionAction({}, form({ lotProcessId: "p1", lotId: "lote-1" }))).resolves.toEqual({ error: "error_proceso_intervencion_sin_acto" });
+    await expect(registrarIntervencionAction({}, form({ lotProcessId: "p1", lotId: "lote-1" }))).resolves.toMatchObject({ error: "error_proceso_intervencion_sin_acto" });
   });
 
   it("lleva las lecturas marcadas, una vez cada una, y [] si no se marcó ninguna (la cuarta puerta de la tarea 11)", async () => {
@@ -211,11 +211,11 @@ describe("registrarIntervencionAction — el acto es el tipo de paso", () => {
 
   it("una lectura que ya no vale sale con su frase: reemplazada por una corrección, o ajena", async () => {
     dep.intervencion.mockRejectedValueOnce(new LotProcessError("lectura_reemplazada"));
-    await expect(registrarIntervencionAction({}, form({ lotProcessId: "p1", lotId: "lote-1", catalogValueId: "cat-1", lecturasDeCierre: "m1" }))).resolves.toEqual({
+    await expect(registrarIntervencionAction({}, form({ lotProcessId: "p1", lotId: "lote-1", catalogValueId: "cat-1", lecturasDeCierre: "m1" }))).resolves.toMatchObject({
       error: "error_proceso_lectura_reemplazada",
     });
     dep.intervencion.mockRejectedValueOnce(new LotProcessError("lectura_de_cierre_ajena"));
-    await expect(registrarIntervencionAction({}, form({ lotProcessId: "p1", lotId: "lote-1", catalogValueId: "cat-1", lecturasDeCierre: "m9" }))).resolves.toEqual({
+    await expect(registrarIntervencionAction({}, form({ lotProcessId: "p1", lotId: "lote-1", catalogValueId: "cat-1", lecturasDeCierre: "m9" }))).resolves.toMatchObject({
       error: "error_proceso_lectura_de_cierre_ajena",
     });
   });
@@ -539,7 +539,8 @@ describe("quien no puede, no consigue nada (Ruling INV)", () => {
   const llamadas = (): Llamada[] => [
     { nombre: "startFermentationAction", llamar: () => startFermentationAction({}, form(lote)), servicio: dep.empezarFermentacion, error: { error: "error_access|forbidden" } },
     { nombre: "startDryingAction", llamar: () => startDryingAction({}, form(lote)), servicio: dep.empezarSecado, error: { error: "error_access|forbidden" } },
-    { nombre: "registrarIntervencionAction", llamar: () => registrarIntervencionAction({}, form({ ...lote, lotProcessId: "p1", stepTypeValueId: "t1" })), servicio: dep.intervencion, error: { error: "error_access|forbidden" } },
+    // Desde la Tanda 2 (2026-12-10) su rechazo trae lo que se mandó sin los ocultos, y el grupo de lecturas aparte —vacío aquí—: `procesoDelLoteConservaLoEscrito.test.ts`.
+    { nombre: "registrarIntervencionAction", llamar: () => registrarIntervencionAction({}, form({ ...lote, lotProcessId: "p1", stepTypeValueId: "t1" })), servicio: dep.intervencion, error: { error: "error_access|forbidden", enviado: { stepTypeValueId: "t1" }, enviadoRepetido: { lecturasDeCierre: [] } } },
     { nombre: "recordFermentationInterventionAction", llamar: () => recordFermentationInterventionAction({}, form({ ...lote, fermentationRunId: "f1" })), servicio: dep.manejo, error: { error: "error_access|forbidden" } },
     { nombre: "endFermentationAction", llamar: () => endFermentationAction({}, form({ ...lote, fermentationRunId: "f1", outputLotCode: "L-2" })), servicio: dep.terminarFermentacion, error: { error: "error_access|forbidden" } },
     // Desde el piloto del 2026-12-10 su rechazo trae además lo que se mandó (`loEnviado`), sin el lote oculto: `abrirProcesoConservaLoEscrito.test.ts`.

@@ -40,7 +40,7 @@ import { claveDeErrorParaLaFicha } from "../../lib/recetas/errorParaLaFicha";
 import { parecidoDeLaLibre } from "../../lib/recetas/libre";
 import { camposDePaso, lecturasDelFormulario, libreDelFormulario } from "../../lib/recetas/pasosDelFormulario";
 import { convertirLibre } from "../../lib/recetas/convertir";
-import { loEnviado, type LoEnviado } from "../../lib/formularios/loEnviado";
+import { loEnviado, loEnviadoRepetido, type LoEnviado, type LoEnviadoRepetido } from "../../lib/formularios/loEnviado";
 import { RecipeError, claveDeErrorDeReceta } from "../../lib/recetas/errorDeReceta";
 import { agregarPaso, actualizarPaso, quitarPaso, moverPaso, publicarVersion } from "../../lib/recetas/pasos";
 import { crearRecetaEnBorrador, nuevaVersionBorrador, derivarReceta } from "../../lib/recetas/versiones";
@@ -173,9 +173,12 @@ export interface TraceabilityActionState {
   avisos?: string[];
   /**
    * Lo que el operario mandó en un formulario RECHAZADO, para pintarlo otra vez en vez de lo guardado (`lib/formularios/loEnviado.ts`, que dice por qué y
-   * cómo). Sólo lo devuelve una acción que ya lo sepa pintar; hoy, la de abrir un proceso (el piloto del 2026-12-10).
+   * cómo). Sólo lo devuelve una acción cuyo formulario ya lo sepa pintar: abrir un proceso (el piloto del 2026-12-10) y, desde la Tanda 2, las otras cinco
+   * del proceso del lote (registrar un manejo, cerrar, cambiar el objetivo, cambiar la intención y devolver a secado).
    */
   enviado?: LoEnviado;
+  /** Lo mismo para los grupos de casillas con un mismo `name`, que `enviado` no puede llevar enteros (`loEnviadoRepetido`): las lecturas de un manejo. */
+  enviadoRepetido?: LoEnviadoRepetido;
 }
 
 // Matched by class, not by exact message string — UnitValidationError's
@@ -2823,6 +2826,12 @@ export async function convertirLibreAction(
   redirect(`/recipes/${recetaNueva}?ok=convertida${aviso}`);
 }
 
+/**
+ * Los campos de `CambiarObjetivoForm` que un rechazo devuelve (`loEnviado`, como `abrirProcesoAction`, el piloto): el % H nuevo y la razón. No el proceso ni
+ * el lote, que los pone la página. Las otras cuatro acciones del proceso de abajo hacen lo mismo con los suyos (Tanda 2, 2026-12-10).
+ */
+const CAMPOS_DE_CAMBIAR_OBJETIVO = ["targetMoisturePct", "razon"] as const;
+
 export async function cambiarObjetivoAction(
   _prevState: TraceabilityActionState,
   formData: FormData,
@@ -2840,12 +2849,15 @@ export async function cambiarObjetivoAction(
       emptyToNull(formData.get("razon")),
     );
   } catch (error) {
-    return { error: await friendlyError(t, error) };
+    return { error: await friendlyError(t, error), enviado: loEnviado(formData, CAMPOS_DE_CAMBIAR_OBJETIVO) };
   }
 
   revalidatePath(`/lots/${lotId}/process`);
   redirect(`/lots/${lotId}/process`);
 }
+
+/** Los de `CambiarIntencionForm`: la intención nueva y la razón. */
+const CAMPOS_DE_CAMBIAR_INTENCION = ["intent", "razon"] as const;
 
 export async function cambiarIntencionAction(
   _prevState: TraceabilityActionState,
@@ -2864,12 +2876,17 @@ export async function cambiarIntencionAction(
       emptyToNull(formData.get("razon")),
     );
   } catch (error) {
-    return { error: await friendlyError(t, error) };
+    return { error: await friendlyError(t, error), enviado: loEnviado(formData, CAMPOS_DE_CAMBIAR_INTENCION) };
   }
 
   revalidatePath(`/lots/${lotId}/process`);
   redirect(`/lots/${lotId}/process`);
 }
+
+/** Los de `IntervencionForm`: el paso, el acto declarado y el motivo de la desviación (los pinta `ElegirPaso`), el «cómo» y las notas. */
+const CAMPOS_DE_REGISTRAR_INTERVENCION = ["recipeStepId", "stepTypeValueId", "motivoDesviacion", "catalogValueId", "notes"] as const;
+/** …y su grupo de casillas, que `loEnviado` no puede devolver entero (da el primero): las lecturas que motivaron el manejo (`loEnviadoRepetido`). */
+const REPETIDOS_DE_REGISTRAR_INTERVENCION = ["lecturasDeCierre"] as const;
 
 export async function registrarIntervencionAction(
   _prevState: TraceabilityActionState,
@@ -2895,12 +2912,19 @@ export async function registrarIntervencionAction(
       notes: emptyToNull(formData.get("notes")),
     });
   } catch (error) {
-    return { error: await friendlyError(t, error) };
+    return {
+      error: await friendlyError(t, error),
+      enviado: loEnviado(formData, CAMPOS_DE_REGISTRAR_INTERVENCION),
+      enviadoRepetido: loEnviadoRepetido(formData, REPETIDOS_DE_REGISTRAR_INTERVENCION),
+    };
   }
 
   revalidatePath(`/lots/${lotId}/process`);
   redirect(`/lots/${lotId}/process`);
 }
+
+/** Los de `CerrarProcesoForm`: la medición de humedad elegida. */
+const CAMPOS_DE_CERRAR_PROCESO = ["closingMoistureMeasurementId"] as const;
 
 export async function cerrarProcesoAction(
   _prevState: TraceabilityActionState,
@@ -2918,12 +2942,15 @@ export async function cerrarProcesoAction(
       closingMoistureMeasurementId: String(formData.get("closingMoistureMeasurementId") ?? ""),
     });
   } catch (error) {
-    return { error: await friendlyError(t, error) };
+    return { error: await friendlyError(t, error), enviado: loEnviado(formData, CAMPOS_DE_CERRAR_PROCESO) };
   }
 
   revalidatePath(`/lots/${lotId}/process`);
   redirect(`/lots/${lotId}/process`);
 }
+
+/** Los de `DevolverASecadoForm`: el motivo y la nota. */
+const CAMPOS_DE_DEVOLVER_A_SECADO = ["motivoValueId", "nota"] as const;
 
 export async function devolverASecadoAction(
   _prevState: TraceabilityActionState,
@@ -2942,7 +2969,7 @@ export async function devolverASecadoAction(
       ocurrioEn: new Date(),
     });
   } catch (error) {
-    return { error: await friendlyError(t, error) };
+    return { error: await friendlyError(t, error), enviado: loEnviado(formData, CAMPOS_DE_DEVOLVER_A_SECADO) };
   }
 
   revalidatePath(`/lots/${lotId}/process`);
