@@ -22,13 +22,22 @@ import { ProveedorError, crearProveedorDeCereza } from "../../lib/traceability/p
 import { TraceabilityAccessError } from "../../lib/traceability/lots";
 import { FechaDeDiaInvalida, LocalDateTimeError, TZ_OFFSET_FIELD, fechaDeDia, parseLocalDateTime } from "../../lib/time/localDateTime";
 import type { SamplePoint } from "../../lib/beneficio/brix";
+import { loEnviado, type LoEnviado } from "../../lib/formularios/loEnviado";
 
 /**
  * Spec recepción de cereza en el beneficio §4 — las acciones de `/beneficio/recepcion` y
  * `/beneficio/pedidos`. Toda la autorización está en los servicios; aquí sólo se lee el formulario
  * y se traducen los errores con nombre.
  */
-export type RecepcionActionState = { error?: string; ok?: boolean };
+export type RecepcionActionState = {
+  error?: string;
+  ok?: boolean;
+  /**
+   * Lo que el operario mandó en un formulario RECHAZADO, para pintarlo otra vez en vez de vaciarlo (`lib/formularios/loEnviado.ts`, el piloto del
+   * 2026-12-10). Cada acción nombra los campos de SU formulario en una constante `CAMPOS_DE_…`, junto a ella; un éxito no lo devuelve.
+   */
+  enviado?: LoEnviado;
+};
 
 const CODIGOS = [
   "clave_de_envio_obligatoria", "fecha_invalida", "pesos_invalidos", "punto_de_muestreo_obligatorio", "motivo_obligatorio",
@@ -116,6 +125,9 @@ export async function anularRecepcionAction(_prev: RecepcionActionState, formDat
   return { ok: true };
 }
 
+/** Los campos de `ArmarLoteForm` que un rechazo devuelve: el código y los kilos de cada recepción (`kg.<recepcionId>`, los que lee abajo). No el beneficio oculto. */
+const CAMPOS_DE_ARMAR_LOTE = ["codigo", /^kg\./] as const;
+
 /**
  * Armar un lote con cereza de una o varias recepciones. Los kilos llegan como `kg.<recepcionId>`:
  * una fila por recepción, y las vacías no se mandan —quien no escribió un peso no tomó cero kilos,
@@ -147,7 +159,7 @@ export async function armarLoteAction(_prev: RecepcionActionState, formData: For
     const lote = await armarLote(yo, { beneficioId: texto(formData, "beneficioId"), codigo: texto(formData, "codigo"), recepciones });
     loteId = lote.id;
   } catch (error) {
-    return traducir(error);
+    return { ...(await traducir(error)), enviado: loEnviado(formData, CAMPOS_DE_ARMAR_LOTE) };
   }
   revalidatePath("/beneficio/recepcion");
   redirect(`/lots/${loteId}`);
