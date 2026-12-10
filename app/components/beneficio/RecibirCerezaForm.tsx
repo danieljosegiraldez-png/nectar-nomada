@@ -47,13 +47,25 @@ export function RecibirCerezaForm({
   const t = useTranslations("Recepcion");
   const [state, formAction, pending] = useActionState(recibirCerezaAction, inicial);
   // Un rechazo trae lo ENVIADO y el `<form>` se remonta con cada respuesta para que React no lo reinicie: el piloto del 2026-12-10
-  // (`lib/formularios/loEnviado.ts` y `useVueltaDeLaAccion`, que dicen por qué). Sin rechazo —también tras un éxito— todo nace como siempre.
+  // (`lib/formularios/loEnviado.ts` y `useVueltaDeLaAccion`, que dicen por qué). Sin rechazo —también tras un éxito— todo nace como al cargar la página.
   const vuelta = useVueltaDeLaAccion(state);
   const enviado = state.enviado;
-  // El modo y el productor son estado de React porque deciden qué se muestra —el motivo del rechazo, los pedidos que se ofrecen—; viven FUERA del
-  // `<form>`, así que el remonte no los toca, y nacen de lo enviado para que un primer render con un rechazo despliegue lo que el operario tenía.
-  const [modo, setModo] = useState<"recibir" | "rechazar">(enviado?.modo === "rechazar" ? "rechazar" : "recibir");
-  const [proveedor, setProveedor] = useState(enviado?.proveedorId ?? "");
+  // El modo y el productor son estado de React porque deciden qué se muestra —el motivo del rechazo, los pedidos que se ofrecen— y viven FUERA del
+  // `<form>`: el remonte no los toca. Por eso se reponen de la respuesta en CADA vuelta, no sólo al montar: tras un rechazo, de lo enviado (lo que el
+  // operario tenía elegido); tras un éxito, «recibir» y sin productor, como al cargar. Recibir no redirige —el formulario de fuera sigue montado para la
+  // cereza siguiente—, y si sobrevivieran al éxito esa cereza se atribuiría al productor de la anterior sin que nadie lo eligiera; antes del piloto el
+  // reinicio del DOM los devolvía a la primera opción, con el estado de React desfasado (revisión de la Tanda 1, H1). Es el mismo `setState` durante el
+  // render que usa `useVueltaDeLaAccion`.
+  const modoEnviado = enviado?.modo === "rechazar" ? "rechazar" : "recibir";
+  const proveedorEnviado = enviado?.proveedorId ?? "";
+  const [modo, setModo] = useState<"recibir" | "rechazar">(modoEnviado);
+  const [proveedor, setProveedor] = useState(proveedorEnviado);
+  const [vueltaElegida, setVueltaElegida] = useState(vuelta);
+  if (vueltaElegida !== vuelta) {
+    setVueltaElegida(vuelta);
+    setModo(modoEnviado);
+    setProveedor(proveedorEnviado);
+  }
   const fuente = fuenteDeLaEntrega ?? (proveedor ? `P:${proveedor}` : "");
   const elegibles = pedidos.filter((p) => p.fuente === fuente);
   const id = (c: string) => `recibir-${c}-${entregaId ?? "fuera"}`;
