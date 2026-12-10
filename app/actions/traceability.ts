@@ -40,6 +40,7 @@ import { claveDeErrorParaLaFicha } from "../../lib/recetas/errorParaLaFicha";
 import { parecidoDeLaLibre } from "../../lib/recetas/libre";
 import { camposDePaso, lecturasDelFormulario, libreDelFormulario } from "../../lib/recetas/pasosDelFormulario";
 import { convertirLibre } from "../../lib/recetas/convertir";
+import { loEnviado, type LoEnviado } from "../../lib/formularios/loEnviado";
 import { RecipeError, claveDeErrorDeReceta } from "../../lib/recetas/errorDeReceta";
 import { agregarPaso, actualizarPaso, quitarPaso, moverPaso, publicarVersion } from "../../lib/recetas/pasos";
 import { crearRecetaEnBorrador, nuevaVersionBorrador, derivarReceta } from "../../lib/recetas/versiones";
@@ -170,6 +171,11 @@ export interface TraceabilityActionState {
    * cuando lo que pasó es que todo se guardó.
    */
   avisos?: string[];
+  /**
+   * Lo que el operario mandó en un formulario RECHAZADO, para pintarlo otra vez en vez de lo guardado (`lib/formularios/loEnviado.ts`, que dice por qué y
+   * cómo). Sólo lo devuelve una acción que ya lo sepa pintar; hoy, la de abrir un proceso (el piloto del 2026-12-10).
+   */
+  enviado?: LoEnviado;
 }
 
 // Matched by class, not by exact message string — UnitValidationError's
@@ -2716,6 +2722,18 @@ export async function finalizeTrampaPhotoPorBorradorAction(
 // Todas devuelven a `/lots/[id]/process`, que es donde el operador está: en el
 // campo, con el teléfono, sin ganas de volver a navegar.
 
+/** Los campos de `AbrirProcesoForm` que un rechazo devuelve (`loEnviado`): los que el operario escribe o elige, con las filas de la Libre. No el `lotId`. */
+const CAMPOS_DE_ABRIR_PROCESO = [
+  "intent",
+  "targetMoisturePct",
+  "processGradeValueId",
+  "cherryStateValueId",
+  "processRecipeVersionId",
+  /^pasos\[\d+\]\[\w+\]$/,
+  "motivoDeLibre",
+  "notes",
+] as const;
+
 export async function abrirProcesoAction(
   _prevState: TraceabilityActionState,
   formData: FormData,
@@ -2748,14 +2766,17 @@ export async function abrirProcesoAction(
       provenanceClass: "original_record",
     });
   } catch (error) {
+    // Un rechazo devuelve lo que el operario mandó, y `AbrirProcesoForm` lo pinta en vez de dejarlo en blanco (el piloto del 2026-12-10,
+    // `lib/formularios/loEnviado.ts`). Sólo los campos de ese formulario: el lote oculto lo pone la página.
+    const enviado = loEnviado(formData, CAMPOS_DE_ABRIR_PROCESO);
     // Parte 2a, tarea 13 (adjudicación I3): `libre_parecida` es un código y no puede decir CUÁL receta publicada coincidió. Se le pregunta a
     // `parecidoDeLaLibre` (tarea 10) con los mismos pasos y la frase la nombra —su nombre y su versión—. Sin coincidencia, o si la pregunta misma
     // falla, queda la frase de siempre, que también es verdad.
     if (libre !== null && error instanceof RecipeError && error.message === "libre_parecida") {
       const parecida = await parecidoDeLaLibre(user.userAccountId, { lotId, pasos: libre.pasos }).catch(() => null);
-      if (parecida !== null) return { error: t("error_receta_libre_parecida_con", { receta: `${parecida.nombre} · v${parecida.version}` }) };
+      if (parecida !== null) return { error: t("error_receta_libre_parecida_con", { receta: `${parecida.nombre} · v${parecida.version}` }), enviado };
     }
-    return { error: await friendlyError(t, error) };
+    return { error: await friendlyError(t, error), enviado };
   }
 
   revalidatePath(`/lots/${lotId}/process`);

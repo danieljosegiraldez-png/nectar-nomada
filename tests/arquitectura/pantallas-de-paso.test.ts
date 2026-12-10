@@ -404,7 +404,10 @@ describe("las pantallas de paso", () => {
     // El desplegable de receta es controlado y su cambio mueve el estado `receta`: sin eso «Libre» no se puede elegir y la Libre no se despliega nunca.
     expect(abrir).toMatch(/name="processRecipeVersionId" value=\{receta\} onChange=\{\(e\) => setReceta\(e\.target\.value\)\}/);
     // Quien despliega la Libre recibe SU elección, SUS vocabularios y SU motivo (con el que lo guarda): el componente en sí lo mide `pantallasDePaso.test.ts`.
-    expect(abrir).toContain("<PasosYMotivoDeLaLibre seleccionada={receta} libre={libre} motivo={motivoDeLibre} onMotivo={setMotivoDeLibre} />");
+    // Y, desde el piloto del 2026-12-10, las filas que devolvió un rechazo (`filasDeLoEnviado`): lo que pintan lo mide `abrirProcesoConservaLoEscrito.test.ts`.
+    expect(abrir).toContain(
+      "<PasosYMotivoDeLaLibre seleccionada={receta} libre={libre} motivo={motivoDeLibre} onMotivo={setMotivoDeLibre} filas={filasDeLoEnviado(enviado)} />",
+    );
     // El campo del motivo se llama como lo lee `libreDelFormulario` (la acción de abrir lo lee por ahí): un nombre distinto lo dejaría sin llegar al servicio.
     const nombreDelCampo = /<textarea\b[^>]*\bname="(\w+)"/;
     const enLaPantalla = nombreDelCampo.exec(bloque(fuente, "export function PasosYMotivoDeLaLibre(", "export function AbrirProcesoForm("))?.[1];
