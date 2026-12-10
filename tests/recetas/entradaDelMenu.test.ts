@@ -86,9 +86,11 @@ import RootLayout from "../../app/layout";
 import RecipesPage from "../../app/recipes/page";
 import { prisma } from "../../lib/db";
 import { menuDeLaCuenta } from "../../lib/menuDeLaCuenta";
+import { ROLE_PROFILES } from "../../lib/rbac/catalog";
 import { permissionKeysAnywhere } from "../../lib/rbac/service";
 import { puedeAutoriaDeReceta } from "../../lib/recetas/autoria";
 import { escribeRecetasEnAlguna } from "../../lib/traceability/processTargets";
+import { ambitoDePlataforma } from "../helpers/ambitoDePlataforma";
 import { assertDefinedWhere } from "../helpers/assertDefinedWhere";
 import { fabricaDeCuentas } from "../helpers/cuentasDeAutoria";
 
@@ -150,6 +152,10 @@ async function ubicacion(organizationId: string | null, padre: string | null, cl
 let fincaA: { orgId: string; lugarId: string };
 let fincaR: { orgId: string; lugarId: string };
 let fincaS: { orgId: string; lugarId: string };
+/** Una organización CON lote cuyo sitio es `confidential`: ni el Coffee Process Manager ni casi nadie lleva `clear_confidential`. */
+let fincaC: { orgId: string; lugarId: string };
+/** Un proyecto de A, con el lote de A dentro: un ámbito de proyecto opera ese lote y no contiene ninguna ubicación. */
+let proyecto: string;
 const ubicacionesSinOrganizacion: string[] = [];
 
 beforeAll(async () => {
@@ -163,6 +169,9 @@ beforeAll(async () => {
   const confidencialDeR = await ubicacion(fincaR.orgId, null, "confidential");
   const hijoDeA = await ubicacion(null, fincaA.lugarId, "internal");
   ubicacionesSinOrganizacion.push(hijoDeA);
+  fincaC = await finca("C", true, { clasificacion: "confidential" });
+  proyecto = (await prisma.project.create({ data: { name: `ENTRADAMENU proyecto ${RUN}`, organizationId: fincaA.orgId }, select: { id: true } })).id;
+  await prisma.lot.updateMany({ where: { organizationId: fincaA.orgId }, data: { projectId: proyecto } });
 
   gestor = await cuentas.cuenta("Coffee Process Manager", { locationId: fincaA.lugarId });
   visor = await cuentas.cuenta("Project Viewer", { locationId: fincaA.lugarId });
@@ -179,6 +188,8 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  // Las cuentas de la matriz antes que las de la fábrica: pueden colgar de un ámbito que creó la fábrica, y la fábrica lo borra.
+  await limpiarMatriz();
   // Las cuentas primero (la fábrica borra sus asignaciones —también la que se añadió a mano— y los ámbitos que creó).
   await cuentas.limpiar();
   const delRun = (await prisma.organization.findMany({ where: assertDefinedWhere({ name: { contains: RUN } }), select: { id: true } })).map((o) => o.id);
@@ -186,6 +197,7 @@ afterAll(async () => {
   // La receta antes que su organización (`process_recipe.organization_id` es RESTRICT).
   await prisma.processRecipe.deleteMany({ where: assertDefinedWhere({ OR: [{ id: { in: recetas } }, { name: { contains: RUN } }] }) });
   await prisma.lot.deleteMany({ where: assertDefinedWhere({ OR: [{ organizationId: { in: orgs } }, { lotCode: { contains: RUN } }] }) });
+  await prisma.project.deleteMany({ where: assertDefinedWhere({ name: { contains: RUN } }) });
   // Primero lo que cuelga (las ubicaciones sin organización y la de D, hija de la de P), después el resto.
   await prisma.location.deleteMany({ where: assertDefinedWhere({ id: { in: ubicacionesSinOrganizacion } }) });
   await prisma.location.deleteMany({ where: assertDefinedWhere({ organizationId: { in: orgs }, parentLocationId: { not: null } }) });
@@ -195,6 +207,8 @@ afterAll(async () => {
   expect(await prisma.organization.count({ where: { name: { contains: RUN } } })).toBe(0);
   expect(await prisma.processRecipe.count({ where: { name: { contains: RUN } } })).toBe(0);
   expect(await prisma.lot.count({ where: { lotCode: { contains: RUN } } })).toBe(0);
+  expect(await prisma.project.count({ where: { name: { contains: RUN } } })).toBe(0);
+  expect(await prisma.userAccount.count({ where: { id: { in: matriz.cuentas } } }), "las cuentas de la matriz").toBe(0);
   expect(await prisma.location.count({ where: { OR: [{ organizationId: { in: orgs } }, { id: { in: ubicacionesSinOrganizacion } }] } })).toBe(0);
 });
 
@@ -240,6 +254,56 @@ async function escribeDeVerdad(cuenta: string): Promise<boolean> {
   });
   for (const { id } of conAlgoQueEscribir) if (await puedeAutoriaDeReceta(cuenta, id)) return true;
   return false;
+}
+
+/** Las cuentas de la matriz de paridad: cualquier perfil del catálogo, en cualquier ámbito, con ajustes por permiso. */
+const matriz = { personas: [] as string[], cuentas: [] as string[], ambitos: [] as string[] };
+type Alcance = "plataforma" | { locationId: string } | { projectId: string };
+type Ajuste = readonly ["grant" | "deny", resourceType: string, action: string];
+
+async function ambitoDe(alcance: Alcance): Promise<string> {
+  if (alcance === "plataforma") return ambitoDePlataforma();
+  const [scopeType, scopeRefId] = "locationId" in alcance ? (["location", alcance.locationId] as const) : (["project", alcance.projectId] as const);
+  const existente = await prisma.scope.findFirst({ where: { scopeType, scopeRefId }, select: { id: true } });
+  if (existente) return existente.id;
+  const creado = await prisma.scope.create({ data: { scopeType, scopeRefId }, select: { id: true } });
+  matriz.ambitos.push(creado.id);
+  return creado.id;
+}
+
+/** Una cuenta con una asignación por cada `[perfil, alcance, ajuste?]`. El ajuste va sobre ESA asignación. */
+async function cuentaCon(asignaciones: readonly (readonly [perfil: string, alcance: Alcance, ajuste?: Ajuste])[]): Promise<string> {
+  const personId = randomUUID();
+  await prisma.person.create({ data: { id: personId, givenName: "TEST", familyName: "EntradaMenuMatriz", displayName: personId } });
+  matriz.personas.push(personId);
+  const userAccountId = randomUUID();
+  await prisma.userAccount.create({ data: { id: userAccountId, personId, status: "active", authProvider: "credentials" } });
+  matriz.cuentas.push(userAccountId);
+  for (const [perfil, alcance, ajuste] of asignaciones) {
+    const roleProfile = await prisma.roleProfile.findUniqueOrThrow({ where: { name: perfil }, select: { id: true } });
+    const asignacion = await prisma.assignment.create({
+      data: { userAccountId, scopeId: await ambitoDe(alcance), roleProfileId: roleProfile.id },
+      select: { id: true },
+    });
+    if (ajuste) {
+      const [efecto, resourceType, action] = ajuste;
+      const permiso = await prisma.permission.findFirstOrThrow({ where: { resourceType, action }, select: { id: true } });
+      await prisma.assignmentPermissionOverride.create({
+        data: { assignmentId: asignacion.id, permissionId: permiso.id, effect: efecto, reason: `TEST EntradaMenu: ${efecto} de ${resourceType}:${action}` },
+      });
+    }
+  }
+  return userAccountId;
+}
+
+/** Las asignaciones primero (los ajustes caen con ellas), y así las de plataforma no sobreviven a la prueba que las crea. */
+async function limpiarMatriz() {
+  if (matriz.cuentas.length) await prisma.assignment.deleteMany({ where: assertDefinedWhere({ userAccountId: { in: matriz.cuentas } }) });
+  if (matriz.ambitos.length) await prisma.scope.deleteMany({ where: assertDefinedWhere({ id: { in: matriz.ambitos } }) });
+  if (matriz.cuentas.length) await prisma.userAccount.deleteMany({ where: assertDefinedWhere({ id: { in: matriz.cuentas } }) });
+  if (matriz.personas.length) await prisma.person.deleteMany({ where: assertDefinedWhere({ id: { in: matriz.personas } }) });
+  matriz.ambitos.length = 0;
+  matriz.personas.length = 0;
 }
 
 describe("la entrada «Recetas» del menú es de quien puede escribir recetas (Daniel, 2026-12-10)", () => {
@@ -305,34 +369,80 @@ describe("la entrada «Recetas» del menú es de quien puede escribir recetas (D
     await expect(RecipesPage()).rejects.toThrow("redirect:/lots");
   });
 
+  /**
+   * **Paridad completa (hallazgo 2 de la revisión).** La versión anterior llevaba cinco cuentas elegidas a mano, y dos mutantes
+   * sobrevivían a la suite: que la regla del servidor aceptara además `location:edit_beneficio` (`lib/recetas/autoria.ts`) y que el
+   * menú se ensanchara a quien opera alguna organización (`|| listRecipeOrganizations(…).length > 0`). Ninguna cuenta de las cinco
+   * los distinguía. Ahora: CADA perfil del catálogo sembrado (`ROLE_PROFILES`), con ámbito de plataforma, de proyecto y de ubicación
+   * —en una organización con lotes, en una sin lotes ni recetas, en una sin lotes con recetas y en un sitio confidencial—; las
+   * combinaciones de dos perfiles que separan «opera» de «escribe»; y los ajustes por permiso. Para cada cuenta, la entrada tiene
+   * que ser la regla REAL (`escribeDeVerdad`, que no usa la selección de candidatas del menú), y si sale, `/recipes` tiene que abrirse.
+   */
   it("paridad: la entrada sale si y sólo si la regla real dice que sí en alguna parte, y entonces /recipes se abre", async () => {
-    const casos = [
-      ["gestor", gestor],
-      ["visor", visor],
-      ["capataz", capataz],
-      ["gestorSinLotes", gestorSinLotes],
-      ["gestorDeR", gestorDeR],
-      ["gestorConfidencialDeR", gestorConfidencialDeR],
-      ["gestorDelHijoDeA (la autoría sube a A)", gestorDelHijoDeA],
-      ["gestorDeP (la autoría baja a D)", gestorDeP],
-      ["ambos", ambos],
-    ] as const;
-    const veredictos: boolean[] = [];
-    for (const [quien, cuenta] of casos) {
-      const puede = await escribeDeVerdad(cuenta);
-      veredictos.push(puede);
-      expect((await destinos(cuenta)).includes("/recipes"), quien).toBe(puede);
-      if (puede) {
-        sesion.cuenta = cuenta;
-        await expect(RecipesPage().then(pintar), `${quien}: la entrada lleva a una página que se abre`).resolves.toContain(es.Traceability.recipesTitle);
+    const alcances: [string, Alcance][] = [
+      ["plataforma", "plataforma"],
+      ["proyecto de A", { projectId: proyecto }],
+      ["sitio de A (con lotes)", { locationId: fincaA.lugarId }],
+      ["sitio de S (sin lotes ni recetas)", { locationId: fincaS.lugarId }],
+      ["sitio de R (sin lotes, con recetas)", { locationId: fincaR.lugarId }],
+      ["sitio confidencial de C (con lotes)", { locationId: fincaC.lugarId }],
+    ];
+    const casos: [string, string][] = [];
+    try {
+      for (const { name: perfil } of ROLE_PROFILES) {
+        for (const [donde, alcance] of alcances) casos.push([`${perfil} @ ${donde}`, await cuentaCon([[perfil, alcance]])]);
       }
+      const combinaciones: [string, (readonly [string, Alcance, Ajuste?])[]][] = [
+        ["Farm Operator @ A + CPM @ C confidencial", [["Farm Operator", { locationId: fincaA.lugarId }], ["Coffee Process Manager", { locationId: fincaC.lugarId }]]],
+        ["Farm Operator @ A + CPM @ S sin lotes", [["Farm Operator", { locationId: fincaA.lugarId }], ["Coffee Process Manager", { locationId: fincaS.lugarId }]]],
+        ["Farm Operator @ proyecto + CPM @ S sin lotes", [["Farm Operator", { projectId: proyecto }], ["Coffee Process Manager", { locationId: fincaS.lugarId }]]],
+        ["Farm Operator @ A + CPM @ R con recetas", [["Farm Operator", { locationId: fincaA.lugarId }], ["Coffee Process Manager", { locationId: fincaR.lugarId }]]],
+        ["Project Viewer @ A + CPM @ proyecto", [["Project Viewer", { locationId: fincaA.lugarId }], ["Coffee Process Manager", { projectId: proyecto }]]],
+        // La unión de permisos de un mismo objetivo: la clave de uno y `clear_confidential` del otro, los dos en C.
+        ["Research Lead @ C + CPM @ C confidencial", [["Research Lead", { locationId: fincaC.lugarId }], ["Coffee Process Manager", { locationId: fincaC.lugarId }]]],
+        ["Farm Manager @ A con grant de lot:approve_exception", [["Farm Manager", { locationId: fincaA.lugarId }, ["grant", "lot", "approve_exception"]]]],
+        ["CPM @ A con deny de lot:approve_exception", [["Coffee Process Manager", { locationId: fincaA.lugarId }, ["deny", "lot", "approve_exception"]]]],
+        ["CPM @ A con deny de classification:clear_internal", [["Coffee Process Manager", { locationId: fincaA.lugarId }, ["deny", "classification", "clear_internal"]]]],
+      ];
+      for (const [quien, asignaciones] of combinaciones) casos.push([quien, await cuentaCon(asignaciones)]);
+      casos.push(
+        ["gestor", gestor],
+        ["visor", visor],
+        ["capataz", capataz],
+        ["gestorSinLotes", gestorSinLotes],
+        ["gestorDeR", gestorDeR],
+        ["gestorConfidencialDeR", gestorConfidencialDeR],
+        ["gestorDelHijoDeA (la autoría sube a A)", gestorDelHijoDeA],
+        ["gestorDeP (la autoría baja a D)", gestorDeP],
+        ["ambos", ambos],
+      );
+
+      const distintas: string[] = [];
+      const portazos: string[] = [];
+      const veredictos: boolean[] = [];
+      for (const [quien, cuenta] of casos) {
+        const puede = await escribeDeVerdad(cuenta);
+        veredictos.push(puede);
+        const entrada = (await destinos(cuenta)).includes("/recipes");
+        if (entrada !== puede) distintas.push(`${quien}: entrada=${entrada}, regla=${puede}`);
+        if (entrada) {
+          sesion.cuenta = cuenta;
+          const abre = await RecipesPage().then(pintar, (error: unknown) => String(error));
+          if (!abre.includes(es.Traceability.recipesTitle)) portazos.push(`${quien}: ${abre.slice(0, 80)}`);
+        }
+      }
+      expect(distintas, "la entrada y la regla real dicen cosas distintas").toEqual([]);
+      expect(portazos, "la entrada lleva a una página que no se abre").toEqual([]);
+      // Control: hay síes y noes de sobra, o la paridad no mide nada.
+      expect(veredictos.filter(Boolean).length, "síes").toBeGreaterThanOrEqual(10);
+      expect(veredictos.filter((v) => !v).length, "noes").toBeGreaterThanOrEqual(10);
+      // Quien lleva los dos perfiles ve las dos puertas.
+      expect(await destinos(ambos)).toEqual(expect.arrayContaining(["/beneficio", "/recipes"]));
+    } finally {
+      // Las asignaciones de la matriz no sobreviven a esta prueba: las de plataforma ven la base entera, y otros archivos corren a la vez.
+      if (matriz.cuentas.length) await prisma.assignment.deleteMany({ where: assertDefinedWhere({ userAccountId: { in: matriz.cuentas } }) });
     }
-    // Control: hay síes y noes, o la paridad no mide nada.
-    expect(veredictos).toContain(true);
-    expect(veredictos).toContain(false);
-    // Quien lleva los dos perfiles ve las dos puertas.
-    expect(await destinos(ambos)).toEqual(expect.arrayContaining(["/beneficio", "/recipes"]));
-  });
+  }, 300_000);
 
   it("a quien no lleva la clave de autoría no se le pregunta el predicado; a quien la lleva, una vez", async () => {
     await menuDeLaCuenta(visor);
