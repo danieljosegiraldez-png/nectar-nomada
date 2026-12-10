@@ -18,7 +18,7 @@
  * **El primer cambio a conciencia: `enzimas` en `sustrato_anadido`** (Daniel, 2026-12-09: «esa categoría está bien, pueden estar
  * bajo enzimas»). La pectinasa con la que se quita el mucílago «se declara como adición» (`estado_cereza.sin_mucilago_por_enzimas`,
  * `tipo_paso.demucilage`; paquete farm-to-green v2, W08, E=processing_aid), y la categoría de una adición sale de este catálogo:
- * sin el valor no había dónde declararla y caía en `co_fermentacion`, que se lee como coinfusión (el hueco que señaló
+ * sin el valor no había dónde declararla y habría caído en `co_fermentacion`, que se lee como coinfusión (el hueco que señaló
  * `docs/reference/farm-management/AUDIT_2026-10-04.md`, P3). No es un ACTO —el acto sigue siendo el tipo de paso, decisión 3—
  * sino el «cómo» de un desmucilaginado o de una adición, como `co_fermentacion` y `doble_mosto`. Va al FINAL, detrás de los
  * alias, para no mover ninguna posición: la semilla pone `displayOrder` por posición. Las tres pruebas de abajo lo fijan.
