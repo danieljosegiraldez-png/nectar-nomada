@@ -7,6 +7,7 @@ import { BeneficioError, actualizarBeneficio, crearBeneficio } from "../../lib/t
 import { concederEditarBeneficio, quitarEditarBeneficio } from "../../lib/traceability/concesiones";
 import { LocationAccessError } from "../../lib/traceability/locations";
 import { mensajeDeConcesion } from "../beneficio/ajustes/mensajes";
+import { loEnviado, type LoEnviado } from "../../lib/formularios/loEnviado";
 
 export type BeneficioFormState = { error?: string };
 
@@ -40,7 +41,11 @@ export async function guardarBeneficioFormAction(_state: BeneficioFormState, for
   redirect(`/beneficio/ajustes?ok=${ok}`);
 }
 
-export type ConcesionFormState = { error?: string };
+/** `enviado`: lo que el operario mandó en un formulario RECHAZADO, para pintarlo otra vez (`lib/formularios/loEnviado.ts`). Sólo lo devuelve conceder. */
+export type ConcesionFormState = { error?: string; enviado?: LoEnviado };
+
+/** Los campos de `FormularioConceder` que un rechazo devuelve (`loEnviado`): la razón, que es lo único que se escribe. No los dos ids ocultos. */
+const CAMPOS_DE_CONCEDER_EDICION = ["reason"] as const;
 
 export async function concederEdicionFormAction(_state: ConcesionFormState, form: FormData): Promise<ConcesionFormState> {
   const user = await getCurrentUser();
@@ -51,7 +56,8 @@ export async function concederEdicionFormAction(_state: ConcesionFormState, form
     const reason = String(form.get("reason") ?? "");
     await concederEditarBeneficio(user.userAccountId, { beneficioId, assignmentId, reason });
   } catch (error) {
-    return { error: mensajeDeConcesion(error) };
+    // Un rechazo devuelve la razón escrita y `FormularioConceder` la pinta en vez de vaciarla (el piloto del 2026-12-10, `lib/formularios/loEnviado.ts`).
+    return { error: mensajeDeConcesion(error), enviado: loEnviado(form, CAMPOS_DE_CONCEDER_EDICION) };
   }
   revalidatePath("/beneficio/ajustes");
   redirect("/beneficio/ajustes?ok=concedido");
