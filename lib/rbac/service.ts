@@ -12,7 +12,7 @@ import { can as resolveCan, resolvePermissions as resolvePermissionsPure } from 
 import { permissionKey } from "./types";
 import { UUID } from "../validation/uuid";
 export { CLASSIFICATION_GATE_DEFERRED, CLASSIFICATION_NOT_APPLICABLE } from "./resolve";
-import type { ClassificationLevel, ResolvedAssignment, ScopeTarget, ScopeType } from "./types";
+import type { AssignmentScope, ClassificationLevel, ResolvedAssignment, ScopeTarget, ScopeType } from "./types";
 
 /**
  * El criterio de "asignación activa ahora mismo": `status: "active"` Y dentro
@@ -229,6 +229,24 @@ export async function permissionKeysAnywhere(userAccountId: string): Promise<Set
     }
   }
   return granted;
+}
+
+/**
+ * Los ámbitos de las asignaciones activas que llevan `clave` —ya con los ajustes por permiso—: la MISMA resolución que
+ * `permissionKeysAnywhere`, sin juntar los ámbitos en uno.
+ *
+ * **Para lo mismo que ella y sólo para eso: decidir qué OFRECER, nunca autorizar.** Lo usa la entrada «Recetas» del menú
+ * (`escribeRecetasEnAlguna`, `lib/traceability/processTargets.ts`) para preguntar la regla de autoría sólo donde puede ser
+ * cierta. Medido en `resolve.ts` el 2026-12-10: un ámbito de proyecto, programa, competición, sesión o experiencia no contiene
+ * nunca un objetivo de ubicación ni de plataforma (`scopeContains`), así que la clave sólo puede llegar a un `can()` de ubicación
+ * desde un ámbito de plataforma o desde uno de ubicación que sea esa ubicación o un antepasado suyo (`conAncestros`). Quién puede
+ * actuar sigue siendo un `can()` contra el objetivo concreto (SECURITY.md §2).
+ */
+export async function ambitosConLaClave(userAccountId: string, clave: string): Promise<AssignmentScope[]> {
+  const assignments = await getResolvedAssignments(userAccountId);
+  return assignments
+    .filter((assignment) => assignment.permissions.some(([resourceType, action]) => permissionKey(resourceType, action) === clave))
+    .map((assignment) => assignment.scope);
 }
 
 /**

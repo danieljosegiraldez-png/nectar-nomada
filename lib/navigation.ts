@@ -24,6 +24,7 @@
  */
 
 import { esSitioDeAbejas } from "./apiary/sitioDeAbejas";
+import { CLAVE_DE_AUTORIA_DE_RECETAS } from "./recetas/claveDeAutoria";
 
 export interface NavEntry {
   /** Key under the `Nav` namespace in messages/*.json. */
@@ -39,6 +40,12 @@ export interface NavEntry {
  */
 interface NavDefinition extends NavEntry {
   requiresAnyOf: readonly string[];
+  /**
+   * La entrada pide ADEMÁS el sí de `escribeRecetasEnAlguna`, que una clave no contesta: quien tiene la
+   * de autoría y no puede escribir recetas en ninguna parte no la ve. Lo pregunta `lib/menuDeLaCuenta.ts`,
+   * que tiene la base delante; aquí llega como booleano para que esto siga siendo puro.
+   */
+  pideQueEscribaRecetas?: true;
 }
 
 const NAV: readonly NavDefinition[] = [
@@ -54,6 +61,20 @@ const NAV: readonly NavDefinition[] = [
   // Las rutas no se mueven todavía (`/lots` sigue donde estaba); eso va en su PR
   // cuando exista el tablero del beneficio, para no mudarlas dos veces.
   { labelKey: "beneficio", href: "/beneficio", requiresAnyOf: ["lot:view", "lot:manage"] },
+  // 2026-12-10, decisión de Daniel: «sí, una entrada de menú: quien puede escribir recetas ve el acceso a
+  // Recetas, y quien no puede no lo ve». Cierra el hueco del Coffee Process Manager (#715, punto 3): escribe
+  // recetas y no lleva `lot:view` ni `lot:manage`, así que «Beneficio» y el botón de `/lots` no le salían y
+  // entraba tecleando `/recipes`. Va detrás de Beneficio porque, para quien opera, Recetas cuelga de ahí.
+  //
+  // **Quien opera lotes sin autoría NO la ve, y es a propósito.** `/recipes` sí le deja entrar (`listRecipes`
+  // acepta a quien opera algún lote) y llega por «Recetas de proceso» de `/lots`; la decisión dice «quien
+  // puede escribir recetas», y ampliarla a quien opera sería otra decisión.
+  {
+    labelKey: "recipes",
+    href: "/recipes",
+    requiresAnyOf: [CLAVE_DE_AUTORIA_DE_RECETAS],
+    pideQueEscribaRecetas: true,
+  },
   // 2026-09-18, decisión de Daniel: «Parcelas» pasa a ser la sección «Finca»
   // —parcelas, cosecha, recolectores, rendimiento—, hermana de «Beneficio».
   // Hereda la regla que tenía Parcelas sin tocarla. `/plots` no se mueve.
@@ -170,6 +191,7 @@ const LANDING_PRIORITY: readonly NavDefinition[] = [
   // nada de arriba —el recolector, cuyo perfil son sus dos `create_own`—. Un capataz o un
   // administrador también lo tienen y siguen entrando en `/lots`. No es una entrada del menú:
   // el menú no crece por esto (ver `tests/navigation.test.ts`, las 10 entradas).
+  // Son 11 desde el 2026-12-10: la de «Recetas», para quien puede escribir recetas, por decisión de Daniel (ADR-100 decía lo contrario).
   { labelKey: "misEntregas", href: "/mis-entregas", requiresAnyOf: ["harvest_delivery:create_own"] },
 ];
 
@@ -270,9 +292,14 @@ function visible(entry: NavDefinition, granted: ReadonlySet<string>): boolean {
  * this section at all", not "may they act on this particular row". Deciding
  * what to *offer* is a wider question than deciding what to *allow*, and the
  * two must not share a resolver.
+ *
+ * `escribeRecetas` es el sí de `escribeRecetasEnAlguna` (ver `pideQueEscribaRecetas`). Por omisión es
+ * `false`: quien no lo pregunta no ofrece la entrada, que es el lado seguro de equivocarse.
  */
-export function buildNavigation(granted: ReadonlySet<string>): NavEntry[] {
-  return NAV.filter((entry) => visible(entry, granted)).map(({ labelKey, href }) => ({ labelKey, href }));
+export function buildNavigation(granted: ReadonlySet<string>, escribeRecetas = false): NavEntry[] {
+  return NAV.filter((entry) => visible(entry, granted) && (!entry.pideQueEscribaRecetas || escribeRecetas)).map(
+    ({ labelKey, href }) => ({ labelKey, href }),
+  );
 }
 
 /**

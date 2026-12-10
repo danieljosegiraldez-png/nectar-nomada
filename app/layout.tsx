@@ -6,8 +6,7 @@ import { NextIntlClientProvider } from "next-intl";
 import { getLocale, getTranslations } from "next-intl/server";
 import "./globals.css";
 import { getCurrentUser } from "../lib/auth/session";
-import { permissionKeysAnywhere } from "../lib/rbac/service";
-import { buildNavigation } from "../lib/navigation";
+import { menuDeLaCuenta } from "../lib/menuDeLaCuenta";
 import { JornadaAbiertaBanner } from "./components/JornadaAbiertaBanner";
 import { LocaleSwitcher } from "./components/LocaleSwitcher";
 import { ServiceWorkerRegistration } from "./components/ServiceWorkerRegistration";
@@ -45,10 +44,10 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   const [user, locale, t] = await Promise.all([getCurrentUser(), getLocale(), getTranslations("Nav")]);
 
   // S2 §4 — "ningún elemento visible que el usuario no pueda usar." The
-  // permission set is resolved once here rather than per link; see
+  // permission set is resolved once per page, in `menuDeLaCuenta`; see
   // permissionKeysAnywhere for why navigation asks a deliberately wider
   // question than authorization does, and why it must never answer one.
-  const navEntries = user ? buildNavigation(await permissionKeysAnywhere(user.userAccountId)) : [];
+  const navEntries = user ? await menuDeLaCuenta(user.userAccountId) : [];
 
   // La huella y no el id: se apunta en el `localStorage` y en los borradores de un teléfono que puede
   // ser compartido. Sirve para saber si la cuenta cambió (páginas guardadas, #703) y de quién es cada

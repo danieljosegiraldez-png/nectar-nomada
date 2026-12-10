@@ -90,6 +90,18 @@ describe("buildNavigation", () => {
     expect(seAlcanzaDesdeElMenu("/finca/trampas/ronda", ["/my-nectar", "/beneficio"])).toBe(false);
   });
 
+  it("«Recetas» sale con la clave de autoría Y el sí del servidor, justo detrás de Beneficio (Daniel, 2026-12-10)", () => {
+    // La clave sola no basta: quien la tiene y no puede escribir recetas en ninguna parte (una organización sin lotes ni recetas) no la ve.
+    // Ese «sí» lo da `escribeRecetasEnAlguna` en `lib/menuDeLaCuenta.ts`, con base; aquí sólo se fija que el menú lo exige.
+    const conRecetas = (granted: string[], escribe: boolean) => buildNavigation(new Set(granted), escribe).map((e) => e.href);
+    expect(conRecetas(["lot:approve_exception"], true)).toEqual(["/my-nectar", "/recipes"]);
+    expect(conRecetas(["lot:approve_exception"], false)).not.toContain("/recipes");
+    expect(hrefs(["lot:approve_exception"]), "sin el sí del servidor, por omisión no sale").not.toContain("/recipes");
+    // Quien opera y escribe (V14) ve las dos puertas, y Recetas va pegada a la sección de la que cuelga para quien opera.
+    const ambos = conRecetas([...FARM_OPERATOR, "lot:approve_exception"], true);
+    expect(ambos.indexOf("/recipes")).toBe(ambos.indexOf("/beneficio") + 1);
+  });
+
   it("la sección Beneficio hereda EXACTAMENTE la regla que tenía Lotes", () => {
     // Si la regla se ensanchara, alguien vería una sección que después le niega
     // lo que hay dentro. Si se estrechara, un operario perdería su entrada.
@@ -183,9 +195,14 @@ describe("buildNavigation", () => {
    * Y el numero sale de `NAV_PERMISSIONS`, derivado de `NAV`: una entrada nueva
    * trae su permiso sola, asi que esto **no puede** volver a medir un visor que
    * no es el mas privilegiado.
+   *
+   * **2026-12-10: son 11, por decisión de Daniel** —la entrada «Recetas» para
+   * quien puede escribir recetas—. Esa entrada pide además el sí del servidor
+   * (`escribeRecetasEnAlguna`), así que el visor más privilegiado lo lleva
+   * también: sin él, esta prueba volvería a medir a uno que no lo es.
    */
-  it("el visor más privilegiado ve 10 entradas — dos por encima de las 8 que caben en un teléfono", () => {
-    expect(hrefs(TODO_PERMISO)).toHaveLength(10);
+  it("el visor más privilegiado ve 11 entradas — tres por encima de las 8 que caben en un teléfono", () => {
+    expect(buildNavigation(new Set(TODO_PERMISO), true)).toHaveLength(11);
   });
 
   /**
@@ -194,9 +211,10 @@ describe("buildNavigation", () => {
    * por la razon correcta — pero un `buildNavigation` que devolviera siempre
    * diez pasaria igual. Esto comprueba que el numero DEPENDE de los permisos.
    */
-  it("y ese 10 depende de los permisos: sin ninguno se ve 1", () => {
+  it("y ese 11 depende de los permisos: sin ninguno se ve 1", () => {
     expect(hrefs([])).toHaveLength(1);
-    expect(NAV_PERMISSIONS.length, "18 claves abren el menú; el fixture viejo traía 10").toBe(18);
+    expect(buildNavigation(new Set(), true), "el sí del servidor sin la clave no abre nada").toHaveLength(1);
+    expect(NAV_PERMISSIONS.length, "19 claves abren el menú (18 hasta la entrada «Recetas»); el fixture viejo traía 10").toBe(19);
   });
 
   it("offers no destination whose permissions the viewer lacks", () => {
