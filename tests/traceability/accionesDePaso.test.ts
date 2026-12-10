@@ -331,6 +331,8 @@ describe("endDryingFormAction — la puerta que ya redirigía con ?error=", () =
 });
 
 describe("abrirProcesoAction — receta o Libre, nunca «sin receta»", () => {
+  // Aquí se mira la FRASE de cada rechazo (`toMatchObject`): desde el piloto del 2026-12-10 el rechazo trae también lo enviado, y eso lo mide entero
+  // `tests/recetas/abrirProcesoConservaLoEscrito.test.ts`.
   const abrir = (extra: Record<string, string> = {}) =>
     form({ lotId: "lote-1", intent: "probar", targetMoisturePct: "11.5", processGradeValueId: "g1", cherryStateValueId: "c1", ...extra });
 
@@ -359,7 +361,7 @@ describe("abrirProcesoAction — receta o Libre, nunca «sin receta»", () => {
     dep.abrir.mockRejectedValueOnce(new RecipeError("libre_parecida"));
     dep.parecido.mockResolvedValueOnce({ recipeId: "r1", recipeVersionId: "v3", version: 2, nombre: "Lavado de la finca", deLaOrganizacion: true });
     const f = abrir({ processRecipeVersionId: "libre", "pasos[0][stepTypeValueId]": "t1" });
-    await expect(abrirProcesoAction({}, f)).resolves.toEqual({ error: "error_receta_libre_parecida_con|Lavado de la finca · v2" });
+    await expect(abrirProcesoAction({}, f)).resolves.toMatchObject({ error: "error_receta_libre_parecida_con|Lavado de la finca · v2" });
     expect(dep.parecido).toHaveBeenCalledWith("actor", { lotId: "lote-1", pasos: [expect.objectContaining({ stepTypeValueId: "t1" })] });
   });
 
@@ -367,14 +369,14 @@ describe("abrirProcesoAction — receta o Libre, nunca «sin receta»", () => {
     const libre = abrir({ processRecipeVersionId: "libre", "pasos[0][stepTypeValueId]": "t1" });
     dep.abrir.mockRejectedValueOnce(new RecipeError("libre_parecida"));
     dep.parecido.mockResolvedValueOnce(null);
-    await expect(abrirProcesoAction({}, libre)).resolves.toEqual({ error: "error_receta_libre_parecida" });
+    await expect(abrirProcesoAction({}, libre)).resolves.toMatchObject({ error: "error_receta_libre_parecida" });
     dep.abrir.mockRejectedValueOnce(new RecipeError("libre_parecida"));
     dep.parecido.mockRejectedValueOnce(new Error("boom"));
-    await expect(abrirProcesoAction({}, libre)).resolves.toEqual({ error: "error_receta_libre_parecida" });
+    await expect(abrirProcesoAction({}, libre)).resolves.toMatchObject({ error: "error_receta_libre_parecida" });
     // Control: con una receta publicada no hay Libre que comparar, y `parecidoDeLaLibre` ni se llama.
     dep.parecido.mockClear();
     dep.abrir.mockRejectedValueOnce(new RecipeError("libre_parecida"));
-    await expect(abrirProcesoAction({}, abrir({ processRecipeVersionId: "v1" }))).resolves.toEqual({ error: "error_receta_libre_parecida" });
+    await expect(abrirProcesoAction({}, abrir({ processRecipeVersionId: "v1" }))).resolves.toMatchObject({ error: "error_receta_libre_parecida" });
     expect(dep.parecido).not.toHaveBeenCalled();
   });
 
@@ -387,29 +389,29 @@ describe("abrirProcesoAction — receta o Libre, nunca «sin receta»", () => {
     dep.parecido.mockResolvedValue(parecida);
     for (const codigo of ["libre_repetida", "libre_sin_pasos", "libre_demasiados_pasos"]) {
       dep.abrir.mockRejectedValueOnce(new RecipeError(codigo));
-      await expect(abrirProcesoAction({}, libre), codigo).resolves.toEqual({ error: `error_receta_${codigo}` });
+      await expect(abrirProcesoAction({}, libre), codigo).resolves.toMatchObject({ error: `error_receta_${codigo}` });
     }
     expect(dep.parecido, "preguntó por el parecido ante un código que no es `libre_parecida`").not.toHaveBeenCalled();
     // Control: la MISMA Libre y la MISMA respuesta resuelta, ante `libre_parecida`, sí preguntan y sí nombran la receta. Sin esto, el «no preguntó» de arriba no distinguiría una
     // acción que compara el código de una que nunca pregunta.
     dep.abrir.mockRejectedValueOnce(new RecipeError("libre_parecida"));
-    await expect(abrirProcesoAction({}, libre)).resolves.toEqual({ error: "error_receta_libre_parecida_con|Lavado de la finca · v2" });
+    await expect(abrirProcesoAction({}, libre)).resolves.toMatchObject({ error: "error_receta_libre_parecida_con|Lavado de la finca · v2" });
     expect(dep.parecido).toHaveBeenCalledTimes(1);
   });
 
   it("una intención, un grado o un estado de cereza en blanco salen con su frase y no con el código crudo (I13)", async () => {
     for (const codigo of ["intent_required", "process_grade_required", "cherry_state_required"]) {
       dep.abrir.mockRejectedValueOnce(new LotProcessError(codigo));
-      await expect(abrirProcesoAction({}, abrir({ processRecipeVersionId: "v1" }))).resolves.toEqual({ error: `error_proceso_${codigo}` });
+      await expect(abrirProcesoAction({}, abrir({ processRecipeVersionId: "v1" }))).resolves.toMatchObject({ error: `error_proceso_${codigo}` });
     }
     // Control: un código sin texto propio sigue por el genérico, con su detalle.
     dep.abrir.mockRejectedValueOnce(new LotProcessError("process_not_found"));
-    await expect(abrirProcesoAction({}, abrir({ processRecipeVersionId: "v1" }))).resolves.toEqual({ error: "error_lot_process|process_not_found" });
+    await expect(abrirProcesoAction({}, abrir({ processRecipeVersionId: "v1" }))).resolves.toMatchObject({ error: "error_lot_process|process_not_found" });
   });
 
   it("sin elegir nada no inventa una receta: el servicio contesta sin_receta y sale su frase", async () => {
     dep.abrir.mockRejectedValueOnce(new LotProcessError("sin_receta"));
-    await expect(abrirProcesoAction({}, abrir({ processRecipeVersionId: "" }))).resolves.toEqual({ error: "error_proceso_sin_receta" });
+    await expect(abrirProcesoAction({}, abrir({ processRecipeVersionId: "" }))).resolves.toMatchObject({ error: "error_proceso_sin_receta" });
     expect(entrada(dep.abrir)).toMatchObject({ processRecipeVersionId: null, libre: null });
   });
 });
@@ -540,7 +542,8 @@ describe("quien no puede, no consigue nada (Ruling INV)", () => {
     { nombre: "registrarIntervencionAction", llamar: () => registrarIntervencionAction({}, form({ ...lote, lotProcessId: "p1", stepTypeValueId: "t1" })), servicio: dep.intervencion, error: { error: "error_access|forbidden" } },
     { nombre: "recordFermentationInterventionAction", llamar: () => recordFermentationInterventionAction({}, form({ ...lote, fermentationRunId: "f1" })), servicio: dep.manejo, error: { error: "error_access|forbidden" } },
     { nombre: "endFermentationAction", llamar: () => endFermentationAction({}, form({ ...lote, fermentationRunId: "f1", outputLotCode: "L-2" })), servicio: dep.terminarFermentacion, error: { error: "error_access|forbidden" } },
-    { nombre: "abrirProcesoAction", llamar: () => abrirProcesoAction({}, form({ ...lote, intent: "probar", targetMoisturePct: "11.5", processRecipeVersionId: "v1" })), servicio: dep.abrir, error: { error: "error_access|forbidden" } },
+    // Desde el piloto del 2026-12-10 su rechazo trae además lo que se mandó (`loEnviado`), sin el lote oculto: `abrirProcesoConservaLoEscrito.test.ts`.
+    { nombre: "abrirProcesoAction", llamar: () => abrirProcesoAction({}, form({ ...lote, intent: "probar", targetMoisturePct: "11.5", processRecipeVersionId: "v1" })), servicio: dep.abrir, error: { error: "error_access|forbidden", enviado: { intent: "probar", targetMoisturePct: "11.5", processRecipeVersionId: "v1" } } },
     { nombre: "bajarBandejaAction", llamar: () => bajarBandejaAction({}, form({ ...lote, dryingRunTrayId: "t1" })), servicio: dep.bajar, error: { error: "sin_acceso" } },
     { nombre: "convertirLibreAction", llamar: () => convertirLibreAction({}, form({ ...lote, lotProcessId: "p1", nombre: "Lavado de la finca" })), servicio: dep.convertir, error: { error: "error_access|forbidden" } },
   ];

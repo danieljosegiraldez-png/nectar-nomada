@@ -100,15 +100,17 @@ beforeEach(() => {
 });
 
 describe("abrirProcesoAction — cada rechazo de la receta sale con su frase, no con el código crudo", () => {
+  // La frase, y sólo la frase (`toMatchObject`): desde el piloto del 2026-12-10 el rechazo trae también lo enviado, que mide
+  // `tests/recetas/abrirProcesoConservaLoEscrito.test.ts`.
   it.each(LOS_DE_LA_RECETA)("%s sale con su frase", async (codigo) => {
     dep.abrir.mockRejectedValueOnce(new LotProcessError(codigo));
-    await expect(abrirProcesoAction({}, abrirForm())).resolves.toEqual({ error: `error_proceso_${codigo}` });
+    await expect(abrirProcesoAction({}, abrirForm())).resolves.toMatchObject({ error: `error_proceso_${codigo}` });
     expect(dep.abrir, "el servicio no llegó a llamarse: el rechazo salió de otra parte").toHaveBeenCalledTimes(1);
   });
 
   it("control: un código del proceso sin frase propia sigue por el genérico, con el código de detalle", async () => {
     dep.abrir.mockRejectedValueOnce(new LotProcessError("process_not_found"));
-    await expect(abrirProcesoAction({}, abrirForm())).resolves.toEqual({ error: "error_lot_process|process_not_found" });
+    await expect(abrirProcesoAction({}, abrirForm())).resolves.toMatchObject({ error: "error_lot_process|process_not_found" });
   });
 
   it("control: sin rechazo la acción abre y redirige (lo de arriba no viene de un formulario mal armado)", async () => {
