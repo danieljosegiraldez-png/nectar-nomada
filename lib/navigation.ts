@@ -197,6 +197,7 @@ const LANDING_PRIORITY: readonly NavDefinition[] = [
   // nada de arriba —el recolector, cuyo perfil son sus dos `create_own`—. Un capataz o un
   // administrador también lo tienen y siguen entrando en `/lots`. No es una entrada del menú:
   // el menú no crece por esto (ver `tests/navigation.test.ts`, las 10 entradas).
+  // Son 11 desde el 2026-12-10: la de «Recetas», para quien puede escribir recetas, por decisión de Daniel (ADR-100 decía lo contrario).
   { labelKey: "misEntregas", href: "/mis-entregas", requiresAnyOf: ["harvest_delivery:create_own"] },
 ];
 

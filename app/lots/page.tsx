@@ -84,7 +84,8 @@ export default async function LotsPage({ searchParams }: { searchParams: Promise
             are process configuration used from the batch flow, and S2
             consolidated that bar from ten entries precisely so it would fit a
             phone. A test asserts it stays at eight or fewer, and it was right
-            to refuse a ninth. */}
+            to refuse a ninth.
+            Ya no es del todo así: desde el 2026-12-10, por decisión de Daniel, «Recetas» SÍ está en el menú para quien puede escribir recetas (`lib/navigation.ts`); este botón sigue siendo la puerta de quien opera lotes. */}
         {canManageLots ? (
           <Link href="/recipes" className="nn-button-quiet">
             {t("recipesTitle")}
