@@ -93,7 +93,7 @@ const BASE: Props = {
   sinonimos: [],
 };
 
-/** Lo que el operario «escribió» al añadir: una fermentación con cinco ejes, dos adiciones, dos fines (uno con su lectura de cierre), dos metas y dos capacidades. */
+/** Lo que el operario «escribió» al añadir: una fermentación con sus cinco ejes de desplegable, dos adiciones, dos fines (uno con su lectura de cierre), dos metas y dos capacidades. */
 const FERMENTACION: PasoInicial = {
   ...pasoEnBlanco(),
   stepTypeValueId: "tipo-fermentation",
@@ -105,7 +105,8 @@ const FERMENTACION: PasoInicial = {
   temperaturaMinC: "18",
   temperaturaMaxC: "12",
   fuenteMicrobianaValueId: "fm-cultivo",
-  fisicoValueId: "",
+  // El físico sólo lo pinta una fermentación: en blanco, como estaba, nadie vigilaba que volviera (el control de las idas y vueltas lo dice).
+  fisicoValueId: "fi-ozono",
   horasMin: "24",
   horasSugeridas: "36",
   horasMax: "",
@@ -142,12 +143,14 @@ const SECADO_GUARDADO: PasoInicial = {
   capacidadesRequeridas: ["ca-sellable", "ca-frio"],
   metas: [{ variable: "moisture", moment: "final", unit: "%", targetValue: "11", minValue: "10", maxValue: "12", note: "", everyHours: "" }],
 };
-/** …y lo que el operario manda: otro modo, la humedad cambiada, sin «opcional» ni «fin por tiempo», sin fines, sin metas y con UNA capacidad. */
+/** …y lo que el operario manda: otro modo, el volteo y la humedad cambiados, sin «opcional» ni «fin por tiempo», sin fines, sin metas y con UNA capacidad. */
 const SECADO_EDITADO: PasoInicial = {
   ...SECADO_GUARDADO,
   intencion: "secar en cama africana",
   opcional: false,
   modoSecado: "african_bed_outdoor",
+  // El volteo sólo lo pinta un secado, y heredado de lo guardado nadie vigilaba que volviera lo editado.
+  volteoCadaHoras: "6",
   humedadMinPct: "11.5",
   humedadMaxPct: "10.5",
   finPorTiempo: false,
@@ -155,6 +158,44 @@ const SECADO_EDITADO: PasoInicial = {
   capacidadesRequeridas: ["ca-frio"],
   metas: [],
 };
+/**
+ * Un lavado: con el desmucilaginado, el único tipo que pinta el mucílago objetivo, y el único que pinta el medio (`EJES_POR_TIPO_DE_PASO`). Sin él, una
+ * regresión que hiciera perder esos dos campos tras un rechazo —justo el que la cabecera de `useVueltaDeLaAccion` cita como confirmado en el navegador—
+ * pasaría todo en verde (revisión de la Tanda 2, H1). Esto es lo que el operario manda al añadir…
+ */
+const LAVADO: PasoInicial = {
+  ...pasoEnBlanco(),
+  stepTypeValueId: "tipo-washing",
+  intencion: "lavar en canal",
+  estadoFrutoValueId: "ef-desp",
+  mucilagoObjetivo: "25",
+  medioValueId: "me-agua",
+  horasMin: "1",
+  horasSugeridas: "3",
+  horasMax: "7",
+};
+/** …y al editar uno guardado: el operario cambia el mucílago y las horas máximas, y VACÍA el medio —un campo vaciado vuelve vacío, no con lo guardado—. */
+const LAVADO_GUARDADO: PasoInicial = { ...LAVADO, mucilagoObjetivo: "0", horasMax: "9" };
+const LAVADO_EDITADO: PasoInicial = { ...LAVADO, medioValueId: "" };
+
+/** Una ida y vuelta: lo que el operario manda (`enviado`) y el paso sobre el que se vuelve a pintar tras el rechazo (`base`: en blanco al añadir, el guardado al editar). */
+interface IdaYVuelta {
+  modo: "agregar" | "editar";
+  enviado: PasoInicial;
+  base: PasoInicial;
+}
+/**
+ * Las idas y vueltas de este archivo. Las pruebas de ida y vuelta salen de aquí, y el control de cobertura de abajo también: un campo suelto que ninguna
+ * manda DISTINTO de su paso de partida es uno que nadie vigila —tomarlo de lo guardado en `pasoDeLoEnviado`, o quitarlo de `CAMPOS_DE_PASO`, volvería a
+ * pintar lo mismo y la ida y vuelta seguiría cuadrando—. La revisión de la Tanda 2 lo midió así: el mucílago y el medio no se pintaban en ninguna, y
+ * quitarlos de la lista blanca no tumbaba ninguna de las 549 pruebas relacionadas.
+ */
+const IDAS_Y_VUELTAS = {
+  anadirFermentacion: { modo: "agregar", enviado: FERMENTACION, base: pasoEnBlanco() },
+  guardarSecado: { modo: "editar", enviado: SECADO_EDITADO, base: SECADO_GUARDADO },
+  anadirLavado: { modo: "agregar", enviado: LAVADO, base: pasoEnBlanco() },
+  guardarLavado: { modo: "editar", enviado: LAVADO_EDITADO, base: LAVADO_GUARDADO },
+} as const satisfies Record<string, IdaYVuelta>;
 
 function pintar(props: Partial<Props>, estado?: unknown): string {
   dep.estado = estado;
@@ -178,6 +219,17 @@ const alerta = (html: string): string | null => {
   const m = /<p\b[^>]*\brole="alert"[^>]*>([\s\S]*?)<\/p>/.exec(html);
   return m === null ? null : aTexto(m[1]!);
 };
+/** Las props del formulario de un caso: al añadir, sólo el paso; al editar, además el paso oculto. */
+const propsDe = (modo: IdaYVuelta["modo"], inicial: PasoInicial): Partial<Props> =>
+  modo === "agregar" ? { inicial } : { modo: "editar", stepId: "p9", inicial };
+/** Manda `caso.enviado`, el servicio lo rechaza con `codigo`, y se vuelve a pintar sobre `caso.base` con lo que devolvió la acción DE VERDAD. */
+async function idaYVuelta(caso: IdaYVuelta, codigo: string): Promise<{ envio: [string, string][]; html: string }> {
+  const envio = envioDe(propsDe(caso.modo, caso.enviado));
+  const [servicio, accion] = caso.modo === "agregar" ? [dep.agregar, agregarPasoAction] : [dep.actualizar, actualizarPasoAction];
+  servicio.mockRejectedValueOnce(new RecipeError(codigo));
+  const estado = await accion({}, form(envio));
+  return { envio, html: pintar(propsDe(caso.modo, caso.base), estado) };
+}
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -221,26 +273,56 @@ describe("agregarPasoAction y actualizarPasoAction — un rechazo devuelve lo en
 
 describe("FormularioDePaso — tras un rechazo pinta lo que el operario mandó, no lo guardado", () => {
   it("ida y vuelta — añadir: el formulario en blanco, pintado con lo que devolvió agregarPasoAction, manda LO MISMO que se envió", async () => {
-    const envio = envioDe({ inicial: FERMENTACION });
-    dep.agregar.mockRejectedValueOnce(new RecipeError("rango_invalido"));
-    const estado = await agregarPasoAction({}, form(envio));
-    const html = pintar({ inicial: pasoEnBlanco() }, estado);
+    const { envio, html } = await idaYVuelta(IDAS_Y_VUELTAS.anadirFermentacion, "rango_invalido");
     expect([...formDataDeHtml(html).entries()]).toEqual(envio);
     expect(alerta(html)).toBe("error_receta_rango_invalido");
   });
 
   it("ida y vuelta — guardar: pintado sobre el paso GUARDADO con lo que devolvió actualizarPasoAction, manda lo editado, sin resucitar filas ni casillas quitadas", async () => {
-    const envio = envioDe({ modo: "editar", stepId: "p9", inicial: SECADO_EDITADO });
     // Control: lo editado de verdad difiere de lo guardado en lo que esta prueba vigila —si no, la ida y vuelta pasaría pintando lo guardado—.
-    const guardado = envioDe({ modo: "editar", stepId: "p9", inicial: SECADO_GUARDADO });
+    const guardado = envioDe(propsDe("editar", SECADO_GUARDADO));
+    const editado = envioDe(propsDe("editar", SECADO_EDITADO));
     for (const n of ["opcional", "finPorTiempo", "fines[0][variable]", "metas[0][variable]"]) {
-      expect(guardado.some(([m]) => m === n) && !envio.some(([m]) => m === n), `control: «${n}» está en lo guardado y no en lo editado`).toBe(true);
+      expect(guardado.some(([m]) => m === n) && !editado.some(([m]) => m === n), `control: «${n}» está en lo guardado y no en lo editado`).toBe(true);
     }
     expect(guardado.filter(([n]) => n === "capacidadesRequeridas").length).toBe(2);
-    dep.actualizar.mockRejectedValueOnce(new RecipeError("porcentaje_fuera_de_rango"));
-    const estado = await actualizarPasoAction({}, form(envio));
-    const html = pintar({ modo: "editar", stepId: "p9", inicial: SECADO_GUARDADO }, estado);
+    const { envio, html } = await idaYVuelta(IDAS_Y_VUELTAS.guardarSecado, "porcentaje_fuera_de_rango");
     expect([...formDataDeHtml(html).entries()]).toEqual(envio);
+  });
+
+  it("ida y vuelta — añadir un lavado: vuelven el mucílago objetivo, el medio y las horas, que ningún otro tipo de esta prueba pinta", async () => {
+    const { envio, html } = await idaYVuelta(IDAS_Y_VUELTAS.anadirLavado, "mucilago_fuera_de_tramos");
+    expect(envio, "control: el lavado pinta y manda los dos ejes que sólo él tiene").toEqual(
+      expect.arrayContaining([
+        ["mucilagoObjetivo", "25"],
+        ["medioValueId", "me-agua"],
+      ]),
+    );
+    expect([...formDataDeHtml(html).entries()]).toEqual(envio);
+    expect(alerta(html)).toBe("error_receta_mucilago_fuera_de_tramos");
+  });
+
+  it("ida y vuelta — guardar un lavado: pintado sobre el GUARDADO, vuelve el mucílago y las horas editados, y el medio vaciado sigue vacío", async () => {
+    const { envio, html } = await idaYVuelta(IDAS_Y_VUELTAS.guardarLavado, "mucilago_fuera_de_tramos");
+    expect(envio, "control: lo editado manda el medio VACÍO, y lo guardado lo tenía").toEqual(expect.arrayContaining([["medioValueId", ""]]));
+    expect(LAVADO_GUARDADO.medioValueId).toBe("me-agua");
+    expect([...formDataDeHtml(html).entries()]).toEqual(envio);
+  });
+
+  it("control de las idas y vueltas: cada campo suelto del paso se manda, en alguna, DISTINTO del paso sobre el que se vuelve a pintar", () => {
+    const blanco = pasoEnBlanco();
+    const sueltos = (Object.keys(blanco) as (keyof PasoInicial)[]).filter((campo) => !Array.isArray(blanco[campo]));
+    // Los mismos 21 que `CAMPOS_DE_PASO` nombra sin patrón: 18 de texto, la regla de fin y las dos casillas. Un campo nuevo de `PasoInicial` entra aquí
+    // solo —`pasoEnBlanco` no compila sin él— y esta prueba cae hasta que alguna ida y vuelta lo mande distinto.
+    expect(sueltos, "control: los sueltos de PasoInicial").toHaveLength(21);
+    const vigilado = (campo: keyof PasoInicial): boolean =>
+      Object.values(IDAS_Y_VUELTAS).some(({ modo, enviado, base }: IdaYVuelta) => {
+        const envio = new Map(envioDe(propsDe(modo, enviado)));
+        const deBase = base[campo];
+        // Una casilla viaja si está marcada; un texto, si se pinta (un eje que el tipo no muestra no viaja, y entonces no prueba nada).
+        return typeof deBase === "boolean" ? envio.has(campo) !== deBase : envio.has(campo) && envio.get(campo) !== deBase;
+      });
+    expect(sueltos.filter((campo) => !vigilado(campo)), "sueltos que ninguna ida y vuelta manda distinto de su paso de partida").toEqual([]);
   });
 
   it("control: sin rechazo, y con un error sin lo enviado, pinta lo de hoy —al añadir, en blanco; al editar, lo guardado—", () => {
