@@ -165,6 +165,9 @@ export async function armarLoteAction(_prev: RecepcionActionState, formData: For
   redirect(`/lots/${loteId}`);
 }
 
+/** Los campos de `MermaForm` que un rechazo devuelve: kilos, motivo y hora. No la recepción oculta, ni el desfase que escribe el navegador. */
+const CAMPOS_DE_ANOTAR_MERMA = ["kg", "motivo", "anotadaAt"] as const;
+
 export async function anotarMermaAction(_prev: RecepcionActionState, formData: FormData): Promise<RecepcionActionState> {
   const yo = await usuario();
   try {
@@ -175,18 +178,21 @@ export async function anotarMermaAction(_prev: RecepcionActionState, formData: F
       anotadaAt: parseLocalDateTime(texto(formData, "anotadaAt"), String(formData.get(TZ_OFFSET_FIELD) ?? "")),
     });
   } catch (error) {
-    return traducir(error);
+    return { ...(await traducir(error)), enviado: loEnviado(formData, CAMPOS_DE_ANOTAR_MERMA) };
   }
   revalidatePath("/beneficio/recepcion");
   return { ok: true };
 }
+
+/** Los campos de `AnularMermaForm` que un rechazo devuelve: el motivo. No la merma oculta. */
+const CAMPOS_DE_ANULAR_MERMA = ["motivo"] as const;
 
 export async function anularMermaAction(_prev: RecepcionActionState, formData: FormData): Promise<RecepcionActionState> {
   const yo = await usuario();
   try {
     await anularMerma(yo, { mermaId: texto(formData, "mermaId"), motivo: texto(formData, "motivo") });
   } catch (error) {
-    return traducir(error);
+    return { ...(await traducir(error)), enviado: loEnviado(formData, CAMPOS_DE_ANULAR_MERMA) };
   }
   revalidatePath("/beneficio/recepcion");
   return { ok: true };
