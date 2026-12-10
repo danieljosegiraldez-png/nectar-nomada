@@ -29,8 +29,8 @@ export function destinosDelBeneficio(granted: Set<string>) {
     { href: "/lots", clave: "lotes", visible: true },
     // Recetas, sólo quien gestiona lotes (`lot:manage`). Así estaba en la barra de Lotes antes del #383, y el índice lo perdió. Ya no es lo único que abre
     // `/recipes`: desde la Parte 2a `listRecipes` también la abre a quien puede ESCRIBIR recetas (`puedeAutoriaDeReceta`: el Coffee Process Manager, que no lleva
-    // `lot:manage`). A esa persona este índice no le ofrece el enlace, y el botón de `/lots` tampoco (también pide `lot:manage`): llega a `/recipes` si escribe la
-    // dirección, y ningún menú la lleva ahí. Si se le ofrece es decisión de Daniel.
+    // `lot:manage`). A esa persona este índice no le ofrece el enlace, y el botón de `/lots` tampoco (también pide `lot:manage`): desde el 2026-12-10 llega por la
+    // entrada «Recetas» del menú principal, que es de quien puede escribir recetas (decisión de Daniel; `lib/navigation.ts` y `lib/menuDeLaCuenta.ts`).
     { href: "/recipes", clave: "recetas", visible: granted.has("lot:manage") },
     { href: "/reports/proceso", clave: "informe", visible: true },
     { href: "/instalaciones", clave: "instalaciones", visible: granted.has("location:manage_attributes") },
