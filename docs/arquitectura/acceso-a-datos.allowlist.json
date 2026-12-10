@@ -982,6 +982,18 @@
       "verificado": "2026-10-01"
     },
     {
+      "archivo": "lib/rbac/service.ts",
+      "operacion": "can",
+      "razon": "ES el guardia: la autorización de toda la casa sale de aquí. Lee las asignaciones de la cuenta con `getResolvedAssignments`, que es acotada por construcción (su `where` filtra por `userAccountId`), y lo único que le queda propio es subir por los ancestros de una ubicación (`conAncestros`), que no depende de quién pregunta. Hasta el 2026-10-14 `getResolvedAssignments` era privada y el analizador la absorbía; se exportó para que las listas lean los mismos permisos efectivos (ficha 014), y el analizador sólo propaga lo acotado entre funciones privadas.",
+      "verificado": "2026-10-14"
+    },
+    {
+      "archivo": "lib/traceability/lots.ts",
+      "operacion": "resolveLotVisibility",
+      "razon": "Es el resolvedor del que sale el `where` de todas las listas de lotes (y la marca `resolve*Visibility` que hace acotados a sus llamadores). Lee las asignaciones de la cuenta con `getResolvedAssignments` (acotada por construcción) y lo único que le queda propio es bajar por los descendientes de las ubicaciones asignadas (`conDescendientes`), que no depende de quién pregunta. Antes del 2026-10-14 consultaba `assignment` con `where: { userAccountId }` en su propio cuerpo y salía acotada; ahora lee los permisos efectivos de `can()` (ficha 014), y el analizador no propaga lo acotado entre funciones exportadas. Que la lista coincida con `can()` lo prueba `tests/traceability/laListaVeLoQueVeCan.test.ts`.",
+      "verificado": "2026-10-14"
+    },
+    {
       "archivo": "lib/recetas/libre.ts",
       "operacion": "crearRecetaLibreEnTx",
       "razon": "Núcleo con `tx` que crea la receta Libre de un proceso: la receta publicada de la organización, con la clasificación del lote que le pasa quien llama (R8), su versión 1, sus pasos y fases, y su evento de auditoría, todo en la transacción de `abrirProceso`. Recibe el principal sólo para firmar `createdBy` y el evento: no decide nada ni autoriza. Su único llamador es `abrirProceso`, que pidió `requireLotAccess(\"manage\")` sobre el lote con `loteGestionable` antes de abrir su transacción y bloqueó el linaje con `bloquearLinaje` como lo primero de ella; y esa frase NO se sostiene sola (Ruling INV): `tests/arquitectura/pasos-planeados-un-solo-camino.test.ts` falla si otro archivo de `lib/`, `app/`, `scripts/` o `prisma/` nombra la función. No hay otro permiso que pedir, porque una Libre no exige la autoría de recetas (V13).",
