@@ -91,8 +91,8 @@ describe("buildNavigation", () => {
   });
 
   it("«Recetas» sale con la clave de autoría Y el sí del servidor, justo detrás de Beneficio (Daniel, 2026-12-10)", () => {
-    // La clave sola no basta: quien la tiene y no puede escribir recetas en ninguna parte (una organización sin lotes) no la ve.
-    // Ese «sí» lo da `puedeCrearRecetaEnAlguna` en `lib/menuDeLaCuenta.ts`, con base; aquí sólo se fija que el menú lo exige.
+    // La clave sola no basta: quien la tiene y no puede escribir recetas en ninguna parte (una organización sin lotes ni recetas) no la ve.
+    // Ese «sí» lo da `escribeRecetasEnAlguna` en `lib/menuDeLaCuenta.ts`, con base; aquí sólo se fija que el menú lo exige.
     const conRecetas = (granted: string[], escribe: boolean) => buildNavigation(new Set(granted), escribe).map((e) => e.href);
     expect(conRecetas(["lot:approve_exception"], true)).toEqual(["/my-nectar", "/recipes"]);
     expect(conRecetas(["lot:approve_exception"], false)).not.toContain("/recipes");
@@ -198,7 +198,7 @@ describe("buildNavigation", () => {
    *
    * **2026-12-10: son 11, por decisión de Daniel** —la entrada «Recetas» para
    * quien puede escribir recetas—. Esa entrada pide además el sí del servidor
-   * (`puedeCrearRecetaEnAlguna`), así que el visor más privilegiado lo lleva
+   * (`escribeRecetasEnAlguna`), así que el visor más privilegiado lo lleva
    * también: sin él, esta prueba volvería a medir a uno que no lo es.
    */
   it("el visor más privilegiado ve 11 entradas — tres por encima de las 8 que caben en un teléfono", () => {

@@ -38,6 +38,9 @@ import { puedeAutoriaDeReceta } from "../recetas/autoria";
 import { exigeAutoriaDeReceta } from "../recetas/autoria";
 import { RecipeError } from "../recetas/errorDeReceta";
 import { MAX_HORAS } from "../recetas/vocabulario";
+import { CLAVE_DE_AUTORIA_DE_RECETAS } from "../navigation";
+import { ambitosConLaClave } from "../rbac/service";
+import { organizacionesDeLoQueCuelgaDe, resolveOrganizationForLocation } from "./locations";
 
 export class ProcessTargetError extends Error {}
 
@@ -423,6 +426,55 @@ export async function puedeCrearRecetaEnAlguna(userAccountId: string): Promise<b
   if (await puedeAutoriaDeReceta(userAccountId, null)) return true;
   for (const org of await listRecipeOrganizations(userAccountId)) {
     if (await puedeAutoriaDeReceta(userAccountId, org.id)) return true;
+  }
+  return false;
+}
+
+/**
+ * ¿Puede esta cuenta escribir alguna receta? Es la pregunta de la entrada «Recetas» del menú (Daniel, 2026-12-10: «quien puede
+ * escribir recetas ve el acceso a Recetas, y quien no puede no lo ve»), que se pinta en CADA página.
+ *
+ * **La regla es `puedeAutoriaDeReceta`, sin copiarla: lo único que se decide aquí es DÓNDE preguntarla.** Hasta este cambio el menú
+ * preguntaba `puedeCrearRecetaEnAlguna`, que recorre `listRecipeOrganizations` —una `requireLotAccess` por cada organización con lotes de
+ * la plataforma—: medido con el log de Prisma, el Coffee Process Manager de una finca pagaba 130 consultas en cada página con 3
+ * organizaciones con lotes en la base, 156 con 4, 208 con 6 y 364 con 12, unas 26 más por cada organización AJENA. Ahora:
+ * - las candidatas salen de las asignaciones de la cuenta que llevan la clave (`ambitosConLaClave`, la misma resolución que
+ *   `permissionKeysAnywhere`). Una de plataforma decide con la comprobación de plataforma de `exigeAutoriaDeReceta`
+ *   (`puedeAutoriaDeReceta(cuenta, null)`); una de ubicación L sólo puede servir en la organización de L (`resolveOrganizationForLocation`)
+ *   y en las que declaran lo que cuelga de L (`organizacionesDeLoQueCuelgaDe`), porque `can()` sólo baja de una ubicación a sus
+ *   descendientes; los demás tipos de ámbito no contienen nunca un objetivo de ubicación ni de plataforma (`scopeContains`);
+ * - y a cada candidata se le pregunta la regla real, `puedeAutoriaDeReceta(cuenta, organización)`.
+ *
+ * **Y sólo cuentan las organizaciones donde hay algo que escribir: con lotes o con alguna receta que no sea Libre.** Medido el
+ * 2026-12-10: el Process Manager de una organización sin lotes ni recetas tiene la autoría (`puedeAutoriaDeReceta` dice que sí: no pide
+ * lotes) y `/recipes` lo devuelve a `/lots` —`listRecipes` no le enseña nada y no puede crear ninguna, porque `/recipes/new` sólo ofrece
+ * organizaciones con lotes—; ofrecerle la entrada sería ofrecerle un portazo (S2 §4). El de una organización sin lotes CON recetas sí
+ * entra y las escribe (las ve en la lista y las edita), y hasta este cambio no veía la entrada. Es la misma frontera que `listRecipes`
+ * (que no lista Libres) y `listRecipeOrganizations` (que sólo ofrece organizaciones con lotes).
+ *
+ * El coste ya no depende de cuántas organizaciones haya en la plataforma, sólo de las de la cuenta: la prueba lo fija
+ * (`tests/recetas/entradaDelMenu.test.ts`), y la de paridad la compara con la regla real preguntada en TODAS las organizaciones.
+ */
+export async function escribeRecetasEnAlguna(userAccountId: string): Promise<boolean> {
+  const ambitos = await ambitosConLaClave(userAccountId, CLAVE_DE_AUTORIA_DE_RECETAS);
+  if (ambitos.some((a) => a.scopeType === "platform") && (await puedeAutoriaDeReceta(userAccountId, null))) return true;
+
+  const lugares = ambitos.flatMap((a) => (a.scopeType === "location" && a.scopeRefId ? [a.scopeRefId] : []));
+  if (lugares.length === 0) return false;
+  const candidatas = await organizacionesDeLoQueCuelgaDe(lugares);
+  for (const lugar of lugares) {
+    const propia = await resolveOrganizationForLocation(lugar);
+    if (propia) candidatas.add(propia);
+  }
+  if (candidatas.size === 0) return false;
+
+  const conAlgoQueEscribir = await prisma.organization.findMany({
+    where: { id: { in: [...candidatas] }, OR: [{ lots: { some: {} } }, { processRecipes: { some: { esLibre: false } } }] },
+    select: { id: true },
+    orderBy: { id: "asc" },
+  });
+  for (const { id } of conAlgoQueEscribir) {
+    if (await puedeAutoriaDeReceta(userAccountId, id)) return true;
   }
   return false;
 }

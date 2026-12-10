@@ -986,6 +986,12 @@
       "operacion": "crearRecetaLibreEnTx",
       "razon": "Núcleo con `tx` que crea la receta Libre de un proceso: la receta publicada de la organización, con la clasificación del lote que le pasa quien llama (R8), su versión 1, sus pasos y fases, y su evento de auditoría, todo en la transacción de `abrirProceso`. Recibe el principal sólo para firmar `createdBy` y el evento: no decide nada ni autoriza. Su único llamador es `abrirProceso`, que pidió `requireLotAccess(\"manage\")` sobre el lote con `loteGestionable` antes de abrir su transacción y bloqueó el linaje con `bloquearLinaje` como lo primero de ella; y esa frase NO se sostiene sola (Ruling INV): `tests/arquitectura/pasos-planeados-un-solo-camino.test.ts` falla si otro archivo de `lib/`, `app/`, `scripts/` o `prisma/` nombra la función. No hay otro permiso que pedir, porque una Libre no exige la autoría de recetas (V13).",
       "verificado": "2026-10-14"
+    },
+    {
+      "archivo": "lib/traceability/processTargets.ts",
+      "operacion": "escribeRecetasEnAlguna",
+      "razon": "La pregunta de la entrada «Recetas» del menú (decisión de Daniel del 2026-12-10), que se pinta en cada página. Recibe el principal para preguntar por él y no autoriza nada: no devuelve filas, sólo un booleano, y ese booleano lo decide `puedeAutoriaDeReceta` (`lib/recetas/autoria.ts`, que llega a `can()`) sobre cada organización candidata, o la comprobación de plataforma de la misma regla. Lo que lee por su cuenta son hechos que eligen DÓNDE preguntar: los ámbitos de sus propias asignaciones que llevan la clave (`ambitosConLaClave`), las organizaciones de esas ubicaciones y de lo que cuelga de ellas, y cuáles de ésas tienen lotes o recetas no Libres. Su único llamador es `menuDeLaCuenta` (`lib/menuDeLaCuenta.ts`), que decide qué se OFRECE, nunca qué se permite: `/recipes` vuelve a autorizar con `listRecipes`. La paridad con la regla real preguntada en todas las organizaciones la fija `tests/recetas/entradaDelMenu.test.ts`.",
+      "verificado": "2026-12-10"
     }
   ],
   "dependen_del_llamador": [
@@ -1648,6 +1654,12 @@
       "operacion": "avisosDeRecepcion",
       "razon": "No recibe principal. Para el lote que recibe, lee por el resolvedor el proceso que lo cubre y, si la receta de ese proceso declara un paso `reception`, las recepciones de cereza de la ascendencia del lote (id, fecha de recibo y Brix) contra la banda de Brix del paso; devuelve esas cifras y los avisos —también el de que la receta no declara el paso o su banda, PE-77/78—, no filas de recepción ni de lote. Devuelve datos de las recepciones de TODA la ascendencia, incluidas las de lotes que quien mira quizá no ve (Ruling INV). Al escribirse no la llama nadie fuera de sus pruebas: la llamará avisosParaLaPagina (lib/recetas/paraLasPantallas.ts, tarea 13 de la Parte 2a), que autoriza el lote con requireLotAccess(view) y filtra lo que enseña de las recepciones de lotes que quien mira no ve, antes de pasarle el cliente global. Quien la llame debe haber autorizado el lote antes, y que nadie más que esa puerta la importe lo fija tests/arquitectura/avisos-de-recepcion-por-una-puerta.test.ts (R15).",
       "verificado": "2026-10-16"
+    },
+    {
+      "archivo": "lib/traceability/locations.ts",
+      "operacion": "organizacionesDeLoQueCuelgaDe",
+      "razon": "No recibe principal: es un hecho de la jerarquía, la inversa «hacia abajo» de `lugaresDeOrganizacion` (las organizaciones que declaran las ubicaciones que cuelgan de unas dadas). Devuelve ids de organización, no filas. Su único llamador es `escribeRecetasEnAlguna` (`lib/traceability/processTargets.ts`), que la usa para elegir en qué organizaciones preguntar `puedeAutoriaDeReceta`, partiendo de las ubicaciones de las propias asignaciones de la cuenta; lo que decide es esa regla, no este conjunto.",
+      "verificado": "2026-12-10"
     }
   ]
 }

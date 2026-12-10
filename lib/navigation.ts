@@ -40,7 +40,7 @@ export interface NavEntry {
 interface NavDefinition extends NavEntry {
   requiresAnyOf: readonly string[];
   /**
-   * La entrada pide ADEMÁS el sí de `puedeCrearRecetaEnAlguna`, que una clave no contesta: quien tiene la
+   * La entrada pide ADEMÁS el sí de `escribeRecetasEnAlguna`, que una clave no contesta: quien tiene la
    * de autoría y no puede escribir recetas en ninguna parte no la ve. Lo pregunta `lib/menuDeLaCuenta.ts`,
    * que tiene la base delante; aquí llega como booleano para que esto siga siendo puro.
    */
@@ -298,7 +298,7 @@ function visible(entry: NavDefinition, granted: ReadonlySet<string>): boolean {
  * what to *offer* is a wider question than deciding what to *allow*, and the
  * two must not share a resolver.
  *
- * `escribeRecetas` es el sí de `puedeCrearRecetaEnAlguna` (ver `pideQueEscribaRecetas`). Por omisión es
+ * `escribeRecetas` es el sí de `escribeRecetasEnAlguna` (ver `pideQueEscribaRecetas`). Por omisión es
  * `false`: quien no lo pregunta no ofrece la entrada, que es el lado seguro de equivocarse.
  */
 export function buildNavigation(granted: ReadonlySet<string>, escribeRecetas = false): NavEntry[] {
