@@ -174,10 +174,14 @@ export interface TraceabilityActionState {
   /**
    * Lo que el operario mandó en un formulario RECHAZADO, para pintarlo otra vez en vez de lo guardado (`lib/formularios/loEnviado.ts`, que dice por qué y
    * cómo). Sólo lo devuelve una acción cuyo formulario ya lo sepa pintar: abrir un proceso (el piloto del 2026-12-10) y, desde la Tanda 2, las otras cinco
-   * del proceso del lote (registrar un manejo, cerrar, cambiar el objetivo, cambiar la intención y devolver a secado) y convertir la Libre.
+   * del proceso del lote (registrar un manejo, cerrar, cambiar el objetivo, cambiar la intención y devolver a secado), convertir la Libre, y añadir y
+   * guardar un paso de receta.
    */
   enviado?: LoEnviado;
-  /** Lo mismo para los grupos de casillas con un mismo `name`, que `enviado` no puede llevar enteros (`loEnviadoRepetido`): las lecturas de un manejo. */
+  /**
+   * Lo mismo para los grupos de casillas con un mismo `name`, que `enviado` no puede llevar enteros (`loEnviadoRepetido`): las lecturas de un manejo y las
+   * capacidades de un paso.
+   */
   enviadoRepetido?: LoEnviadoRepetido;
 }
 
@@ -1449,6 +1453,41 @@ export async function crearRecetaAction(
   redirect(`/recipes/${recipeId}?ok=receta_creada`);
 }
 
+/**
+ * Los campos de `FormularioDePaso` que un rechazo de añadir o de guardar un paso devuelve (`loEnviado`, como el piloto; los pinta `pasoDeLoEnviado`): todo
+ * lo que el operario escribe o elige del paso, con las filas de adiciones, fines y metas. No la receta, la versión, la posición ni el paso, que son ocultos
+ * que pone la página; tampoco la unidad de un fin o de una meta, que el formulario deriva de la variable al pintar. La lectura de cierre de un fin SÍ: es un
+ * dato del paso que el formulario reenvía sin enseñarlo, y sin ella guardar tras un rechazo se la llevaría (`FormularioDePaso`, «editar no puede perder datos»).
+ */
+const CAMPOS_DE_PASO = [
+  "stepTypeValueId",
+  "intencion",
+  "opcional",
+  "estadoFrutoValueId",
+  "mucilagoObjetivo",
+  "oxigenoValueId",
+  "temperaturaValueId",
+  "temperaturaMinC",
+  "temperaturaMaxC",
+  "fuenteMicrobianaValueId",
+  "medioValueId",
+  "fisicoValueId",
+  "modoSecado",
+  "horasMin",
+  "horasSugeridas",
+  "horasMax",
+  "volteoCadaHoras",
+  "humedadMinPct",
+  "humedadMaxPct",
+  "finPorTiempo",
+  "reglaDeFin",
+  /^adiciones\[\d+\]\[(categoriaValueId|cantidad|unidad|momento)\]$/,
+  /^fines\[\d+\]\[(variable|operador|valor|desdeLecturaId)\]$/,
+  /^metas\[\d+\]\[(variable|moment|targetValue|minValue|maxValue|everyHours|note)\]$/,
+] as const;
+/** …y su grupo de casillas, que `loEnviado` no puede devolver entero (`loEnviadoRepetido`): las capacidades que pide el paso. */
+const REPETIDOS_DE_PASO = ["capacidadesRequeridas"] as const;
+
 /** Añadir un paso a un borrador, detrás del paso que dice el formulario (o al principio). */
 export async function agregarPasoAction(
   _prevState: TraceabilityActionState,
@@ -1466,7 +1505,11 @@ export async function agregarPasoAction(
       paso: pasoDeFormulario(formData),
     });
   } catch (error) {
-    return { error: await friendlyError(t, error) };
+    return {
+      error: await friendlyError(t, error),
+      enviado: loEnviado(formData, CAMPOS_DE_PASO),
+      enviadoRepetido: loEnviadoRepetido(formData, REPETIDOS_DE_PASO),
+    };
   }
 
   revalidatePath(`/recipes/${recipeId}`);
@@ -1489,7 +1532,11 @@ export async function actualizarPasoAction(
       paso: pasoDeFormulario(formData),
     });
   } catch (error) {
-    return { error: await friendlyError(t, error) };
+    return {
+      error: await friendlyError(t, error),
+      enviado: loEnviado(formData, CAMPOS_DE_PASO),
+      enviadoRepetido: loEnviadoRepetido(formData, REPETIDOS_DE_PASO),
+    };
   }
 
   revalidatePath(`/recipes/${recipeId}`);
