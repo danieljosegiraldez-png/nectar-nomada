@@ -15,9 +15,12 @@ import { useState } from "react";
  * - Un `<select>` no controlado NO: React sólo aplica su `defaultValue` al montarlo (`updateOptions(…, true)` en el alta; en una actualización, sólo si
  *   cambia `multiple`). El reinicio lo devuelve a la opción del primer render.
  * - Uno CONTROLADO tampoco: React marca la opción con `selected` pero nunca `defaultSelected`, y el reinicio deja la primera opción —«— Elegir —»—
- *   mientras el estado de React sigue diciendo otra cosa. Lo mismo una casilla controlada (`defaultChecked` sólo se fija al montar). Y nada lo
- *   repara después: React restaura los controlados en un evento `change`, no en `reset`. O sea que el desplegable de receta y los de cada fila de
- *   la Libre, que T13 hizo controlados para sobrevivir a un rechazo, quedaban en blanco igual.
+ *   mientras el estado de React sigue diciendo otra cosa. Lo mismo una casilla controlada (`defaultChecked` sólo se fija al montar). Y no se repara
+ *   solo: el reinicio no avisa al estado, así que el DOM sigue en blanco hasta que el dueño de ese estado se repinta por otra causa (React vuelve a
+ *   escribir entonces el valor controlado), y reenviar sin tocar nada manda el valor reiniciado. **Confirmado en el navegador el 2026-12-10**, sobre
+ *   `main`: tras un rechazo, el desplegable de receta, el tipo de paso y el mucílago de la fila volvieron a su primera opción, y cambiaron ocho de los
+ *   catorce campos de una Libre de una fila; con la `key`, ninguno de los 29 de una Libre de tres. O sea que el desplegable de receta y los de cada fila de la Libre, que T13
+ *   hizo controlados para sobrevivir a un rechazo, quedaban en blanco igual.
  * - Con una `key` nueva el `<form>` es OTRO: el viejo se desmonta con su reinicio pendiente, y el nuevo nace sin él (la marca de reinicio sólo la pone
  *   el `<form>` que se envió, al repintarse). Así nada se reinicia, y cada campo nace con lo enviado: los no controlados por su `defaultValue`, y el
  *   estado de React por su valor inicial.

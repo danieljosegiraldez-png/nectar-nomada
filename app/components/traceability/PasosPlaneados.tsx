@@ -22,8 +22,9 @@ import type { LoEnviado } from "../../../lib/formularios/loEnviado";
  *
  * **Las filas son estado de React CONTROLADO.** React 19 reinicia los campos sin controlar cuando una acción termina, también cuando
  * devuelve un error: una Libre rechazada —porque se parece a una publicada y falta el motivo— no puede obligar a escribir otra vez cada paso.
- * **Corregido el 2026-12-10: controlado no bastaba** (leído en el código de `react-dom` 19.2.8; el navegador lo confirma o no en la prueba del
- * piloto). El reinicio es un `form.reset()` nativo y devuelve también los `<select>` y las casillas
+ * **Corregido el 2026-12-10: controlado no bastaba** (leído en el código de `react-dom` 19.2.8 y **confirmado en el navegador** el mismo día: sobre
+ * `main`, tras un rechazo, el desplegable de receta, el tipo de paso y el mucílago de la fila volvieron a «— Elige una receta —» / «— Elegir —» /
+ * «— Sin declarar —» —ocho de los catorce campos de una Libre de una fila—, y con este arreglo no cambió ninguno de los 29 de una Libre de tres). El reinicio es un `form.reset()` nativo y devuelve también los `<select>` y las casillas
  * controlados a su primera opción (React nunca les pone `defaultSelected` ni, tras montar, `defaultChecked`), mientras el estado sigue diciendo otra
  * cosa. Lo que los salva es que el `<form>` de `AbrirProcesoForm` se remonta con cada respuesta (`useVueltaDeLaAccion`) y estas filas nacen de lo
  * enviado (`filasDeLoEnviado`, abajo).
@@ -247,12 +248,21 @@ export function filasDeLoEnviado(enviado: LoEnviado | undefined): FilaPlaneada[]
   });
 }
 
+/**
+ * La clave de la PRIMERA fila que se añada: una más que la mayor de las que ya hay (0 si no hay ninguna). Con las filas de un rechazo —claves 0..n-1— la
+ * siguiente tiene que ser n; si arrancara en 1 como antes del piloto, «Añadir paso» tras un rechazo de dos o más filas repetiría clave, y con ella el
+ * `key` de React y los `id` `pl-<clave>-…`, y `poner`/`quitar` actuarían sobre dos filas.
+ */
+export function siguienteClaveDeFila(filas: readonly FilaPlaneada[]): number {
+  return Math.max(-1, ...filas.map((f) => f.clave)) + 1;
+}
+
 export function PasosPlaneados({ opciones, iniciales = [filaPlaneadaVacia(0)] }: { opciones: OpcionesParaPlanear; iniciales?: readonly FilaPlaneada[] }) {
   const t = useTranslations("Traceability");
   // `iniciales`: las filas con las que nace —las de un rechazo (`filasDeLoEnviado`) o, por omisión, una vacía—. Sólo cuentan al montar, como todo
   // valor inicial de `useState`; tras un rechazo el `<form>` de `AbrirProcesoForm` se remonta entero (`useVueltaDeLaAccion`) y por eso llegan.
   const [filas, setFilas] = useState<FilaPlaneada[]>([...iniciales]);
-  const [siguiente, setSiguiente] = useState(() => Math.max(-1, ...iniciales.map((f) => f.clave)) + 1);
+  const [siguiente, setSiguiente] = useState(() => siguienteClaveDeFila(iniciales));
 
   const poner: PonerEnLaFila = (clave, campo, valor) => setFilas((fs) => fs.map((f) => (f.clave === clave ? { ...f, [campo]: valor } : f)));
   const anadir = () => {

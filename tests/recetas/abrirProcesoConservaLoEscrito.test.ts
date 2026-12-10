@@ -64,7 +64,7 @@ vi.mock("next/navigation", () => ({
 
 const { abrirProcesoAction } = await import("../../app/actions/traceability");
 const { AbrirProcesoForm } = await import("../../app/components/traceability/ProcesoDelLote");
-const { filasDeLoEnviado, filaPlaneadaVacia } = await import("../../app/components/traceability/PasosPlaneados");
+const { filasDeLoEnviado, filaPlaneadaVacia, siguienteClaveDeFila } = await import("../../app/components/traceability/PasosPlaneados");
 const { LotProcessError } = await import("../../lib/traceability/errorDeProceso");
 const { RecipeError } = await import("../../lib/recetas/errorDeReceta");
 
@@ -310,6 +310,18 @@ describe("AbrirProcesoForm — tras un rechazo pinta lo que el operario mandó, 
     // Control: sin lo enviado, o con lo enviado de una receta publicada (sin filas), una sola fila vacía, como el primer render de hoy.
     expect(filasDeLoEnviado(undefined)).toEqual([filaPlaneadaVacia(0)]);
     expect(filasDeLoEnviado(sinElLote(CON_PUBLICADA))).toEqual([filaPlaneadaVacia(0)]);
+  });
+
+  it("siguienteClaveDeFila: tras un rechazo de tres filas la siguiente es la 3, no la 1 —si repitiera clave, «Añadir paso» duplicaría `key` e `id`—", () => {
+    // El caso que importa: las filas de lo enviado traen 0..n-1, y la primera que se añada tiene que ser n.
+    expect(siguienteClaveDeFila(filasDeLoEnviado(sinElLote(CON_LIBRE)))).toBe(3);
+    expect(siguienteClaveDeFila([filaPlaneadaVacia(5), filaPlaneadaVacia(2)])).toBe(6);
+    // Control: el primer render de hoy (una fila, la 0) sigue dando 1, y sin filas, 0.
+    expect(siguienteClaveDeFila([filaPlaneadaVacia(0)])).toBe(1);
+    expect(siguienteClaveDeFila([])).toBe(0);
+    // Y el componente la usa: una constante (`useState(1)`, lo de antes del piloto) repetiría la clave 1 tras un rechazo de dos filas o más.
+    const fuente = sinComentarios(readFileSync("app/components/traceability/PasosPlaneados.tsx", "utf8"));
+    expect(fuente).toMatch(/useState\(\(\) => siguienteClaveDeFila\(iniciales\)\)/);
   });
 
   it("el <form> se remonta con cada respuesta de la acción (key={vuelta}): sin eso React 19 lo reinicia al terminar, y los desplegables controlados quedan en blanco", () => {
