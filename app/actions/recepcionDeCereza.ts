@@ -215,6 +215,9 @@ export async function crearProveedorAction(_prev: RecepcionActionState, formData
   return { ok: true };
 }
 
+/** Los campos de `PedidoForm` que un rechazo devuelve: fuente, fecha, kilos, margen y la calidad pedida. No el beneficio oculto. */
+const CAMPOS_DE_CREAR_PEDIDO = ["fuente", "fecha", "kgPedidos", "margenCantidadPct", "minMaduroPct", "maxVerdePct", "maxFlotesPct"] as const;
+
 /** La fuente llega como «F:<sitio>» (finca propia) o «P:<organización>» (productor de fuera). */
 export async function crearPedidoAction(_prev: RecepcionActionState, formData: FormData): Promise<RecepcionActionState> {
   const yo = await usuario();
@@ -234,18 +237,22 @@ export async function crearPedidoAction(_prev: RecepcionActionState, formData: F
       maxFlotesPct: numero(formData, "maxFlotesPct"),
     });
   } catch (error) {
-    return traducir(error);
+    // Tanto el rechazo del servicio como el de la fuente o la fecha de arriba: los dos pasan por aquí, y los dos devuelven lo enviado.
+    return { ...(await traducir(error)), enviado: loEnviado(formData, CAMPOS_DE_CREAR_PEDIDO) };
   }
   revalidatePath("/beneficio/pedidos");
   return { ok: true };
 }
+
+/** Los campos de `CerrarPedidoForm` que un rechazo devuelve: la nota de cierre. No el pedido oculto. */
+const CAMPOS_DE_CERRAR_PEDIDO = ["nota"] as const;
 
 export async function cerrarPedidoAction(_prev: RecepcionActionState, formData: FormData): Promise<RecepcionActionState> {
   const yo = await usuario();
   try {
     await cerrarPedido(yo, { pedidoId: texto(formData, "pedidoId"), nota: texto(formData, "nota") || null });
   } catch (error) {
-    return traducir(error);
+    return { ...(await traducir(error)), enviado: loEnviado(formData, CAMPOS_DE_CERRAR_PEDIDO) };
   }
   revalidatePath("/beneficio/pedidos");
   return { ok: true };
