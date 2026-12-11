@@ -304,4 +304,26 @@ describe("el <form> se remonta con cada respuesta (key={vuelta}): sin eso React 
     expect(fuente).toMatch(/const vuelta = useVueltaDeLaAccion\(state\);/);
     expect(fuente).toMatch(/<form key=\{vuelta\} action=\{/);
   });
+
+  // El remonte tiene un precio que `form.reset()` no tenía: un `<details>` sin `open` lleva su plegado en el DOM y nace cerrado en cada vuelta (revisión
+  // de la Tanda 2, M1). Sin DOM, el clic que lo abre no se puede simular: se lee en la fuente, como la `key`.
+  it("fuente — MeasurementForm: el <details> del detalle lleva open y onToggle con un estado de FUERA del <form>, así que el remonte no lo pliega", () => {
+    const fuente = sinComentarios(readFileSync("app/components/traceability/MeasurementForm.tsx", "utf8"));
+    const declarado = fuente.search(/const \[detalleAbierto, setDetalleAbierto\] = useState\(false\);/);
+    expect(declarado, "el estado del plegado existe, cerrado al cargar").toBeGreaterThan(-1);
+    expect(declarado, "y se declara antes del <form> que se remonta, no dentro").toBeLessThan(fuente.indexOf("<form key={vuelta}"));
+    expect(fuente).toMatch(/<details className="nn-details" open=\{detalleAbierto\} onToggle=\{\(e\) => setDetalleAbierto\(e\.currentTarget\.open\)\}>/);
+  });
+
+  it("control: el detalle sigue cerrado al cargar la página, y tras un rechazo o un éxito que nadie abrió", () => {
+    const detalles = (html: string): string[] => html.match(/<details\b[^>]*>/g) ?? [];
+    for (const html of [
+      pintar(SUELTA),
+      pintar(SUELTA, rechazoDe(ENVIOS.suelta.campos)),
+      pintarRespuestas(SUELTA, [rechazoDe(ENVIOS.suelta.campos), { inspeccionId: "insp-9" }]),
+    ]) {
+      expect(detalles(html), "control: hay un <details> que mirar").toHaveLength(1);
+      expect(detalles(html)[0]).not.toMatch(/\bopen\b/);
+    }
+  });
 });

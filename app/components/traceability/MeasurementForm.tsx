@@ -217,6 +217,12 @@ export function MeasurementForm({
     }
   });
 
+  // Abierto o cerrado, el detalle es estado de React FUERA del `<form>`, como lo elegido de arriba. Un `<details>` sin `open` lo lleva en el DOM, y el
+  // remonte de cada vuelta lo creaba plegado: tras un rechazo, la zona, el instrumento y la nota que el operario había abierto para escribir quedaban
+  // escondidos, y el resumen sólo nombra lo que FALTA (revisión de la Tanda 2, M1). `form.reset()` no tocaba `open`, así que esto deja el plegado como
+  // estaba antes del arreglo, también tras un éxito. Cerrado al cargar la página, como siempre.
+  const [detalleAbierto, setDetalleAbierto] = useState(false);
+
   // Lo que el plegado dice de sí mismo. Nombrar lo que falta es lo que lo distingue de un
   // acordeón mudo, que se ignora para siempre.
   const faltantes = [
@@ -296,7 +302,7 @@ export function MeasurementForm({
       </div>
 
       {/* El detalle. Cerrado por defecto y guardar sin abrirlo es válido: una lectura ES el número. */}
-      <details className="nn-details">
+      <details className="nn-details" open={detalleAbierto} onToggle={(e) => setDetalleAbierto(e.currentTarget.open)}>
         <summary>
           {t("detalleDeLaMedicion")}
           {faltantes.length > 0 ? <span className="nn-muted"> — {faltantes.join(", ")}</span> : null}
