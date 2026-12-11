@@ -17,17 +17,35 @@ import {
   type DesenlaceDelSecado,
   numeroOpcionalDeSecado,
 } from "../beneficio/bandejas/errorDeSecado";
-import { loEnviado, type LoEnviado } from "../../lib/formularios/loEnviado";
+import { loEnviado, loEnviadoRepetido, type LoEnviado, type LoEnviadoRepetido } from "../../lib/formularios/loEnviado";
 
-/** `enviado`: lo que el operario mandó en un formulario RECHAZADO, para pintarlo otra vez (`lib/formularios/loEnviado.ts`). Hoy sólo lo devuelve mover. */
-type Estado = { error?: string; enviado?: LoEnviado };
+/**
+ * `enviado`: lo que el operario mandó en un formulario RECHAZADO, para pintarlo otra vez (`lib/formularios/loEnviado.ts`); `enviadoRepetido`, lo mismo para
+ * el grupo de casillas de las lecturas de cierre, que `enviado` no puede llevar entero. Lo devuelven las tres acciones de este archivo.
+ */
+type Estado = { error?: string; enviado?: LoEnviado; enviadoRepetido?: LoEnviadoRepetido };
 
 /**
  * Los campos de mover una bandeja que un rechazo devuelve (`loEnviado`, el piloto del 2026-12-10): la posición elegida. No el equipo ni el lote, que
- * los pone la página. Lo pinta `FormularioMoverBandeja` (`/beneficio/bandejas`); el formulario de mover de la ficha del lote (`BandejasDelSecado.tsx`)
- * comparte esta acción, manda el mismo `posicionId`, y lo ignora mientras no lo pinte.
+ * los pone la página. Lo pintan los dos formularios que comparten esta acción y mandan el mismo `posicionId`: `FormularioMoverBandeja`
+ * (`/beneficio/bandejas`) y `MoverBandeja`, el de cada fila de la ficha del lote (`BandejasDelSecado.tsx`, Tanda 3).
  */
 const CAMPOS_DE_MOVER_BANDEJA = ["posicionId"] as const;
+
+/**
+ * Los de cargar una bandeja (`BandejasDelSecado.tsx`, Tanda 3): la bandeja elegida en el desplegable. Aquí `equipmentId` lo ELIGE el operario; en mover es
+ * un oculto que pone la página, y por eso allí no vuelve. No el lote ni la corrida, que los pone la página.
+ */
+const CAMPOS_DE_CARGAR_BANDEJA = ["equipmentId"] as const;
+
+/**
+ * Los de bajar la ÚLTIMA bandeja, que cierra el secado (`BandejasDelSecado.tsx`, Tanda 3): cómo terminó, el lote de salida, su tipo, la cantidad y la
+ * unidad. Es el único formulario de bajar con campos: el de las demás bandejas sólo lleva la bandeja y el lote, y su rechazo devuelve lo enviado vacío. No
+ * la bandeja, el lote ni `esUltima`, que pone la página.
+ */
+const CAMPOS_DE_BAJAR_BANDEJA = ["endedOutcome", "outputLotCode", "outputLotType", "quantity", "unit"] as const;
+/** …y su grupo de casillas, que `loEnviado` no puede devolver entero (da el primero): las lecturas que motivaron el cierre (`loEnviadoRepetido`). */
+const REPETIDOS_DE_BAJAR_BANDEJA = ["lecturasDeCierre"] as const;
 
 // Sin `export`: de un archivo "use server" sólo salen funciones async.
 function textoOVacio(v: FormDataEntryValue | null): string | null {
@@ -69,7 +87,7 @@ export async function cargarBandejaAction(_prev: Estado, formData: FormData): Pr
       desde: new Date(),
     });
   } catch (error) {
-    return { error: codigo(error) };
+    return { error: codigo(error), enviado: loEnviado(formData, CAMPOS_DE_CARGAR_BANDEJA) };
   }
   revalidatePath(`/lots/${lotId}`);
   return {};
@@ -82,6 +100,12 @@ export async function bajarBandejaAction(_prev: Estado, formData: FormData): Pro
   // Bajar la última cierra el secado: su formulario trae los mismos datos que el
   // cierre de siempre (`endDryingFormAction`). En las demás no vienen.
   const esUltima = formData.get("esUltima") === "1";
+  // Un rechazo devuelve lo enviado (como `moverBandejaAction`), por sus DOS caminos: el de leer el formulario, aquí abajo, y el del servicio.
+  const rechazo = (error: unknown): Estado => ({
+    error: codigo(error),
+    enviado: loEnviado(formData, CAMPOS_DE_BAJAR_BANDEJA),
+    enviadoRepetido: loEnviadoRepetido(formData, REPETIDOS_DE_BAJAR_BANDEJA),
+  });
   // Se parsea ANTES de llamar al servicio: "abc" nunca debe llegar a
   // `bajarBandeja` convertido en `NaN` (fix round 1, hallazgo 1).
   let cantidad: number | null;
@@ -92,7 +116,7 @@ export async function bajarBandejaAction(_prev: Estado, formData: FormData): Pro
     cantidad = numeroOpcionalDeSecado(formData.get("quantity"));
     if (esUltima) endedOutcome = desenlaceDelSecado(formData.get("endedOutcome"));
   } catch (error) {
-    return { error: codigo(error) };
+    return rechazo(error);
   }
   try {
     await bajarBandeja(user.userAccountId, {
@@ -112,7 +136,7 @@ export async function bajarBandejaAction(_prev: Estado, formData: FormData): Pro
       } : null,
     });
   } catch (error) {
-    return { error: codigo(error) };
+    return rechazo(error);
   }
   revalidatePath(`/lots/${lotId}`);
   return {};

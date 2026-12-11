@@ -803,6 +803,13 @@ export async function recordRoastSessionAction(
   redirect(`/lots/${lotId}`);
 }
 
+/**
+ * Los campos de `DryingForm` que un rechazo devuelve (`loEnviado`, como el piloto `abrirProcesoAction`; Tanda 3): el paso de la receta y el motivo de la
+ * desviación (los pinta `ElegirPaso`; un secado no declara tipo, y su `stepTypeValueId` ni se pinta ni se lee), el método, la capa, la cantidad y la unidad.
+ * No el lote, que lo pone la página.
+ */
+const CAMPOS_DE_EMPEZAR_SECADO = ["recipeStepId", "motivoDesviacion", "method", "layerDepthCm", "quantity", "unit"] as const;
+
 export async function startDryingAction(
   _prevState: TraceabilityActionState,
   formData: FormData,
@@ -828,7 +835,7 @@ export async function startDryingAction(
       provenanceClass: "original_record",
     });
   } catch (error) {
-    return { error: await friendlyError(t, error) };
+    return { error: await friendlyError(t, error), enviado: loEnviado(formData, CAMPOS_DE_EMPEZAR_SECADO) };
   }
 
   revalidatePath(`/lots/${lotId}`);

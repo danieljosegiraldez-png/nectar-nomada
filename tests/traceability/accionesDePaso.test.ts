@@ -148,8 +148,9 @@ describe("startDryingAction — el paso y el motivo", () => {
   });
 
   it("un rechazo del guardián sale como una frase", async () => {
+    // La FRASE (`toMatchObject`): desde la Tanda 3 el rechazo trae también lo enviado, y eso lo mide `secadoConservaLoEscrito.test.ts`.
     dep.empezarSecado.mockRejectedValueOnce(new LotProcessError("paso_no_corresponde"));
-    await expect(startDryingAction({}, form({ lotId: "lote-1", recipeStepId: "paso-1" }))).resolves.toEqual({ error: "error_proceso_paso_no_corresponde" });
+    await expect(startDryingAction({}, form({ lotId: "lote-1", recipeStepId: "paso-1" }))).resolves.toMatchObject({ error: "error_proceso_paso_no_corresponde" });
   });
 });
 
@@ -431,11 +432,12 @@ describe("bajarBandejaAction — la tercera puerta de cierre", () => {
     expect(entrada(dep.bajar)).toMatchObject({ dryingRunTrayId: "t1", cierre: null });
   });
 
+  // Aquí se mira el CÓDIGO de cada rechazo (`toMatchObject`): desde la Tanda 3 trae también lo enviado, y eso lo mide `secadoConservaLoEscrito.test.ts`.
   it("las lecturas de cierre rechazadas salen con su propio código y su frase —no con «no se pudo completar», que reintentar no arregla— (revisión del 2026-10-05, R11)", async () => {
     for (const codigo of ["lectura_reemplazada", "lectura_de_cierre_ajena"]) {
       dep.bajar.mockRejectedValueOnce(new LotProcessError(codigo));
       const r = await bajarBandejaAction({}, bajar({ ...ultima, lecturasDeCierre: "m1" }));
-      expect(r).toEqual({ error: codigo });
+      expect(r).toMatchObject({ error: codigo });
       expect(r.error).not.toBe("desconocido");
       // Y el código tiene su frase en el espacio de la bandeja, en los dos idiomas (`erroresDeSecado.test.ts` lo recorre): la clave que pinta el componente no es la genérica.
       expect(claveDeErrorDeSecado(r.error!)).toBe(`error_${codigo}`);
@@ -446,12 +448,12 @@ describe("bajarBandejaAction — la tercera puerta de cierre", () => {
 
   it("un rechazo de la receta o del proceso SIN frase propia sale como «no se pudo completar»; el de una bandeja, con su código", async () => {
     dep.bajar.mockRejectedValueOnce(new RecipeError("lectura_no_marcada"));
-    await expect(bajarBandejaAction({}, bajar(ultima))).resolves.toEqual({ error: "desconocido" });
+    await expect(bajarBandejaAction({}, bajar(ultima))).resolves.toMatchObject({ error: "desconocido" });
     dep.bajar.mockRejectedValueOnce(new LotProcessError("process_not_found"));
-    await expect(bajarBandejaAction({}, bajar(ultima))).resolves.toEqual({ error: "desconocido" });
+    await expect(bajarBandejaAction({}, bajar(ultima))).resolves.toMatchObject({ error: "desconocido" });
     // Control: una bandeja sigue diciendo SU código.
     dep.bajar.mockRejectedValueOnce(new BandejaError("ya_bajada"));
-    await expect(bajarBandejaAction({}, bajar(ultima))).resolves.toEqual({ error: "ya_bajada" });
+    await expect(bajarBandejaAction({}, bajar(ultima))).resolves.toMatchObject({ error: "ya_bajada" });
   });
 });
 
@@ -538,14 +540,16 @@ describe("quien no puede, no consigue nada (Ruling INV)", () => {
   const lote = { lotId: "lote-1" };
   const llamadas = (): Llamada[] => [
     { nombre: "startFermentationAction", llamar: () => startFermentationAction({}, form(lote)), servicio: dep.empezarFermentacion, error: { error: "error_access|forbidden" } },
-    { nombre: "startDryingAction", llamar: () => startDryingAction({}, form(lote)), servicio: dep.empezarSecado, error: { error: "error_access|forbidden" } },
+    // Desde la Tanda 3 (2026-12-11), el secado y la bandeja traen lo que se mandó sin los ocultos —vacío aquí— y la bandeja, su grupo de lecturas aparte:
+    // `secadoConservaLoEscrito.test.ts`.
+    { nombre: "startDryingAction", llamar: () => startDryingAction({}, form(lote)), servicio: dep.empezarSecado, error: { error: "error_access|forbidden", enviado: {} } },
     // Desde la Tanda 2 (2026-12-10) su rechazo trae lo que se mandó sin los ocultos, y el grupo de lecturas aparte —vacío aquí—: `procesoDelLoteConservaLoEscrito.test.ts`.
     { nombre: "registrarIntervencionAction", llamar: () => registrarIntervencionAction({}, form({ ...lote, lotProcessId: "p1", stepTypeValueId: "t1" })), servicio: dep.intervencion, error: { error: "error_access|forbidden", enviado: { stepTypeValueId: "t1" }, enviadoRepetido: { lecturasDeCierre: [] } } },
     { nombre: "recordFermentationInterventionAction", llamar: () => recordFermentationInterventionAction({}, form({ ...lote, fermentationRunId: "f1" })), servicio: dep.manejo, error: { error: "error_access|forbidden" } },
     { nombre: "endFermentationAction", llamar: () => endFermentationAction({}, form({ ...lote, fermentationRunId: "f1", outputLotCode: "L-2" })), servicio: dep.terminarFermentacion, error: { error: "error_access|forbidden" } },
     // Desde el piloto del 2026-12-10 su rechazo trae además lo que se mandó (`loEnviado`), sin el lote oculto: `abrirProcesoConservaLoEscrito.test.ts`.
     { nombre: "abrirProcesoAction", llamar: () => abrirProcesoAction({}, form({ ...lote, intent: "probar", targetMoisturePct: "11.5", processRecipeVersionId: "v1" })), servicio: dep.abrir, error: { error: "error_access|forbidden", enviado: { intent: "probar", targetMoisturePct: "11.5", processRecipeVersionId: "v1" } } },
-    { nombre: "bajarBandejaAction", llamar: () => bajarBandejaAction({}, form({ ...lote, dryingRunTrayId: "t1" })), servicio: dep.bajar, error: { error: "sin_acceso" } },
+    { nombre: "bajarBandejaAction", llamar: () => bajarBandejaAction({}, form({ ...lote, dryingRunTrayId: "t1" })), servicio: dep.bajar, error: { error: "sin_acceso", enviado: {}, enviadoRepetido: { lecturasDeCierre: [] } } },
     // Desde la Tanda 2 su rechazo trae el nombre escrito, sin el proceso ni el lote ocultos: `convertirLibreConservaLoEscrito.test.ts`.
     { nombre: "convertirLibreAction", llamar: () => convertirLibreAction({}, form({ ...lote, lotProcessId: "p1", nombre: "Lavado de la finca" })), servicio: dep.convertir, error: { error: "error_access|forbidden", enviado: { nombre: "Lavado de la finca" } } },
   ];
