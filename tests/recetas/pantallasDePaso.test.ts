@@ -775,12 +775,14 @@ describe("ManejoDeFermentacionForm — el manejo de una fermentación abierta", 
     const pasos = datos({ pasos: [paso(1, "inoculation"), paso(2, "addition"), paso(3, "inoculation")], tipos: [] });
     const props = { lotId: "lote-1", fermentationRunId: "f1", pasos };
     const conElTipo = (tipo: string) => {
-      const { arbol, setters, llamadas } = conEstado(ManejoDeFermentacionForm, props, [tipo]);
-      expect(llamadas, "control: el formulario tiene exactamente un useState (el tipo)").toBe(1);
+      // Los `useState` en orden de llamada: los dos de `useVueltaDeLaAccion` (lo visto y la vuelta), el del tipo y el de la vuelta con la que se repuso el tipo
+      // (Tanda 3 del arreglo «un formulario rechazado se vacía»: `fermentacionConservaLoEscrito.test.ts`). Sólo se pone el tipo.
+      const { arbol, setters, llamadas } = conEstado(ManejoDeFermentacionForm, props, [undefined, undefined, tipo]);
+      expect(llamadas, "control: el formulario tiene exactamente cuatro useState (la vuelta, que son dos; el tipo; la vuelta del tipo)").toBe(4);
       const elegir = elementosDe(arbol).find((e) => e.type === ElegirPaso);
       const tipoSelect = elementosDe(arbol).find((e) => (e.props as { name?: string }).name === "interventionType");
       expect(tipoSelect, "no hay selector de tipo").toBeDefined();
-      return { elegir, setTipo: setters[0]!, tipoSelect: tipoSelect! };
+      return { elegir, setTipo: setters[2]!, tipoSelect: tipoSelect! };
     };
     for (const [tipo, suyos] of [["inoculation", ["paso-1", "paso-3"]], ["addition", ["paso-2"]]] as const) {
       const { elegir } = conElTipo(tipo);

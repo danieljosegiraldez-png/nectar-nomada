@@ -173,14 +173,15 @@ export interface TraceabilityActionState {
   avisos?: string[];
   /**
    * Lo que el operario mandó en un formulario RECHAZADO, para pintarlo otra vez en vez de lo guardado (`lib/formularios/loEnviado.ts`, que dice por qué y
-   * cómo). Sólo lo devuelve una acción cuyo formulario ya lo sepa pintar: abrir un proceso (el piloto del 2026-12-10) y, desde la Tanda 2, las otras cinco
+   * cómo). Sólo lo devuelve una acción cuyo formulario ya lo sepa pintar: abrir un proceso (el piloto del 2026-12-10); desde la Tanda 2, las otras cinco
    * del proceso del lote (registrar un manejo, cerrar, cambiar el objetivo, cambiar la intención y devolver a secado), convertir la Libre, añadir y
-   * guardar un paso de receta, y registrar una medición.
+   * guardar un paso de receta, y registrar una medición; y desde la Tanda 3, empezar una fermentación, registrar un manejo dentro de ella, terminarla y
+   * empezar un secado. Las demás acciones de este archivo no lo devuelven todavía.
    */
   enviado?: LoEnviado;
   /**
-   * Lo mismo para los grupos de casillas con un mismo `name`, que `enviado` no puede llevar enteros (`loEnviadoRepetido`): las lecturas de un manejo y las
-   * capacidades de un paso.
+   * Lo mismo para los grupos de casillas con un mismo `name`, que `enviado` no puede llevar enteros (`loEnviadoRepetido`): las lecturas de un manejo del
+   * proceso y de terminar una fermentación, y las capacidades de un paso.
    */
   enviadoRepetido?: LoEnviadoRepetido;
 }
@@ -618,6 +619,23 @@ export async function recordMeasurementAction(
 
 // --- Record Fermentation, §30 screen 6 -----------------------------------
 
+/**
+ * Los campos de `FermentationForm` que un rechazo devuelve (`loEnviado`, como el piloto `abrirProcesoAction`; Tanda 3): el paso de la receta, el acto
+ * declarado y el motivo de la desviación (los pinta `ElegirPaso`), el tanque elegido o el nombre de uno que no está registrado, la cantidad, la unidad, la
+ * casilla de inoculación —que un navegador sólo manda marcada— y su nota. No el lote, que lo pone la página.
+ */
+const CAMPOS_DE_EMPEZAR_FERMENTACION = [
+  "recipeStepId",
+  "stepTypeValueId",
+  "motivoDesviacion",
+  "vesselEquipmentId",
+  "vesselNote",
+  "quantity",
+  "unit",
+  "inoculated",
+  "inoculationNote",
+] as const;
+
 export async function startFermentationAction(
   _prevState: TraceabilityActionState,
   formData: FormData,
@@ -645,12 +663,18 @@ export async function startFermentationAction(
       provenanceClass: "original_record",
     });
   } catch (error) {
-    return { error: await friendlyError(t, error) };
+    return { error: await friendlyError(t, error), enviado: loEnviado(formData, CAMPOS_DE_EMPEZAR_FERMENTACION) };
   }
 
   revalidatePath(`/lots/${lotId}`);
   redirect(`/lots/${lotId}`);
 }
+
+/**
+ * Los campos de `ManejoDeFermentacionForm` que un rechazo devuelve (`loEnviado`, Tanda 3): el tipo de manejo, y el paso y el motivo de la desviación que pinta
+ * `ElegirPaso` (sólo con los tipos que cumplen un paso). No el lote ni la corrida, que los pone la página.
+ */
+const CAMPOS_DE_REGISTRAR_MANEJO_DE_FERMENTACION = ["interventionType", "recipeStepId", "motivoDesviacion"] as const;
 
 /**
  * Registrar un manejo DENTRO de una fermentación abierta — Parte 2a, tarea 13 (2026-10-03).
@@ -680,12 +704,20 @@ export async function recordFermentationInterventionAction(
       motivoDesviacion: pasoDelManejo.motivoDesviacion,
     });
   } catch (error) {
-    return { error: await friendlyError(t, error) };
+    return { error: await friendlyError(t, error), enviado: loEnviado(formData, CAMPOS_DE_REGISTRAR_MANEJO_DE_FERMENTACION) };
   }
 
   revalidatePath(`/lots/${lotId}`);
   return {};
 }
+
+/**
+ * Los campos de `TerminarFermentacionForm` que un rechazo devuelve (`loEnviado`, Tanda 3): el código y el tipo del lote de salida, la cantidad y la unidad. No
+ * el lote ni la corrida, que los pone la página.
+ */
+const CAMPOS_DE_TERMINAR_FERMENTACION = ["outputLotCode", "outputLotType", "quantity", "unit"] as const;
+/** …y su grupo de casillas, que `loEnviado` no puede devolver entero (da el primero): las lecturas que motivaron el cierre (`loEnviadoRepetido`). */
+const REPETIDOS_DE_TERMINAR_FERMENTACION = ["lecturasDeCierre"] as const;
 
 /**
  * Terminar una fermentación — Parte 2a, tarea 13 (2026-10-03). Sustituyó a la acción de formulario sin estado que había aquí por lo mismo que la acción de arriba: era
@@ -715,7 +747,11 @@ export async function endFermentationAction(
       lecturasDeCierre: marcadasAlTerminar,
     });
   } catch (error) {
-    return { error: await friendlyError(t, error) };
+    return {
+      error: await friendlyError(t, error),
+      enviado: loEnviado(formData, CAMPOS_DE_TERMINAR_FERMENTACION),
+      enviadoRepetido: loEnviadoRepetido(formData, REPETIDOS_DE_TERMINAR_FERMENTACION),
+    };
   }
 
   revalidatePath(`/lots/${lotId}`);

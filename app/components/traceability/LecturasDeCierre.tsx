@@ -9,9 +9,11 @@ import { useTranslations } from "next-intl";
  * que nadie marcó». Una casilla por lectura, todas con el nombre `lecturasDeCierre`, que es el que leen las TRES puertas que terminan una
  * corrida (`endFermentationAction`, `endDryingFormAction` y `bajarBandejaAction`) y, desde la Parte E, el manejo del proceso (`registrarIntervencionAction`). Quien lo pinta decide QUÉ lecturas ofrece
  * (`lecturasParaMarcar`) y las trae con su etiqueta ya hecha, en la zona horaria del sitio. Tras un envío RECHAZADO vuelven marcadas las que el operario
- * había marcado, y sólo ésas, **si quien la pinta le pasa `marcadas`** (de `loEnviadoRepetido`): sigue sin marcarse nada que nadie marcó. Hoy lo pasa sólo
- * el manejo del proceso (`IntervencionForm`, Tanda 2); las tres puertas que terminan una corrida no, y tras un rechazo sus casillas siguen perdiéndose
- * como antes del arreglo. Quién lo pasa lo dice `git grep "<LecturasDeCierre"`, no esta frase.
+ * había marcado, y sólo ésas, **si quien la pinta le pasa `marcadas`** (de `loEnviadoRepetido`): sigue sin marcarse nada que nadie marcó. Lo pasan el manejo
+ * del proceso (`IntervencionForm`, Tanda 2) y, desde la Tanda 3, dos de las tres puertas que terminan una corrida: terminar una fermentación
+ * (`TerminarFermentacionForm`) y bajar la última bandeja (`BandejasDelSecado`). La tercera, terminar el secado desde la ficha del lote, no es un formulario con
+ * estado: redirige con `?error=` y la página se vuelve a pintar entera, así que no recibe nada y sus casillas siguen perdiéndose como antes del arreglo. Quién lo
+ * pasa lo dice `git grep "<LecturasDeCierre"`, no esta frase.
  */
 export function LecturasDeCierre({
   idBase,
