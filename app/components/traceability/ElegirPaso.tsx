@@ -23,7 +23,9 @@ import type { LoEnviado } from "../../../lib/formularios/loEnviado";
  * El desplegable es CONTROLADO, y **eso solo no salvaba la elección tras un rechazo** (corregido el 2026-12-10; decía que sí): React 19 reinicia el `<form>`
  * al terminar la acción con un `form.reset()` nativo, que deja también un desplegable controlado en su primera opción mientras el estado dice otra cosa
  * (`useVueltaDeLaAccion` lo cuenta). Lo que la conserva es que el formulario que lo contiene se remonte con cada respuesta (`key={vuelta}`) y que el paso,
- * el acto y el motivo nazcan de `enviado`, lo que el operario mandó (`lib/formularios/loEnviado.ts`). Tras un registro CORRECTO la propuesta cambia (el paso
+ * el acto y el motivo nazcan de `enviado`, lo que el operario mandó (`lib/formularios/loEnviado.ts`). **Eso lo pone quien lo pinta, no este componente:**
+ * hoy sólo el manejo del proceso (`IntervencionForm`, Tanda 2). `DryingForm`, `FermentationForm` y `ManejoDeFermentacionForm` ni se remontan ni le pasan
+ * `enviado`, y tras un rechazo siguen perdiendo la elección (`git grep "<ElegirPaso"` dice quién lo pasa). Tras un registro CORRECTO la propuesta cambia (el paso
  * recién cumplido deja de ser el que sigue), y el componente se remonta por su propia llave (`llaveDeLosPasos`, más abajo): la elección se conserva mientras
  * los datos no cambien y se rehace cuando sí.
  */
