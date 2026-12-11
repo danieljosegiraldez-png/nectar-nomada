@@ -244,10 +244,11 @@ describe("los 16 archivos de las tres tandas: todo componente con useActionState
 
   it("control: el guardia ve las 31 llamadas a useActionState de los 16 archivos —las cuenta, y cae diciendo cuántas vio—, y cada archivo las que debe", () => {
     const vistas = Object.fromEntries(Object.keys(ARCHIVOS).map((ruta) => [ruta, analizar(fuente(ruta)).llamadas]));
-    expect(vistas, "las llamadas a useActionState de cada archivo no son las que declara ARCHIVOS: un formulario nuevo o quitado; decide si se remonta o se exime").toEqual(ARCHIVOS);
-    expect(Object.keys(ARCHIVOS), "los archivos de las tres tandas").toHaveLength(16);
     const total = Object.values(vistas).reduce((suma, n) => suma + n, 0);
-    expect(total, `el guardia vio ${total} llamadas a useActionState y esperaba ${TOTAL_DE_LLAMADAS}`).toBe(TOTAL_DE_LLAMADAS);
+    expect(total, `el guardia vio ${total} llamadas a useActionState y esperaba ${TOTAL_DE_LLAMADAS}: un formulario nuevo o quitado; decide si se remonta o se exime`).toBe(TOTAL_DE_LLAMADAS);
+    // Y archivo por archivo: el mismo total con una llamada de menos en uno y de más en otro no pasa.
+    expect(vistas, "las llamadas a useActionState de cada archivo no son las que declara ARCHIVOS").toEqual(ARCHIVOS);
+    expect(Object.keys(ARCHIVOS), "los archivos de las tres tandas").toHaveLength(16);
     // Y los componentes que halló son los que llaman: ninguna llamada quedó fuera de una función reconocida (la otra mitad del control, por archivo).
     for (const ruta of Object.keys(ARCHIVOS)) {
       const a = analizar(fuente(ruta));
