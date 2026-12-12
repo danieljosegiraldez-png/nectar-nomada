@@ -14,8 +14,10 @@
  *   declarado y el motivo nacen de lo enviado dentro de `ElegirPaso`.
  * - **El manejo** guarda el tipo en estado de React FUERA del `<form>` (el desplegable es controlado y de él depende el selector de paso), así que el
  *   remonte no lo toca: se repone en cada vuelta —tras un rechazo, de lo enviado; tras un éxito, como al cargar la página, como `MeasurementForm`—. Antes
- *   del arreglo lo hacía el reinicio del DOM, con el estado desfasado: tras un éxito el desplegable volvía a «Agitación» y el selector de paso seguía
- *   siendo el del tipo anterior.
+ *   del arreglo lo hacía el reinicio del DOM, con el estado desfasado: tras un éxito el desplegable volvía a su PRIMERA opción —«Inoculación»,
+ *   `TIPOS_DE_MANEJO[0]`; no «Agitación», que es con lo que nace la página— mientras el estado de React seguía en el tipo anterior y el selector de paso
+ *   seguía siendo el suyo. Eso es lo que dice el mecanismo que documenta `useVueltaDeLaAccion` (un `<select>` controlado vuelve a su primera opción tras el
+ *   reinicio); no se midió en un navegador.
  * - **Terminar** devuelve también las lecturas de cierre marcadas, un grupo de casillas con un mismo `name` (`loEnviadoRepetido`).
  *
  * Lo que no se mide sin navegador es el reinicio en sí (no hay jsdom): que cada `<form>` lleve su `key` lo atan las pruebas de la fuente.
