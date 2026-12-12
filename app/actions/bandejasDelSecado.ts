@@ -20,8 +20,9 @@ import {
 import { loEnviado, loEnviadoRepetido, type LoEnviado, type LoEnviadoRepetido } from "../../lib/formularios/loEnviado";
 
 /**
- * `enviado`: lo que el operario mandó en un formulario RECHAZADO, para pintarlo otra vez (`lib/formularios/loEnviado.ts`); `enviadoRepetido`, lo mismo para
- * el grupo de casillas de las lecturas de cierre, que `enviado` no puede llevar entero. Lo devuelven las tres acciones de este archivo.
+ * `enviado`: lo que el operario mandó en un formulario RECHAZADO, para pintarlo otra vez (`lib/formularios/loEnviado.ts`); lo devuelven las tres acciones de este
+ * archivo. `enviadoRepetido`: lo mismo para el grupo de casillas de las lecturas de cierre, que `enviado` no puede llevar entero; lo devuelve SÓLO
+ * `bajarBandejaAction` —cargar y mover no tienen ningún grupo de casillas—.
  */
 type Estado = { error?: string; enviado?: LoEnviado; enviadoRepetido?: LoEnviadoRepetido };
 
