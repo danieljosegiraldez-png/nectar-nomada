@@ -353,6 +353,15 @@ export const VARIABLE_CATALOGS: readonly VariableCatalogDef[] = [
       { value: "mossto", aliasOf: "doble_mosto" },
       { value: "lixiviado", aliasOf: "doble_mosto" },
       { value: "previous-batch starter", aliasOf: "doble_mosto" },
+      // Daniel, 2026-12-09: «esa categoría está bien, pueden estar bajo enzimas». La pectinasa del desmucilaginado «se declara como
+      // adición» (`estado_cereza.sin_mucilago_por_enzimas`, `tipo_paso.demucilage`) y no tenía categoría: habría caído en `co_fermentacion`,
+      // que se lee como coinfusión (`docs/reference/farm-management/AUDIT_2026-10-04.md`, P3). Canónica, sin alias. Al FINAL, detrás de
+      // los alias, para no mover ninguna posición; `tests/recetas/catalogosSinCrecer.test.ts` lo fija.
+      {
+        value: "enzimas",
+        definition:
+          "Enzima añadida como ayuda de proceso, como la pectinasa con la que se quita el mucílago en un desmucilaginado (paquete farm-to-green v2, W08: E=processing_aid, se declara). Qué enzima y cuánta se registra aparte, nunca oculto. Las enzimas no son infusión ni coinfusión (ADR-197, punto 5). Categoría decidida por Daniel el 2026-12-09.",
+      },
     ],
   },
   {
