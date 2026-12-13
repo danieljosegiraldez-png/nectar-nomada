@@ -17,7 +17,8 @@
  *   del arreglo lo hacía el reinicio del DOM, con el estado desfasado: tras un éxito el desplegable volvía a su PRIMERA opción —«Inoculación»,
  *   `TIPOS_DE_MANEJO[0]`; no «Agitación», que es con lo que nace la página— mientras el estado de React seguía en el tipo anterior y el selector de paso
  *   seguía siendo el suyo. Eso es lo que dice el mecanismo que documenta `useVueltaDeLaAccion` (un `<select>` controlado vuelve a su primera opción tras el
- *   reinicio); no se midió en un navegador.
+ *   reinicio); no se midió en un navegador. Y lo enviado sólo llega al selector de paso mientras el tipo es el que se envió: si el operario lo cambia tras el
+ *   rechazo, el selector nace como siempre —esa prueba necesita poner el estado del tipo, y vive en `tests/recetas/pantallasDePaso.test.ts`—.
  * - **Terminar** devuelve también las lecturas de cierre marcadas, un grupo de casillas con un mismo `name` (`loEnviadoRepetido`).
  *
  * Lo que no se mide sin navegador es el reinicio en sí (no hay jsdom): que cada `<form>` lleve su `key` lo atan las pruebas de la fuente.

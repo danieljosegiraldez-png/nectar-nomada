@@ -37,7 +37,7 @@ const deps = vi.hoisted(() => ({
   /** A qué acción quedó atado cada `<form>` del último render: `useActionState` la sustituye por una URL (`/__accion/N`) y la recuerda aquí. */
   ligadas: new Map<string, unknown>(),
   /** El estado que `useActionState` devuelve en lugar del inicial (`undefined` = el inicial, vacío). Lo fijan las pruebas del error y lo deshacen al terminar. */
-  estado: undefined as { error?: string } | undefined,
+  estado: undefined as { error?: string; enviado?: Record<string, string> } | undefined,
   /**
    * Las dos acciones de los formularios nuevos, DISTINGUIBLES por identidad y por nombre. Antes eran dos `async () => ({})` que nadie comparaba: intercambiar
    * la acción de un formulario con la del otro (misma firma, compila) dejaba las 24 pruebas en verde. Ahora cada formulario tiene que quedar atado a la suya.
@@ -800,6 +800,41 @@ describe("ManejoDeFermentacionForm — el manejo de una fermentación abierta", 
     const { setTipo, tipoSelect } = conElTipo("agitation");
     (tipoSelect.props as { onChange: (e: { target: { value: string } }) => void }).onChange({ target: { value: "addition" } });
     expect(setTipo).toHaveBeenCalledWith("addition");
+  });
+
+  it("tras un rechazo, lo enviado sólo llega al selector de paso mientras el tipo sigue siendo el que se envió: si el operario cambia de tipo, el selector nace como si no hubiera rechazo", () => {
+    // Una adición «sin paso» con su motivo, rechazada; el operario cambia entonces el desplegable a «Inoculación». El tipo es estado de React FUERA del `<form>` y un render
+    // estático no lo cambia: se pone, como en la prueba de arriba. `ElegirPaso` se remonta por su `key={tipo}`; con lo enviado nacería en «Ninguno» y con el motivo de la otra
+    // desviación (§4.4), y registraría una desviación donde el avance propone el paso pendiente de inoculación (§4.3). Revisión independiente de la Tanda 3, hallazgo 3.
+    const pasos = datos({ pasos: [paso(1, "inoculation"), paso(2, "addition"), paso(3, "addition")], tipos: [] });
+    const props = { lotId: "lote-1", fermentationRunId: "f1", pasos };
+    const rechazo = { error: "x", enviado: { interventionType: "addition", recipeStepId: "", motivoDesviacion: "se añadió antes de tiempo" } };
+    /** El selector de paso que el formulario pinta con ese tipo puesto y ese estado de la acción, tal cual lo ve el operario: se pinta el `<ElegirPaso>` con las props que recibe. */
+    const selectorCon = (tipo: string, estado: typeof deps.estado): string => {
+      deps.estado = estado;
+      try {
+        const { arbol, llamadas } = conEstado(ManejoDeFermentacionForm, props, [undefined, undefined, tipo]);
+        expect(llamadas, "control: el formulario tiene exactamente cuatro useState (el tipo es el tercero)").toBe(4);
+        const elegir = elementosDe(arbol).find((e) => e.type === ElegirPaso);
+        expect(elegir, `con ${tipo} no hay <ElegirPaso>`).toBeDefined();
+        return pintar(ElegirPaso, elegir!.props as Parameters<typeof ElegirPaso>[0]);
+      } finally {
+        deps.estado = undefined;
+      }
+    };
+    const elegidas = (html: string) => opciones(selector(html, "recipeStepId")!).filter((o) => o.elegida).map((o) => o.valor);
+    const textoDelMotivo = (html: string) => /<textarea\b[^>]*name="motivoDesviacion"[^>]*>([\s\S]*?)<\/textarea>/.exec(html)?.[1] ?? null;
+
+    // Control, la respuesta contraria: con el tipo que se envió, lo enviado SÍ llega —«Ninguno» elegido y su motivo—. Sin esto «no llega nada» pasaría por un arreglo.
+    const delMismoTipo = selectorCon("addition", rechazo);
+    expect(elegidas(delMismoTipo)).toEqual([""]);
+    expect(textoDelMotivo(delMismoTipo)).toBe("se añadió antes de tiempo");
+    // Con otro tipo, no: el paso pendiente de inoculación viene elegido y no hay motivo que pedir.
+    const delOtroTipo = selectorCon("inoculation", rechazo);
+    expect(elegidas(delOtroTipo)).toEqual(["paso-1"]);
+    expect(textoDelMotivo(delOtroTipo)).toBeNull();
+    // Y es EXACTAMENTE lo que pinta ese tipo cuando no hubo ningún rechazo.
+    expect(delOtroTipo).toBe(selectorCon("inoculation", undefined));
   });
 
   it("ManejoDeFermentacionForm: su etiqueta apunta al id de su control", () => {

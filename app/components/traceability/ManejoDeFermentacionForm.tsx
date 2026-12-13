@@ -46,6 +46,10 @@ export function ManejoDeFermentacionForm({
     setVueltaDelTipo(vuelta);
     setTipo(tipoDeLaRespuesta);
   }
+  // Lo enviado sólo vale para el tipo que se envió. Si tras el rechazo el operario cambia de tipo, `ElegirPaso` se remonta (`key={tipo}`) y tiene que nacer como al
+  // cargar la página, con la propuesta del avance (§4.3): con lo enviado nacería en «Ninguno» y con el motivo de la desviación de OTRO tipo, y registraría una
+  // desviación donde había propuesta. Si vuelve al tipo que envió, lo enviado vuelve con él.
+  const delEnvioDeEsteTipo = enviado?.interventionType === tipo ? enviado : undefined;
   const cumpleUnPaso = (TIPOS_POR_REGISTRO.fermentationIntervention as readonly string[]).includes(tipo);
   const delTipo = pasos === null ? null : pasosDelTipo(pasos, tipo);
 
@@ -63,7 +67,7 @@ export function ManejoDeFermentacionForm({
           ))}
         </select>
       </div>
-      {cumpleUnPaso ? <ElegirPaso key={tipo} idBase="mf" datos={delTipo} declararTipo={false} enviado={enviado} /> : null}
+      {cumpleUnPaso ? <ElegirPaso key={tipo} idBase="mf" datos={delTipo} declararTipo={false} enviado={delEnvioDeEsteTipo} /> : null}
       {estado.error ? (
         <p className="nn-error" role="alert">
           {estado.error}
