@@ -113,6 +113,12 @@ describe("el guardia se resuelve hasta su símbolo", () => {
    * «recibe principal, sin guardia visible», con su razón en el allowlist) y la
    * justificación a mano ya existía: esta prueba sólo registra el hecho.
    *
+   * **Desde el 2026-12-10 son CUATRO.** La cuarta es `escribeRecetasEnAlguna`
+   * (`lib/traceability/processTargets.ts`), la pregunta de la entrada «Recetas» del
+   * menú: recibe principal, no nombra ningún guardia y llega al servicio por
+   * `puedeAutoriaDeReceta` → `exigeAutoriaDeReceta` → `can()`, que es justo lo que
+   * decide su booleano. Su razón está en el allowlist.
+   *
    * Si el número crece, la convención se está quedando atrás y conviene saberlo;
    * si baja, alguien las acercó al servicio. Las tres puertas se excluyen porque
    * «alcanzar» es trivial para ellas.
@@ -124,6 +130,7 @@ describe("el guardia se resuelve hasta su símbolo", () => {
       "lib/equipos/bandejas.ts:registrarBandejas",
       "lib/equipos/modosDeInstrumento.ts:declararModoDeInstrumento",
       "lib/traceability/drying.ts:cerrarCorridaEnTransaccion",
+      "lib/traceability/processTargets.ts:escribeRecetasEnAlguna",
     ]);
   });
 
@@ -171,8 +178,26 @@ describe("el guardia se resuelve hasta su símbolo", () => {
  * compuerta 2, «el coste no vale la garantía»—. Esto es la otra vía que ella misma
  * sugiere: por dominio, empezando por el de más consecuencia, que es el lote.
  */
-describe("el permiso que exige una operación corresponde al dato que toca", () => {
-  const dominio = declaracion.dominios[0]!;
+/**
+ * **Se recorren TODOS los dominios.** Hasta el 2026-10-11 esto leía sólo
+ * `declaracion.dominios[0]`, y el JSON decía que añadir un dominio «no toca la
+ * compuerta»: el segundo habría quedado sin vigilar y en verde. Medido al declarar
+ * `location`: con la versión vieja, quitar una de sus excepciones dejaba las 12
+ * pruebas de este archivo en verde.
+ */
+it("ningún modelo lo gobiernan dos dominios", () => {
+  const vistos = new Map<string, string>();
+  const repetidos: string[] = [];
+  for (const d of declaracion.dominios) {
+    for (const m of d.gobierna) {
+      if (vistos.has(m)) repetidos.push(`${m}: «${vistos.get(m)}» y «${d.permiso}»`);
+      vistos.set(m, d.permiso);
+    }
+  }
+  expect(repetidos, "un modelo con dos dueños exige dos permisos a la vez").toEqual([]);
+});
+
+describe.each(declaracion.dominios)("el permiso que exige una operación corresponde al dato que toca, dominio $permiso", (dominio) => {
   const gobernados = new Set(dominio.gobierna);
   const permiso = dominio.permiso;
   const declaradas = new Map(
@@ -184,8 +209,14 @@ describe("el permiso que exige una operación corresponde al dato que toca", () 
   );
 
   it("la declaración nombra un dominio con modelos y el inventario lo alcanza", () => {
-    expect(gobernados.size, "un dominio sin modelos no verifica nada").toBeGreaterThan(5);
-    expect(delDominio.length, "si ninguna operación toca el dominio, el verde no mide").toBeGreaterThan(20);
+    /**
+     * **«No vacío», no un tamaño.** Hasta el 2026-10-11 decía «más de 5 modelos» y «más de
+     * 20 operaciones»: eran las cifras del dominio del lote, y la propiedad que protegían es
+     * que el dominio no esté vacío. Los de especímenes y muestras tienen 2 y 3 modelos, con
+     * 16 operaciones cada uno (decisión de Daniel de ese día).
+     */
+    expect(gobernados.size, "un dominio sin modelos no verifica nada").toBeGreaterThan(0);
+    expect(delDominio.length, "si ninguna operación toca el dominio, el verde no mide").toBeGreaterThan(0);
     /**
      * **Cada modelo declarado tiene que EXISTIR en el esquema.** No es ceremonia:
      * la primera versión de esta declaración traía `lotClassification`,

@@ -40,6 +40,7 @@ import { claveDeErrorParaLaFicha } from "../../lib/recetas/errorParaLaFicha";
 import { parecidoDeLaLibre } from "../../lib/recetas/libre";
 import { camposDePaso, lecturasDelFormulario, libreDelFormulario } from "../../lib/recetas/pasosDelFormulario";
 import { convertirLibre } from "../../lib/recetas/convertir";
+import { loEnviado, loEnviadoRepetido, type LoEnviado, type LoEnviadoRepetido } from "../../lib/formularios/loEnviado";
 import { RecipeError, claveDeErrorDeReceta } from "../../lib/recetas/errorDeReceta";
 import { agregarPaso, actualizarPaso, quitarPaso, moverPaso, publicarVersion } from "../../lib/recetas/pasos";
 import { crearRecetaEnBorrador, nuevaVersionBorrador, derivarReceta } from "../../lib/recetas/versiones";
@@ -64,6 +65,7 @@ import {
   recordFieldEvent,
   FieldSessionValidationError,
 } from "../../lib/traceability/fieldSessions";
+import { leerCompletarVisita } from "../../lib/traceability/completarVisitaForm";
 import { registrarVitalesEnSitio, VitalesEnSitioInvalido } from "../../lib/apiary/vitalesEnSitio";
 // Las cinco siguientes se importan SÓLO para nombrarlas en `friendlyError`.
 // Ninguna acción llama a estos módulos: llegan aquí a través de los servicios
@@ -170,6 +172,19 @@ export interface TraceabilityActionState {
    * cuando lo que pasó es que todo se guardó.
    */
   avisos?: string[];
+  /**
+   * Lo que el operario mandó en un formulario RECHAZADO, para pintarlo otra vez en vez de lo guardado (`lib/formularios/loEnviado.ts`, que dice por qué y
+   * cómo). Sólo lo devuelve una acción cuyo formulario ya lo sepa pintar: abrir un proceso (el piloto del 2026-12-10); desde la Tanda 2, las otras cinco
+   * del proceso del lote (registrar un manejo, cerrar, cambiar el objetivo, cambiar la intención y devolver a secado), convertir la Libre, añadir y
+   * guardar un paso de receta, y registrar una medición; y desde la Tanda 3, empezar una fermentación, registrar un manejo dentro de ella, terminarla y
+   * empezar un secado. Las demás acciones de este archivo no lo devuelven todavía.
+   */
+  enviado?: LoEnviado;
+  /**
+   * Lo mismo para los grupos de casillas con un mismo `name`, que `enviado` no puede llevar enteros (`loEnviadoRepetido`): las lecturas de un manejo del
+   * proceso y de terminar una fermentación, y las capacidades de un paso.
+   */
+  enviadoRepetido?: LoEnviadoRepetido;
 }
 
 // Matched by class, not by exact message string — UnitValidationError's
@@ -524,6 +539,26 @@ export async function recordReceivingAction(
 
 // --- Record Measurement, §30 screen 5 (contextual component) ------------
 
+/**
+ * Los campos de `MeasurementForm` que un rechazo devuelve (`loEnviado`, como el piloto `abrirProcesoAction`): el número y todo lo que el operario elige
+ * alrededor, con la hora corregida. No la clave de envío, el lote, la procedencia ni las corridas, que son ocultos que pone la página; ni el desfase, que lo
+ * escribe el navegador. La inspección de la pasada (`samplingEventId`) SÍ, aunque viaje oculta: no la pone la página, sino el operario en su desplegable o
+ * la respuesta del guardado anterior (`inspeccionId`), y un rechazo la perdería —la lectura siguiente abriría otra inspección para la misma pasada—.
+ */
+const CAMPOS_DE_REGISTRAR_MEDICION = [
+  "variable",
+  "value",
+  "unit",
+  "occurredAt",
+  "materialState",
+  "instrumentId",
+  "instrumentModeId",
+  "samplingEventId",
+  "samplingZone",
+  "operatorPersonId",
+  "notes",
+] as const;
+
 export async function recordMeasurementAction(
   _prevState: TraceabilityActionState,
   formData: FormData,
@@ -576,7 +611,7 @@ export async function recordMeasurementAction(
     });
     inspeccionId = medida.inspeccionId;
   } catch (error) {
-    return { error: await friendlyError(t, error) };
+    return { error: await friendlyError(t, error), enviado: loEnviado(formData, CAMPOS_DE_REGISTRAR_MEDICION) };
   }
 
   revalidatePath(`/lots/${lotId}`);
@@ -584,6 +619,23 @@ export async function recordMeasurementAction(
 }
 
 // --- Record Fermentation, §30 screen 6 -----------------------------------
+
+/**
+ * Los campos de `FermentationForm` que un rechazo devuelve (`loEnviado`, como el piloto `abrirProcesoAction`; Tanda 3): el paso de la receta, el acto
+ * declarado y el motivo de la desviación (los pinta `ElegirPaso`), el tanque elegido o el nombre de uno que no está registrado, la cantidad, la unidad, la
+ * casilla de inoculación —que un navegador sólo manda marcada— y su nota. No el lote, que lo pone la página.
+ */
+const CAMPOS_DE_EMPEZAR_FERMENTACION = [
+  "recipeStepId",
+  "stepTypeValueId",
+  "motivoDesviacion",
+  "vesselEquipmentId",
+  "vesselNote",
+  "quantity",
+  "unit",
+  "inoculated",
+  "inoculationNote",
+] as const;
 
 export async function startFermentationAction(
   _prevState: TraceabilityActionState,
@@ -612,12 +664,18 @@ export async function startFermentationAction(
       provenanceClass: "original_record",
     });
   } catch (error) {
-    return { error: await friendlyError(t, error) };
+    return { error: await friendlyError(t, error), enviado: loEnviado(formData, CAMPOS_DE_EMPEZAR_FERMENTACION) };
   }
 
   revalidatePath(`/lots/${lotId}`);
   redirect(`/lots/${lotId}`);
 }
+
+/**
+ * Los campos de `ManejoDeFermentacionForm` que un rechazo devuelve (`loEnviado`, Tanda 3): el tipo de manejo, y el paso y el motivo de la desviación que pinta
+ * `ElegirPaso` (sólo con los tipos que cumplen un paso). No el lote ni la corrida, que los pone la página.
+ */
+const CAMPOS_DE_REGISTRAR_MANEJO_DE_FERMENTACION = ["interventionType", "recipeStepId", "motivoDesviacion"] as const;
 
 /**
  * Registrar un manejo DENTRO de una fermentación abierta — Parte 2a, tarea 13 (2026-10-03).
@@ -647,12 +705,20 @@ export async function recordFermentationInterventionAction(
       motivoDesviacion: pasoDelManejo.motivoDesviacion,
     });
   } catch (error) {
-    return { error: await friendlyError(t, error) };
+    return { error: await friendlyError(t, error), enviado: loEnviado(formData, CAMPOS_DE_REGISTRAR_MANEJO_DE_FERMENTACION) };
   }
 
   revalidatePath(`/lots/${lotId}`);
   return {};
 }
+
+/**
+ * Los campos de `TerminarFermentacionForm` que un rechazo devuelve (`loEnviado`, Tanda 3): el código y el tipo del lote de salida, la cantidad y la unidad. No
+ * el lote ni la corrida, que los pone la página.
+ */
+const CAMPOS_DE_TERMINAR_FERMENTACION = ["outputLotCode", "outputLotType", "quantity", "unit"] as const;
+/** …y su grupo de casillas, que `loEnviado` no puede devolver entero (da el primero): las lecturas que motivaron el cierre (`loEnviadoRepetido`). */
+const REPETIDOS_DE_TERMINAR_FERMENTACION = ["lecturasDeCierre"] as const;
 
 /**
  * Terminar una fermentación — Parte 2a, tarea 13 (2026-10-03). Sustituyó a la acción de formulario sin estado que había aquí por lo mismo que la acción de arriba: era
@@ -682,7 +748,11 @@ export async function endFermentationAction(
       lecturasDeCierre: marcadasAlTerminar,
     });
   } catch (error) {
-    return { error: await friendlyError(t, error) };
+    return {
+      error: await friendlyError(t, error),
+      enviado: loEnviado(formData, CAMPOS_DE_TERMINAR_FERMENTACION),
+      enviadoRepetido: loEnviadoRepetido(formData, REPETIDOS_DE_TERMINAR_FERMENTACION),
+    };
   }
 
   revalidatePath(`/lots/${lotId}`);
@@ -767,8 +837,17 @@ export async function recordRoastSessionAction(
   }
 
   revalidatePath(`/lots/${lotId}`);
-  redirect(`/lots/${lotId}`);
+  // Con su confirmación: hasta el 2026-10-17 volvía al lote en silencio, y recorriendo la pantalla
+  // por primera vez no había forma de saber si se había guardado sin mirar la base.
+  redirect(`/lots/${lotId}?ok=tueste`);
 }
+
+/**
+ * Los campos de `DryingForm` que un rechazo devuelve (`loEnviado`, como el piloto `abrirProcesoAction`; Tanda 3): el paso de la receta y el motivo de la
+ * desviación (los pinta `ElegirPaso`; un secado no declara tipo, y su `stepTypeValueId` ni se pinta ni se lee), el método, la capa, la cantidad y la unidad.
+ * No el lote, que lo pone la página.
+ */
+const CAMPOS_DE_EMPEZAR_SECADO = ["recipeStepId", "motivoDesviacion", "method", "layerDepthCm", "quantity", "unit"] as const;
 
 export async function startDryingAction(
   _prevState: TraceabilityActionState,
@@ -795,7 +874,7 @@ export async function startDryingAction(
       provenanceClass: "original_record",
     });
   } catch (error) {
-    return { error: await friendlyError(t, error) };
+    return { error: await friendlyError(t, error), enviado: loEnviado(formData, CAMPOS_DE_EMPEZAR_SECADO) };
   }
 
   revalidatePath(`/lots/${lotId}`);
@@ -1440,6 +1519,41 @@ export async function crearRecetaAction(
   redirect(`/recipes/${recipeId}?ok=receta_creada`);
 }
 
+/**
+ * Los campos de `FormularioDePaso` que un rechazo de añadir o de guardar un paso devuelve (`loEnviado`, como el piloto; los pinta `pasoDeLoEnviado`): todo
+ * lo que el operario escribe o elige del paso, con las filas de adiciones, fines y metas. No la receta, la versión, la posición ni el paso, que son ocultos
+ * que pone la página; tampoco la unidad de un fin o de una meta, que el formulario deriva de la variable al pintar. La lectura de cierre de un fin SÍ: es un
+ * dato del paso que el formulario reenvía sin enseñarlo, y sin ella guardar tras un rechazo se la llevaría (`FormularioDePaso`, «editar no puede perder datos»).
+ */
+const CAMPOS_DE_PASO = [
+  "stepTypeValueId",
+  "intencion",
+  "opcional",
+  "estadoFrutoValueId",
+  "mucilagoObjetivo",
+  "oxigenoValueId",
+  "temperaturaValueId",
+  "temperaturaMinC",
+  "temperaturaMaxC",
+  "fuenteMicrobianaValueId",
+  "medioValueId",
+  "fisicoValueId",
+  "modoSecado",
+  "horasMin",
+  "horasSugeridas",
+  "horasMax",
+  "volteoCadaHoras",
+  "humedadMinPct",
+  "humedadMaxPct",
+  "finPorTiempo",
+  "reglaDeFin",
+  /^adiciones\[\d+\]\[(categoriaValueId|cantidad|unidad|momento)\]$/,
+  /^fines\[\d+\]\[(variable|operador|valor|desdeLecturaId)\]$/,
+  /^metas\[\d+\]\[(variable|moment|targetValue|minValue|maxValue|everyHours|note)\]$/,
+] as const;
+/** …y su grupo de casillas, que `loEnviado` no puede devolver entero (`loEnviadoRepetido`): las capacidades que pide el paso. */
+const REPETIDOS_DE_PASO = ["capacidadesRequeridas"] as const;
+
 /** Añadir un paso a un borrador, detrás del paso que dice el formulario (o al principio). */
 export async function agregarPasoAction(
   _prevState: TraceabilityActionState,
@@ -1457,7 +1571,11 @@ export async function agregarPasoAction(
       paso: pasoDeFormulario(formData),
     });
   } catch (error) {
-    return { error: await friendlyError(t, error) };
+    return {
+      error: await friendlyError(t, error),
+      enviado: loEnviado(formData, CAMPOS_DE_PASO),
+      enviadoRepetido: loEnviadoRepetido(formData, REPETIDOS_DE_PASO),
+    };
   }
 
   revalidatePath(`/recipes/${recipeId}`);
@@ -1480,7 +1598,11 @@ export async function actualizarPasoAction(
       paso: pasoDeFormulario(formData),
     });
   } catch (error) {
-    return { error: await friendlyError(t, error) };
+    return {
+      error: await friendlyError(t, error),
+      enviado: loEnviado(formData, CAMPOS_DE_PASO),
+      enviadoRepetido: loEnviadoRepetido(formData, REPETIDOS_DE_PASO),
+    };
   }
 
   revalidatePath(`/recipes/${recipeId}`);
@@ -2716,6 +2838,18 @@ export async function finalizeTrampaPhotoPorBorradorAction(
 // Todas devuelven a `/lots/[id]/process`, que es donde el operador está: en el
 // campo, con el teléfono, sin ganas de volver a navegar.
 
+/** Los campos de `AbrirProcesoForm` que un rechazo devuelve (`loEnviado`): los que el operario escribe o elige, con las filas de la Libre. No el `lotId`. */
+const CAMPOS_DE_ABRIR_PROCESO = [
+  "intent",
+  "targetMoisturePct",
+  "processGradeValueId",
+  "cherryStateValueId",
+  "processRecipeVersionId",
+  /^pasos\[\d+\]\[\w+\]$/,
+  "motivoDeLibre",
+  "notes",
+] as const;
+
 export async function abrirProcesoAction(
   _prevState: TraceabilityActionState,
   formData: FormData,
@@ -2748,19 +2882,25 @@ export async function abrirProcesoAction(
       provenanceClass: "original_record",
     });
   } catch (error) {
+    // Un rechazo devuelve lo que el operario mandó, y `AbrirProcesoForm` lo pinta en vez de dejarlo en blanco (el piloto del 2026-12-10,
+    // `lib/formularios/loEnviado.ts`). Sólo los campos de ese formulario: el lote oculto lo pone la página.
+    const enviado = loEnviado(formData, CAMPOS_DE_ABRIR_PROCESO);
     // Parte 2a, tarea 13 (adjudicación I3): `libre_parecida` es un código y no puede decir CUÁL receta publicada coincidió. Se le pregunta a
     // `parecidoDeLaLibre` (tarea 10) con los mismos pasos y la frase la nombra —su nombre y su versión—. Sin coincidencia, o si la pregunta misma
     // falla, queda la frase de siempre, que también es verdad.
     if (libre !== null && error instanceof RecipeError && error.message === "libre_parecida") {
       const parecida = await parecidoDeLaLibre(user.userAccountId, { lotId, pasos: libre.pasos }).catch(() => null);
-      if (parecida !== null) return { error: t("error_receta_libre_parecida_con", { receta: `${parecida.nombre} · v${parecida.version}` }) };
+      if (parecida !== null) return { error: t("error_receta_libre_parecida_con", { receta: `${parecida.nombre} · v${parecida.version}` }), enviado };
     }
-    return { error: await friendlyError(t, error) };
+    return { error: await friendlyError(t, error), enviado };
   }
 
   revalidatePath(`/lots/${lotId}/process`);
   redirect(`/lots/${lotId}/process`);
 }
+
+/** Los campos de `ConvertirLibreForm` que un rechazo devuelve (`loEnviado`): el nombre de la receta nueva. No el proceso ni el lote, que los pone la página. */
+const CAMPOS_DE_CONVERTIR_LIBRE = ["nombre"] as const;
 
 /**
  * Convertir la receta Libre de un proceso terminado en una receta de la organización — Parte 2a, tarea 13 (commit 5), diseño §5.3 y tarea 11.
@@ -2770,6 +2910,7 @@ export async function abrirProcesoAction(
  * (`nombre_requerido`, `nombre_repetido`). Aquí sólo se leen los dos campos y se traduce lo que rechaza. Vuelve a la receta nueva, que nace en borrador: es donde se edita lo que la ejecución
  * enseñó (tarea 14). Con `?ok=convertida`: el editor de la 14 (en `main` con el PR-A) lo lee y dice que la receta viene de una Libre; y, si algún paso quedó con una lectura marcada
  * sin dirección, con `&sinDireccion=<n>` (AUD-1, hallazgo 5): el editor dice cuántos pasos hay que completar a mano. `redirect` lanza, así que va fuera del `try`.
+ * Un rechazo devuelve el nombre que se escribió (`CAMPOS_DE_CONVERTIR_LIBRE`, como el piloto): es el campo que se rechaza, y borrarlo obligaba a recordarlo.
  */
 export async function convertirLibreAction(
   _prevState: TraceabilityActionState,
@@ -2792,7 +2933,7 @@ export async function convertirLibreAction(
     // variable). Se cuentan los PASOS con alguna, que es lo que el operario tiene que completar a mano en el borrador; el editor lo dice con este recuento.
     sinDireccion = new Set(convertida.sinDireccion.map((s) => s.stepId)).size;
   } catch (error) {
-    return { error: await friendlyError(t, error) };
+    return { error: await friendlyError(t, error), enviado: loEnviado(formData, CAMPOS_DE_CONVERTIR_LIBRE) };
   }
 
   revalidatePath(`/lots/${lotId}/process`);
@@ -2801,6 +2942,12 @@ export async function convertirLibreAction(
   const aviso = sinDireccion > 0 ? `&sinDireccion=${sinDireccion}` : "";
   redirect(`/recipes/${recetaNueva}?ok=convertida${aviso}`);
 }
+
+/**
+ * Los campos de `CambiarObjetivoForm` que un rechazo devuelve (`loEnviado`, como `abrirProcesoAction`, el piloto): el % H nuevo y la razón. No el proceso ni
+ * el lote, que los pone la página. Las otras cuatro acciones del proceso de abajo hacen lo mismo con los suyos (Tanda 2, 2026-12-10).
+ */
+const CAMPOS_DE_CAMBIAR_OBJETIVO = ["targetMoisturePct", "razon"] as const;
 
 export async function cambiarObjetivoAction(
   _prevState: TraceabilityActionState,
@@ -2819,12 +2966,15 @@ export async function cambiarObjetivoAction(
       emptyToNull(formData.get("razon")),
     );
   } catch (error) {
-    return { error: await friendlyError(t, error) };
+    return { error: await friendlyError(t, error), enviado: loEnviado(formData, CAMPOS_DE_CAMBIAR_OBJETIVO) };
   }
 
   revalidatePath(`/lots/${lotId}/process`);
   redirect(`/lots/${lotId}/process`);
 }
+
+/** Los de `CambiarIntencionForm`: la intención nueva y la razón. */
+const CAMPOS_DE_CAMBIAR_INTENCION = ["intent", "razon"] as const;
 
 export async function cambiarIntencionAction(
   _prevState: TraceabilityActionState,
@@ -2843,12 +2993,17 @@ export async function cambiarIntencionAction(
       emptyToNull(formData.get("razon")),
     );
   } catch (error) {
-    return { error: await friendlyError(t, error) };
+    return { error: await friendlyError(t, error), enviado: loEnviado(formData, CAMPOS_DE_CAMBIAR_INTENCION) };
   }
 
   revalidatePath(`/lots/${lotId}/process`);
   redirect(`/lots/${lotId}/process`);
 }
+
+/** Los de `IntervencionForm`: el paso, el acto declarado y el motivo de la desviación (los pinta `ElegirPaso`), el «cómo» y las notas. */
+const CAMPOS_DE_REGISTRAR_INTERVENCION = ["recipeStepId", "stepTypeValueId", "motivoDesviacion", "catalogValueId", "notes"] as const;
+/** …y su grupo de casillas, que `loEnviado` no puede devolver entero (da el primero): las lecturas que motivaron el manejo (`loEnviadoRepetido`). */
+const REPETIDOS_DE_REGISTRAR_INTERVENCION = ["lecturasDeCierre"] as const;
 
 export async function registrarIntervencionAction(
   _prevState: TraceabilityActionState,
@@ -2874,12 +3029,19 @@ export async function registrarIntervencionAction(
       notes: emptyToNull(formData.get("notes")),
     });
   } catch (error) {
-    return { error: await friendlyError(t, error) };
+    return {
+      error: await friendlyError(t, error),
+      enviado: loEnviado(formData, CAMPOS_DE_REGISTRAR_INTERVENCION),
+      enviadoRepetido: loEnviadoRepetido(formData, REPETIDOS_DE_REGISTRAR_INTERVENCION),
+    };
   }
 
   revalidatePath(`/lots/${lotId}/process`);
   redirect(`/lots/${lotId}/process`);
 }
+
+/** Los de `CerrarProcesoForm`: la medición de humedad elegida. */
+const CAMPOS_DE_CERRAR_PROCESO = ["closingMoistureMeasurementId"] as const;
 
 export async function cerrarProcesoAction(
   _prevState: TraceabilityActionState,
@@ -2897,12 +3059,15 @@ export async function cerrarProcesoAction(
       closingMoistureMeasurementId: String(formData.get("closingMoistureMeasurementId") ?? ""),
     });
   } catch (error) {
-    return { error: await friendlyError(t, error) };
+    return { error: await friendlyError(t, error), enviado: loEnviado(formData, CAMPOS_DE_CERRAR_PROCESO) };
   }
 
   revalidatePath(`/lots/${lotId}/process`);
   redirect(`/lots/${lotId}/process`);
 }
+
+/** Los de `DevolverASecadoForm`: el motivo y la nota. */
+const CAMPOS_DE_DEVOLVER_A_SECADO = ["motivoValueId", "nota"] as const;
 
 export async function devolverASecadoAction(
   _prevState: TraceabilityActionState,
@@ -2921,7 +3086,7 @@ export async function devolverASecadoAction(
       ocurrioEn: new Date(),
     });
   } catch (error) {
-    return { error: await friendlyError(t, error) };
+    return { error: await friendlyError(t, error), enviado: loEnviado(formData, CAMPOS_DE_DEVOLVER_A_SECADO) };
   }
 
   revalidatePath(`/lots/${lotId}/process`);
@@ -3092,39 +3257,12 @@ export async function completarVisitaAction(
   const t = await getTranslations("Traceability");
 
   const fieldSessionId = String(formData.get("fieldSessionId") ?? "");
-  const proximaCruda = String(formData.get("nextVisitDueAt") ?? "").trim();
-  const coloniasCrudas = String(formData.get("coloniesAliveCount") ?? "").trim();
-  const cajasCrudas = String(formData.get("hivesPresentCount") ?? "").trim();
-  // Cadena, validada por el servicio. El vacio es `null` --nadie mirO el cielo-- y NO
-  // «despejado»: el protocolo la marca opcional.
-  const climaCrudo = String(formData.get("weatherObserved") ?? "").trim();
-  const costoCrudo = String(formData.get("travelCostUsd") ?? "").trim();
 
   try {
-    await completarVisita(user.userAccountId, {
-      fieldSessionId,
-      // Día, no instante: «cuándo toca volver» es una fecha de calendario. Se
-      // trata como los demás campos de día — medianoche UTC — y NO se convierte
-      // con el desfase del dispositivo, que la movería un día.
-      nextVisitDueAt: proximaCruda === "" ? null : new Date(`${proximaCruda}T00:00:00Z`),
-      coloniesAliveCount: coloniasCrudas === "" ? null : Number(coloniasCrudas),
-      // Vacío es `null` —«nadie contó»— y NO cero: un apiario vaciado se cuenta como cero, y
-      // ese cero es un dato distinto de no haber contado (ADR-080).
-      hivesPresentCount: cajasCrudas === "" ? null : Number(cajasCrudas),
-      weatherObserved: climaCrudo === "" ? null : climaCrudo,
-      // Sin ninguna casilla marcada NO se toca: las casillas no pueden decir «lo de antes», y
-      // borrar lo que se anotó en el sitio por no volver a marcarlo al cerrar sería perderlo.
-      ...(formData.getAll("siteConditions").length === 0
-        ? {}
-        : { siteConditions: formData.getAll("siteConditions").map(String), siteConditionOtherNote: emptyToNull(formData.get("siteConditionOtherNote")) }),
-      notes: emptyToNull(formData.get("notes")),
-      // Las tres de casa (`stage: close`). El vacío es `null` —«no se anotó»— y NO cero: una
-      // visita sin viáticos anotados no es una visita que costó cero.
-      travelCostUsd: costoCrudo === "" ? null : Number(costoCrudo),
-      probableCause: emptyToNull(formData.get("probableCause")),
-      recommendation: emptyToNull(formData.get("recommendation")),
-      reason: emptyToNull(formData.get("reason")),
-    });
+    // **El vacío del cierre no borra lo ya anotado** (revisión de Apiario del 2026-10-08, V-1):
+    // colonias, cajas, clima y notas vacíos quedan sin tocar. La lectura vive en
+    // `lib/traceability/completarVisitaForm.ts`, donde se prueba sin sesión ni base.
+    await completarVisita(user.userAccountId, leerCompletarVisita(formData));
   } catch (error) {
     return { error: await friendlyError(t, error) };
   }

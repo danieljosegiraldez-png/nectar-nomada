@@ -46,22 +46,41 @@ export function RecibirCerezaForm({
 }) {
   const t = useTranslations("Recepcion");
   const [state, formAction, pending] = useActionState(recibirCerezaAction, inicial);
+  // Un rechazo trae lo ENVIADO y el `<form>` se remonta con cada respuesta para que React no lo reinicie: el piloto del 2026-12-10
+  // (`lib/formularios/loEnviado.ts` y `useVueltaDeLaAccion`, que dicen por qué). Sin rechazo —también tras un éxito— todo nace como al cargar la página.
   const vuelta = useVueltaDeLaAccion(state);
-  const [modo, setModo] = useState<"recibir" | "rechazar">("recibir");
-  const [proveedor, setProveedor] = useState("");
+  const enviado = state.enviado;
+  // El modo y el productor son estado de React porque deciden qué se muestra —el motivo del rechazo, los pedidos que se ofrecen— y viven FUERA del
+  // `<form>`: el remonte no los toca. Por eso se reponen de la respuesta en CADA vuelta, no sólo al montar: tras un rechazo, de lo enviado (lo que el
+  // operario tenía elegido); tras un éxito, «recibir» y sin productor, como al cargar. Recibir no redirige —el formulario de fuera sigue montado para la
+  // cereza siguiente—, y si sobrevivieran al éxito esa cereza se atribuiría al productor de la anterior sin que nadie lo eligiera; antes del piloto el
+  // reinicio del DOM los devolvía a la primera opción, con el estado de React desfasado (revisión de la Tanda 1, H1). Es el mismo `setState` durante el
+  // render que usa `useVueltaDeLaAccion`.
+  const modoEnviado = enviado?.modo === "rechazar" ? "rechazar" : "recibir";
+  const proveedorEnviado = enviado?.proveedorId ?? "";
+  const [modo, setModo] = useState<"recibir" | "rechazar">(modoEnviado);
+  const [proveedor, setProveedor] = useState(proveedorEnviado);
+  const [vueltaElegida, setVueltaElegida] = useState(vuelta);
+  if (vueltaElegida !== vuelta) {
+    setVueltaElegida(vuelta);
+    setModo(modoEnviado);
+    setProveedor(proveedorEnviado);
+  }
   const fuente = fuenteDeLaEntrega ?? (proveedor ? `P:${proveedor}` : "");
   const elegibles = pedidos.filter((p) => p.fuente === fuente);
   const id = (c: string) => `recibir-${c}-${entregaId ?? "fuera"}`;
 
   return (
-    <form action={formAction} className="nn-form">
+    <form key={vuelta} action={formAction} className="nn-form">
       <input type="hidden" name="beneficioId" value={beneficioId} />
       {/* La clave la escribe el navegador al montar el campo. El `key` cuenta las respuestas de la
           acción (guardada o rechazada), así que tras cada una nace un campo vacío con clave nueva,
-          también si responde lo mismo que la anterior: con el contenido del estado como `key`, dos
-          «guardada» seguidas no la cambiaban y la tercera recepción viajaba con la clave de la
-          segunda, que el servidor tomaba por un reintento y no guardaba. Si la respuesta se pierde,
-          no hay respuesta nueva, la clave no cambia y el reintento es idempotente. */}
+          también si responde lo mismo que la anterior; además el `<form>` entero se remonta con cada
+          respuesta (`key={vuelta}`). Con el contenido del estado como `key`, dos «guardada» seguidas
+          no la cambiaban, la tercera recepción viajaba con la clave de la segunda y el servidor la
+          tomaba por un reintento: no se guardaba (medido en el navegador el 2026-12-14, #768). Si la
+          respuesta se pierde, no hay respuesta nueva, la clave no cambia y el reintento es
+          idempotente. */}
       <input
         key={vuelta}
         type="hidden"
@@ -94,14 +113,14 @@ export function RecibirCerezaForm({
           </div>
           <div className="nn-field">
             <label htmlFor={id("declarado")}>{t("pesoDeclarado")}</label>
-            <input id={id("declarado")} name="pesoDeclaradoKg" type="text" inputMode="decimal" />
+            <input id={id("declarado")} name="pesoDeclaradoKg" type="text" inputMode="decimal" defaultValue={enviado?.pesoDeclaradoKg} />
           </div>
         </>
       ) : null}
       {elegibles.length ? (
         <div className="nn-field">
           <label htmlFor={id("pedido")}>{t("pedido")}</label>
-          <select id={id("pedido")} name="pedidoId" defaultValue="" key={fuente}>
+          <select id={id("pedido")} name="pedidoId" defaultValue={enviado?.pedidoId ?? ""} key={fuente}>
             <option value="">{t("sinPedido")}</option>
             {elegibles.map((p) => (
               <option key={p.id} value={p.id}>{p.etiqueta}</option>
@@ -111,23 +130,23 @@ export function RecibirCerezaForm({
       ) : null}
       <div className="nn-field">
         <label htmlFor={id("bruto")}>{t("bruto")}</label>
-        <input id={id("bruto")} name="brutoKg" type="text" inputMode="decimal" required />
+        <input id={id("bruto")} name="brutoKg" type="text" inputMode="decimal" required defaultValue={enviado?.brutoKg} />
       </div>
       <div className="nn-field">
         <label htmlFor={id("recipientes")}>{t("recipientes")}</label>
-        <CampoNumerico id={id("recipientes")} name="recipientes" min={0} step={1} inputMode="numeric" defaultValue={0} />
+        <CampoNumerico id={id("recipientes")} name="recipientes" min={0} step={1} inputMode="numeric" defaultValue={enviado?.recipientes ?? 0} />
       </div>
       <div className="nn-field">
         <label htmlFor={id("tara")}>{t("tara")}</label>
-        <input id={id("tara")} name="taraPorRecipienteKg" type="text" inputMode="decimal" defaultValue="0" />
+        <input id={id("tara")} name="taraPorRecipienteKg" type="text" inputMode="decimal" defaultValue={enviado?.taraPorRecipienteKg ?? "0"} />
       </div>
       <div className="nn-field">
         <label htmlFor={id("brix")}>{t("brix")}</label>
-        <input id={id("brix")} name="brix" type="text" inputMode="decimal" />
+        <input id={id("brix")} name="brix" type="text" inputMode="decimal" defaultValue={enviado?.brix} />
       </div>
       <div className="nn-field">
         <label htmlFor={id("punto")}>{t("puntoDeMuestreo")}</label>
-        <select id={id("punto")} name="puntoDeMuestreo" defaultValue="CHERRY_PULP">
+        <select id={id("punto")} name="puntoDeMuestreo" defaultValue={enviado?.puntoDeMuestreo ?? "CHERRY_PULP"}>
           {PUNTOS.map((p) => (
             <option key={p} value={p}>{t(`punto_${p}`)}</option>
           ))}
@@ -136,17 +155,17 @@ export function RecibirCerezaForm({
       {modo === "rechazar" ? (
         <div className="nn-field">
           <label htmlFor={id("motivo")}>{t("motivoRechazo")}</label>
-          <input id={id("motivo")} name="motivoRechazo" type="text" required maxLength={500} />
+          <input id={id("motivo")} name="motivoRechazo" type="text" required maxLength={500} defaultValue={enviado?.motivoRechazo} />
         </div>
       ) : null}
       <div className="nn-field">
         <label htmlFor={id("nota")}>{t("nota")}</label>
-        <input id={id("nota")} name="nota" type="text" maxLength={1000} />
+        <input id={id("nota")} name="nota" type="text" maxLength={1000} defaultValue={enviado?.nota} />
         <span className="nn-muted">{t("notaAyuda")}</span>
       </div>
       <div className="nn-field">
         <label htmlFor={id("hora")}>{t("recibidaAt")}</label>
-        <input id={id("hora")} name="recibidaAt" type="datetime-local" required ref={ahoraEnElCampo} />
+        <input id={id("hora")} name="recibidaAt" type="datetime-local" required ref={ahoraEnElCampo} defaultValue={enviado?.recibidaAt} />
       </div>
       {state.error ? <p className="nn-error" role="alert">{state.error}</p> : null}
       {state.ok ? <p role="status">{t("guardada")}</p> : null}
@@ -161,12 +180,14 @@ export function RecibirCerezaForm({
 export function AnularRecepcionForm({ recepcionId }: { recepcionId: string }) {
   const t = useTranslations("Recepcion");
   const [state, formAction, pending] = useActionState(anularRecepcionAction, inicial);
+  // Como `RecibirCerezaForm`: un rechazo devuelve el motivo escrito, y el `<form>` se remonta con cada respuesta.
+  const vuelta = useVueltaDeLaAccion(state);
   return (
-    <form action={formAction} className="nn-form">
+    <form key={vuelta} action={formAction} className="nn-form">
       <input type="hidden" name="recepcionId" value={recepcionId} />
       <div className="nn-field">
         <label htmlFor={`anular-rec-${recepcionId}`}>{t("motivoAnulacion")}</label>
-        <input id={`anular-rec-${recepcionId}`} name="motivo" type="text" required maxLength={500} />
+        <input id={`anular-rec-${recepcionId}`} name="motivo" type="text" required maxLength={500} defaultValue={state.enviado?.motivo} />
       </div>
       {state.error ? <p className="nn-error" role="alert">{state.error}</p> : null}
       <button type="submit" className="nn-button" disabled={pending}>{t("anularBoton")}</button>
@@ -178,15 +199,17 @@ export function AnularRecepcionForm({ recepcionId }: { recepcionId: string }) {
 export function NuevoProveedorForm() {
   const t = useTranslations("Recepcion");
   const [state, formAction, pending] = useActionState(crearProveedorAction, inicial);
+  // Como `RecibirCerezaForm`: un rechazo —un productor repetido, un beneficio que no vale— devuelve nombre y lugar, y el `<form>` se remonta.
+  const vuelta = useVueltaDeLaAccion(state);
   return (
-    <form action={formAction} className="nn-form">
+    <form key={vuelta} action={formAction} className="nn-form">
       <div className="nn-field">
         <label htmlFor="proveedor-nombre">{t("proveedorNombre")}</label>
-        <input id="proveedor-nombre" name="nombre" type="text" required maxLength={120} />
+        <input id="proveedor-nombre" name="nombre" type="text" required maxLength={120} defaultValue={state.enviado?.nombre} />
       </div>
       <div className="nn-field">
         <label htmlFor="proveedor-lugar">{t("proveedorLugar")}</label>
-        <input id="proveedor-lugar" name="lugar" type="text" maxLength={200} />
+        <input id="proveedor-lugar" name="lugar" type="text" maxLength={200} defaultValue={state.enviado?.lugar} />
       </div>
       {state.error ? <p className="nn-error" role="alert">{state.error}</p> : null}
       {state.ok ? <p role="status">{t("proveedorCreado")}</p> : null}

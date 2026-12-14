@@ -14,8 +14,9 @@ import {
 } from "../../actions/traceability";
 import { OPCION_LIBRE, type OpcionesParaPlanear, type PasosParaElegir } from "../../../lib/recetas/pasosDelFormulario";
 import { ElegirPaso } from "./ElegirPaso";
-import { PasosPlaneados } from "./PasosPlaneados";
+import { filasDeLoEnviado, PasosPlaneados, type FilaPlaneada } from "./PasosPlaneados";
 import { LecturasDeCierre } from "./LecturasDeCierre";
+import { useVueltaDeLaAccion } from "../useVueltaDeLaAccion";
 
 const inicial: TraceabilityActionState = {};
 
@@ -37,6 +38,7 @@ export function PasosYMotivoDeLaLibre({
   libre,
   motivo,
   onMotivo,
+  filas,
 }: {
   /** El valor del desplegable de receta: «Libre» es `OPCION_LIBRE`; cualquier otro es una versión publicada o nada. */
   seleccionada: string;
@@ -44,11 +46,13 @@ export function PasosYMotivoDeLaLibre({
   libre: OpcionesParaPlanear | null;
   motivo: string;
   onMotivo: (valor: string) => void;
+  /** Las filas con las que nacen los pasos: las que un rechazo devolvió (`filasDeLoEnviado`); sin ellas, una fila vacía. */
+  filas?: readonly FilaPlaneada[];
 }) {
   const t = useTranslations("Traceability");
   return seleccionada === OPCION_LIBRE && libre !== null ? (
     <>
-      <PasosPlaneados opciones={libre} />
+      <PasosPlaneados opciones={libre} iniciales={filas} />
       <div className="nn-field">
         <label htmlFor="p-libre-motivo">{t("libreMotivoLabel")}</label>
         <textarea id="p-libre-motivo" name="motivoDeLibre" rows={2} value={motivo} onChange={(e) => onMotivo(e.target.value)} />
@@ -82,19 +86,24 @@ export function AbrirProcesoForm({
 }) {
   const [estado, accion, pending] = useActionState(abrirProcesoAction, inicial);
   const t = useTranslations("Traceability");
-  // Parte 2a, tarea 13 (§5.1 y §5.2): abrir exige receta, y «Libre» es una receta pequeña que se escribe aquí. La elección y el motivo son estado
-  // CONTROLADO: React 19 reinicia los campos sin controlar cuando una acción termina, también con un error, y una Libre rechazada por parecida a una
-  // publicada no puede obligar a elegir otra vez ni a escribir de nuevo el motivo (los pasos, que también lo son, viven en `PasosPlaneados`).
-  const [receta, setReceta] = useState("");
-  const [motivoDeLibre, setMotivoDeLibre] = useState("");
+  // El piloto del 2026-12-10 (`lib/formularios/loEnviado.ts`): un rechazo trae LO ENVIADO, y cada campo nace con ello en vez de en blanco. La `key` del
+  // `<form>` cambia con cada respuesta y lo remonta: sin eso React lo reinicia al terminar la acción y deja los desplegables en su primera opción, también
+  // los controlados (`useVueltaDeLaAccion` dice por qué). Sin rechazo, `enviado` no existe y todo nace como siempre.
+  const vuelta = useVueltaDeLaAccion(estado);
+  const enviado = estado.enviado;
+  // Parte 2a, tarea 13 (§5.1 y §5.2): abrir exige receta, y «Libre» es una receta pequeña que se escribe aquí. La elección y el motivo son estado de
+  // React porque despliegan la Libre; viven FUERA del `<form>`, así que el remonte no los toca, y nacen de lo enviado para que un primer render con un
+  // rechazo (sin JavaScript, o en una prueba) también los traiga.
+  const [receta, setReceta] = useState(enviado?.processRecipeVersionId ?? "");
+  const [motivoDeLibre, setMotivoDeLibre] = useState(enviado?.motivoDeLibre ?? "");
 
   return (
-    <form action={accion} className="nn-form" style={{ maxWidth: 480 }}>
+    <form key={vuelta} action={accion} className="nn-form" style={{ maxWidth: 480 }}>
       <input type="hidden" name="lotId" value={lotId} />
 
       <div className="nn-field">
         <label htmlFor="p-intent">{t("processIntentLabel")}</label>
-        <textarea id="p-intent" name="intent" rows={3} required placeholder={t("processIntentPlaceholder")} />
+        <textarea id="p-intent" name="intent" rows={3} required placeholder={t("processIntentPlaceholder")} defaultValue={enviado?.intent} />
         <p className="nn-muted">{t("processIntentHelp")}</p>
       </div>
 
@@ -108,6 +117,7 @@ export function AbrirProcesoForm({
           min="0.1"
           max="100"
           required
+          defaultValue={enviado?.targetMoisturePct}
         />
       </div>
 
@@ -120,7 +130,7 @@ export function AbrirProcesoForm({
           columna obligatoria pretende impedir. */}
       <div className="nn-field">
         <label htmlFor="p-grade">{t("processGradeLabel")}</label>
-        <select id="p-grade" name="processGradeValueId" defaultValue="" required>
+        <select id="p-grade" name="processGradeValueId" defaultValue={enviado?.processGradeValueId ?? ""} required>
           <option value="">{t("processChoose")}</option>
           {grados.map((g) => (
             <option key={g.id} value={g.id}>
@@ -132,7 +142,7 @@ export function AbrirProcesoForm({
 
       <div className="nn-field">
         <label htmlFor="p-cherry">{t("processCherryStateLabel")}</label>
-        <select id="p-cherry" name="cherryStateValueId" defaultValue="" required>
+        <select id="p-cherry" name="cherryStateValueId" defaultValue={enviado?.cherryStateValueId ?? ""} required>
           <option value="">{t("processChoose")}</option>
           {estadosDeCereza.map((e) => (
             <option key={e.id} value={e.id}>
@@ -156,11 +166,11 @@ export function AbrirProcesoForm({
         <p className="nn-muted">{t("processRecipeHelp")}</p>
       </div>
 
-      <PasosYMotivoDeLaLibre seleccionada={receta} libre={libre} motivo={motivoDeLibre} onMotivo={setMotivoDeLibre} />
+      <PasosYMotivoDeLaLibre seleccionada={receta} libre={libre} motivo={motivoDeLibre} onMotivo={setMotivoDeLibre} filas={filasDeLoEnviado(enviado)} />
 
       <div className="nn-field">
         <label htmlFor="p-notes">{t("notesLabel")}</label>
-        <textarea id="p-notes" name="notes" rows={2} />
+        <textarea id="p-notes" name="notes" rows={2} defaultValue={enviado?.notes} />
       </div>
 
       {estado.error ? (
@@ -200,20 +210,24 @@ export function IntervencionForm({
 }) {
   const [estado, accion, pending] = useActionState(registrarIntervencionAction, inicial);
   const t = useTranslations("Traceability");
+  // Como `AbrirProcesoForm` (el piloto): un rechazo trae lo enviado y el `<form>` se remonta con cada respuesta. Lo de `ElegirPaso` —el paso, que es un
+  // desplegable controlado, el acto y el motivo— nace de lo enviado dentro de él, y las lecturas marcadas vuelven del grupo (`loEnviadoRepetido`).
+  const vuelta = useVueltaDeLaAccion(estado);
+  const enviado = estado.enviado;
 
   if (opciones.length === 0 && (paso?.tipos.length ?? 0) === 0) {
     return <p className="nn-muted">{t("processNoInterventionVocabulary")}</p>;
   }
 
   return (
-    <form action={accion} className="nn-form" style={{ maxWidth: 480 }}>
+    <form key={vuelta} action={accion} className="nn-form" style={{ maxWidth: 480 }}>
       <input type="hidden" name="lotProcessId" value={lotProcessId} />
       <input type="hidden" name="lotId" value={lotId} />
-      <ElegirPaso idBase="i" datos={paso} declararTipo />
+      <ElegirPaso idBase="i" datos={paso} declararTipo enviado={enviado} />
       {opciones.length > 0 ? (
         <div className="nn-field">
           <label htmlFor="i-kind">{t("processInterventionLabel")}</label>
-          <select id="i-kind" name="catalogValueId" defaultValue="">
+          <select id="i-kind" name="catalogValueId" defaultValue={enviado?.catalogValueId ?? ""}>
             <option value="">{t("chooseOption")}</option>
             {opciones.map((o) => (
               <option key={o.id} value={o.id}>
@@ -226,9 +240,9 @@ export function IntervencionForm({
       ) : null}
       <div className="nn-field">
         <label htmlFor="i-notes">{t("notesLabel")}</label>
-        <input id="i-notes" name="notes" type="text" />
+        <input id="i-notes" name="notes" type="text" defaultValue={enviado?.notes} />
       </div>
-      <LecturasDeCierre idBase="i" lecturas={lecturas} ayuda="manejo" />
+      <LecturasDeCierre idBase="i" lecturas={lecturas} ayuda="manejo" marcadas={estado.enviadoRepetido?.lecturasDeCierre} />
       {estado.error ? (
         <p className="nn-error" role="alert">
           {estado.error}
@@ -259,18 +273,20 @@ export function CerrarProcesoForm({
 }) {
   const [estado, accion, pending] = useActionState(cerrarProcesoAction, inicial);
   const t = useTranslations("Traceability");
+  // Como `AbrirProcesoForm` (el piloto): un rechazo trae la medición elegida, y el `<form>` se remonta con cada respuesta.
+  const vuelta = useVueltaDeLaAccion(estado);
 
   if (mediciones.length === 0) {
     return <p className="nn-muted">{t("processNoMoistureYet")}</p>;
   }
 
   return (
-    <form action={accion} className="nn-form" style={{ maxWidth: 480 }}>
+    <form key={vuelta} action={accion} className="nn-form" style={{ maxWidth: 480 }}>
       <input type="hidden" name="lotProcessId" value={lotProcessId} />
       <input type="hidden" name="lotId" value={lotId} />
       <div className="nn-field">
         <label htmlFor="c-measurement">{t("processClosingMoistureLabel")}</label>
-        <select id="c-measurement" name="closingMoistureMeasurementId" defaultValue="" required>
+        <select id="c-measurement" name="closingMoistureMeasurementId" defaultValue={estado.enviado?.closingMoistureMeasurementId ?? ""} required>
           <option value="">{t("chooseOption")}</option>
           {mediciones.map((m) => (
             <option key={m.id} value={m.id}>
@@ -295,9 +311,11 @@ export function CerrarProcesoForm({
 export function CambiarObjetivoForm({ lotProcessId, lotId, actual }: { lotProcessId: string; lotId: string; actual: number }) {
   const [estado, accion, pending] = useActionState(cambiarObjetivoAction, inicial);
   const t = useTranslations("Traceability");
+  // Como `AbrirProcesoForm` (el piloto): un rechazo trae el % H y la razón que se escribieron, no el objetivo guardado, y el `<form>` se remonta.
+  const vuelta = useVueltaDeLaAccion(estado);
 
   return (
-    <form action={accion} className="nn-form" style={{ maxWidth: 480 }}>
+    <form key={vuelta} action={accion} className="nn-form" style={{ maxWidth: 480 }}>
       <input type="hidden" name="lotProcessId" value={lotProcessId} />
       <input type="hidden" name="lotId" value={lotId} />
       <div className="nn-field">
@@ -309,13 +327,13 @@ export function CambiarObjetivoForm({ lotProcessId, lotId, actual }: { lotProces
           step="0.1"
           min="0.1"
           max="100"
-          defaultValue={actual}
+          defaultValue={estado.enviado?.targetMoisturePct ?? actual}
           required
         />
       </div>
       <div className="nn-field">
         <label htmlFor="o-reason">{t("processChangeReasonLabel")}</label>
-        <input id="o-reason" name="razon" type="text" />
+        <input id="o-reason" name="razon" type="text" defaultValue={estado.enviado?.razon} />
       </div>
       {estado.error ? (
         <p className="nn-error" role="alert">
@@ -340,19 +358,21 @@ export function CambiarIntencionForm({
 }) {
   const [estado, accion, pending] = useActionState(cambiarIntencionAction, inicial);
   const t = useTranslations("Traceability");
+  // Como `AbrirProcesoForm` (el piloto): un rechazo trae la intención y la razón que se escribieron, no la intención guardada, y el `<form>` se remonta.
+  const vuelta = useVueltaDeLaAccion(estado);
 
   return (
-    <form action={accion} className="nn-form" style={{ maxWidth: 480 }}>
+    <form key={vuelta} action={accion} className="nn-form" style={{ maxWidth: 480 }}>
       <input type="hidden" name="lotProcessId" value={lotProcessId} />
       <input type="hidden" name="lotId" value={lotId} />
       <div className="nn-field">
         <label htmlFor="n-intent">{t("processNewIntentLabel")}</label>
-        <textarea id="n-intent" name="intent" rows={3} defaultValue={actual} required />
+        <textarea id="n-intent" name="intent" rows={3} defaultValue={estado.enviado?.intent ?? actual} required />
         <p className="nn-muted">{t("processIntentChangeHelp")}</p>
       </div>
       <div className="nn-field">
         <label htmlFor="n-reason">{t("processChangeReasonLabel")}</label>
-        <input id="n-reason" name="razon" type="text" />
+        <input id="n-reason" name="razon" type="text" defaultValue={estado.enviado?.razon} />
       </div>
       {estado.error ? (
         <p className="nn-error" role="alert">
@@ -374,13 +394,15 @@ export function CambiarIntencionForm({
 export function DevolverASecadoForm({ lotId, motivos }: { lotId: string; motivos: OpcionSimple[] }) {
   const [estado, accion, pending] = useActionState(devolverASecadoAction, inicial);
   const t = useTranslations("Traceability");
+  // Como `AbrirProcesoForm` (el piloto): un rechazo —«otro» sin nota, típicamente— trae el motivo y la nota, y el `<form>` se remonta.
+  const vuelta = useVueltaDeLaAccion(estado);
 
   return (
-    <form action={accion} className="nn-form" style={{ maxWidth: 480 }}>
+    <form key={vuelta} action={accion} className="nn-form" style={{ maxWidth: 480 }}>
       <input type="hidden" name="lotId" value={lotId} />
       <div className="nn-field">
         <label htmlFor="s-reason">{t("processBackToDryingReasonLabel")}</label>
-        <select id="s-reason" name="motivoValueId" defaultValue="" required>
+        <select id="s-reason" name="motivoValueId" defaultValue={estado.enviado?.motivoValueId ?? ""} required>
           <option value="">{t("chooseOption")}</option>
           {motivos.map((m) => (
             <option key={m.id} value={m.id}>
@@ -391,7 +413,7 @@ export function DevolverASecadoForm({ lotId, motivos }: { lotId: string; motivos
       </div>
       <div className="nn-field">
         <label htmlFor="s-note">{t("processBackToDryingNoteLabel")}</label>
-        <input id="s-note" name="nota" type="text" placeholder={t("processBackToDryingPlaceholder")} />
+        <input id="s-note" name="nota" type="text" placeholder={t("processBackToDryingPlaceholder")} defaultValue={estado.enviado?.nota} />
       </div>
       {estado.error ? (
         <p className="nn-error" role="alert">

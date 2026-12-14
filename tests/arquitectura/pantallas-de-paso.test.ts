@@ -404,7 +404,10 @@ describe("las pantallas de paso", () => {
     // El desplegable de receta es controlado y su cambio mueve el estado `receta`: sin eso «Libre» no se puede elegir y la Libre no se despliega nunca.
     expect(abrir).toMatch(/name="processRecipeVersionId" value=\{receta\} onChange=\{\(e\) => setReceta\(e\.target\.value\)\}/);
     // Quien despliega la Libre recibe SU elección, SUS vocabularios y SU motivo (con el que lo guarda): el componente en sí lo mide `pantallasDePaso.test.ts`.
-    expect(abrir).toContain("<PasosYMotivoDeLaLibre seleccionada={receta} libre={libre} motivo={motivoDeLibre} onMotivo={setMotivoDeLibre} />");
+    // Y, desde el piloto del 2026-12-10, las filas que devolvió un rechazo (`filasDeLoEnviado`): lo que pintan lo mide `abrirProcesoConservaLoEscrito.test.ts`.
+    expect(abrir).toContain(
+      "<PasosYMotivoDeLaLibre seleccionada={receta} libre={libre} motivo={motivoDeLibre} onMotivo={setMotivoDeLibre} filas={filasDeLoEnviado(enviado)} />",
+    );
     // El campo del motivo se llama como lo lee `libreDelFormulario` (la acción de abrir lo lee por ahí): un nombre distinto lo dejaría sin llegar al servicio.
     const nombreDelCampo = /<textarea\b[^>]*\bname="(\w+)"/;
     const enLaPantalla = nombreDelCampo.exec(bloque(fuente, "export function PasosYMotivoDeLaLibre(", "export function AbrirProcesoForm("))?.[1];
@@ -441,8 +444,9 @@ describe("las pantallas de paso", () => {
 
   it("las lecturas de cierre de la última bandeja llevan un id base PROPIO de cada fila (bandeja-<id>): con uno fijo, las filas repetirían ids y el for de sus etiquetas", () => {
     const ultima = sinComentarios(bloque(leer(`${TRACE}/BandejasDelSecado.tsx`), 'name="esUltima"', "</form>"));
+    // Desde la Tanda 3 del arreglo «un formulario rechazado se vacía», con las lecturas que el operario marcó si el cierre se rechazó (`loEnviadoRepetido`).
     expect(ultima, "las lecturas de la última bandeja no llevan el id base de su fila").toContain(
-      '<LecturasDeCierre idBase={`bandeja-${f.id}`} lecturas={lecturasDeCierre} ayuda="cierre" />',
+      '<LecturasDeCierre idBase={`bandeja-${f.id}`} lecturas={lecturasDeCierre} ayuda="cierre" marcadas={bajar.enviadoRepetido?.lecturasDeCierre} />',
     );
     // Control del análisis: el detector distingue el id de la fila de uno constante.
     expect('<LecturasDeCierre idBase="bandeja" lecturas={lecturasDeCierre} />').not.toContain("idBase={`bandeja-${f.id}`}");
@@ -592,13 +596,16 @@ describe("las pantallas de paso", () => {
 
     it("BandejasDelSecado: bajar manda la bandeja de SU fila (también la última), mover el equipo de SU fila y cargar la corrida que recibe", () => {
       const bandejas = sinComentarios(leer(`${TRACE}/BandejasDelSecado.tsx`));
-      const bajar = bloque(bandejas, '<form action={accionBajar} style={{ display: "inline" }}>', "</form>");
-      const bajarLaUltima = bloque(bandejas, '<form action={accionBajar} className="nn-form"', "</form>");
-      const mover = bloque(bandejas, "<form action={accionMover}", "</form>");
-      const cargar = bloque(bandejas, "<form action={accionCargar}", "</form>");
+      const bajar = bloque(bandejas, '<form key={vueltaDeBajar} action={accionBajar} style={{ display: "inline" }}>', "</form>");
+      const bajarLaUltima = bloque(bandejas, '<form key={vueltaDeBajar} action={accionBajar} className="nn-form"', "</form>");
+      // Desde la Tanda 3, mover es `MoverBandeja`, un formulario por fila con su propio estado: su oculto lleva el equipo que recibe, y la fila le da el SUYO.
+      const mover = bloque(bandejas, "<form key={vuelta} action={accionMover}", "</form>");
+      const moverDeLaFila = bloque(bandejas, "<MoverBandeja", "/>");
+      const cargar = bloque(bandejas, "<form key={vueltaDeCargar} action={accionCargar}", "</form>");
       expect(valoresOcultos(bajar, "dryingRunTrayId"), "bajar una bandeja no manda la bandeja de su fila").toEqual(["f.id"]);
       expect(valoresOcultos(bajarLaUltima, "dryingRunTrayId"), "bajar la última bandeja no manda la bandeja de su fila").toEqual(["f.id"]);
-      expect(valoresOcultos(mover, "equipmentId"), "mover no manda el equipo de su fila").toEqual(["f.equipmentId"]);
+      expect(valoresOcultos(mover, "equipmentId"), "mover no manda el equipo que recibe").toEqual(["equipmentId"]);
+      expect(propDe(moverDeLaFila, "equipmentId"), "la fila no le da a mover el equipo de su fila").toBe("f.equipmentId");
       expect(valoresOcultos(cargar, "dryingRunId"), "cargar una bandeja no manda la corrida que recibe el componente").toEqual(["dryingRunId"]);
     });
 
@@ -693,14 +700,16 @@ describe("las pantallas de paso", () => {
       expect(valoresOcultos(bloque(ficha, "<form action={endDryingFormAction}", "</form>"), "lotId"), "terminar el secado no manda el lote").toEqual(["lot.id"]);
       const bandejas = sinComentarios(leer(`${TRACE}/BandejasDelSecado.tsx`));
       const formulariosDeBandejas: Record<string, string> = {
-        "bajar una bandeja": bloque(bandejas, '<form action={accionBajar} style={{ display: "inline" }}>', "</form>"),
-        "bajar la última": bloque(bandejas, '<form action={accionBajar} className="nn-form"', "</form>"),
-        mover: bloque(bandejas, "<form action={accionMover}", "</form>"),
-        cargar: bloque(bandejas, "<form action={accionCargar}", "</form>"),
+        "bajar una bandeja": bloque(bandejas, '<form key={vueltaDeBajar} action={accionBajar} style={{ display: "inline" }}>', "</form>"),
+        "bajar la última": bloque(bandejas, '<form key={vueltaDeBajar} action={accionBajar} className="nn-form"', "</form>"),
+        mover: bloque(bandejas, "<form key={vuelta} action={accionMover}", "</form>"),
+        cargar: bloque(bandejas, "<form key={vueltaDeCargar} action={accionCargar}", "</form>"),
       };
       for (const [cual, codigo] of Object.entries(formulariosDeBandejas)) {
         expect(valoresOcultos(codigo, "lotId"), `${cual} no manda el lote que recibe el componente`).toEqual(["lotId"]);
       }
+      // Mover (`MoverBandeja`, Tanda 3) recibe el lote de la fila de `BandejasDelSecado`, que es el que recibe el componente.
+      expect(propDe(bloque(bandejas, "<MoverBandeja", "/>"), "lotId"), "la fila no le da a mover el lote que recibe el componente").toBe("lotId");
       for (const archivo of ["ManejoDeFermentacionForm.tsx", "TerminarFermentacionForm.tsx", "MeasurementForm.tsx"]) {
         expect(valoresOcultos(sinComentarios(leer(`${TRACE}/${archivo}`)), "lotId"), `${archivo} no manda el lote que recibe`).toEqual(["lotId"]);
       }
@@ -737,6 +746,11 @@ describe("las pantallas de paso", () => {
     // **Estos números son una medición fechada, no un invariante:** la prueba no los fija —exige la TABLA y deriva sus recuentos, para que un oculto nuevo y clasificado cambie UN sitio—, así que si el
     // código cambia se reescribe esta nota, no la prueba. Vueltos a medir en la ronda AUD-1 con una sonda temporal sobre este mismo análisis (ocho archivos cubiertos; 41 ocultos = 35 en `Id` + 6; 54 `<input`,
     // que `grep -o '<input'` también da; props 11 + 12; descubiertos 58; TABLA 57; EXCLUSIONES 1): coinciden con los de arriba.
+    // **Tanda 3 del arreglo «un formulario rechazado se vacía» (2026-12-11):** mover pasó a `MoverBandeja`, un formulario por fila con su propio estado, exportado
+    // y llamado desde `BandejasDelSecado.tsx`, así que sus dos props `…Id` (el lote y el equipo de la fila) se descubren y se atan: 25 props (11 + 12 + 2),
+    // 60 descubiertos, 59 en la TABLA, 1 en las EXCLUSIONES. Los ocultos no cambian: `grep -c 'type="hidden"'` sobre `BandejasDelSecado.tsx` sigue dando 9, antes y
+    // después. Medido contando las filas de la TABLA (59, 24 de ellas props; eran 57 y 22) y con las pruebas de abajo en verde, que exigen que nada quede sin
+    // clasificar y que cada fila se halle.
     //
     // **Fuera de alcance, dicho.** Los demás archivos de `app/` que PR-B no toca (hay unos 320 `type="hidden"` en todo `app/`; ver el hallazgo de la R2) no se barren aquí, ni las props
     // de la ficha a formularios que PR-B no toca (`PhotoUploadForm`, `ProcesarMielForm`, …). **Su límite:** el análisis lee el código sin comentarios y ve los `<input type="hidden">`
@@ -822,10 +836,13 @@ describe("las pantallas de paso", () => {
         "BandejasDelSecado › oculto dryingRunTrayId #1": "f.id",
         "BandejasDelSecado › oculto lotId #2": "lotId", // bajar la última
         "BandejasDelSecado › oculto dryingRunTrayId #2": "f.id",
-        "BandejasDelSecado › oculto lotId #3": "lotId", // mover
-        "BandejasDelSecado › oculto equipmentId #1": "f.equipmentId",
-        "BandejasDelSecado › oculto lotId #4": "lotId", // cargar
+        "BandejasDelSecado › oculto lotId #3": "lotId", // cargar
         "BandejasDelSecado › oculto dryingRunId #1": "dryingRunId",
+        // Mover, desde la Tanda 3 un formulario por fila con su propio estado (`MoverBandeja`): la fila le da su lote y SU equipo, y él los manda.
+        "<MoverBandeja>#1 › lotId": "lotId",
+        "<MoverBandeja>#1 › equipmentId": "f.equipmentId",
+        "MoverBandeja › oculto lotId #1": "lotId",
+        "MoverBandeja › oculto equipmentId #1": "equipmentId",
       },
       [`${TRACE}/ManejoDeFermentacionForm.tsx`]: {
         "ManejoDeFermentacionForm › oculto lotId #1": "lotId",

@@ -1473,7 +1473,7 @@ describe("R24 — la receta convertida hereda la clasificación de su Libre; una
   // ese texto a la receta nueva. Hasta AUD-1 copiaba también el nivel («el nivel que la protege viaja con ella») y R24a lo daba por bueno
   // para un lote confidencial. Pero NADIE lee `ProcessRecipe.classification` (`git grep`: sólo escrituras) y `listRecipes` basta con operar
   // algún lote de la organización: la intención del lote confidencial quedaba legible como una receta más de la organización. Era protección
-  // por comentario (Ruling INV). Decisión conservadora del controlador (la de producto es de Daniel y va en el cuerpo del PR): una Libre más
+  // por comentario (Ruling INV). Nació como decisión conservadora del controlador y desde el 2026-12-10 es DECISIÓN DE DANIEL («dejarlo así»): una Libre más
   // restringida que `internal` NO se convierte. Public, registered, partner e internal sí, y la receta hereda su nivel.
   const armar = async (etiqueta: string, clasificacion: ClassificationLevel, quien: string = confidencial) => {
     const l = await libre(etiqueta, ["washing"], false, clasificacion);
