@@ -1648,6 +1648,12 @@
       "operacion": "avisosDeRecepcion",
       "razon": "No recibe principal. Para el lote que recibe, lee por el resolvedor el proceso que lo cubre y, si la receta de ese proceso declara un paso `reception`, las recepciones de cereza de la ascendencia del lote (id, fecha de recibo y Brix) contra la banda de Brix del paso; devuelve esas cifras y los avisos —también el de que la receta no declara el paso o su banda, PE-77/78—, no filas de recepción ni de lote. Devuelve datos de las recepciones de TODA la ascendencia, incluidas las de lotes que quien mira quizá no ve (Ruling INV). Al escribirse no la llama nadie fuera de sus pruebas: la llamará avisosParaLaPagina (lib/recetas/paraLasPantallas.ts, tarea 13 de la Parte 2a), que autoriza el lote con requireLotAccess(view) y filtra lo que enseña de las recepciones de lotes que quien mira no ve, antes de pasarle el cliente global. Quien la llame debe haber autorizado el lote antes, y que nadie más que esa puerta la importe lo fija tests/arquitectura/avisos-de-recepcion-por-una-puerta.test.ts (R15).",
       "verificado": "2026-10-16"
+    },
+    {
+      "archivo": "lib/traceability/lots.ts",
+      "operacion": "conDescendientes",
+      "razon": "No autoriza ni devuelve datos de nadie: recibe ids de Location y devuelve esos ids más los de todo lo que cuelga de ellos por `parentLocationId`, leyendo sólo `location.id`, con tope de profundidad por si hay un ciclo. Es la mitad de ADR-144 que construye LISTAS (`can()` sube con `conAncestros`; esto baja). Se exportó el 2026-10-14 para que `resolveApiaryVisibility` (lib/apiary/hives.ts) dejara de filtrar por el id exacto del ámbito, en vez de escribir una segunda copia. Sus dos llamadores, `resolveLotVisibility` (lots.ts) y `resolveApiaryVisibility` (hives.ts), le pasan sólo los `scopeRefId` de las asignaciones activas DEL PROPIO principal, de tipo `location`, que conceden el permiso pedido (`lot:<acción>` o `apiary:<acción>`), así que lo que devuelve es lo que esas asignaciones ya alcanzan por `can()`, y una hermana queda fuera. Comprobado leyendo los dos sitios de llamada, no deducido; lo fijan `tests/traceability/fincas.test.ts` y `tests/apiary/apiarioBajoLaFinca.test.ts`, cada uno con una ubicación hermana como control.",
+      "verificado": "2026-10-14"
     }
   ]
 }
