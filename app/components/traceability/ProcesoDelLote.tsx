@@ -210,20 +210,24 @@ export function IntervencionForm({
 }) {
   const [estado, accion, pending] = useActionState(registrarIntervencionAction, inicial);
   const t = useTranslations("Traceability");
+  // Como `AbrirProcesoForm` (el piloto): un rechazo trae lo enviado y el `<form>` se remonta con cada respuesta. Lo de `ElegirPaso` —el paso, que es un
+  // desplegable controlado, el acto y el motivo— nace de lo enviado dentro de él, y las lecturas marcadas vuelven del grupo (`loEnviadoRepetido`).
+  const vuelta = useVueltaDeLaAccion(estado);
+  const enviado = estado.enviado;
 
   if (opciones.length === 0 && (paso?.tipos.length ?? 0) === 0) {
     return <p className="nn-muted">{t("processNoInterventionVocabulary")}</p>;
   }
 
   return (
-    <form action={accion} className="nn-form" style={{ maxWidth: 480 }}>
+    <form key={vuelta} action={accion} className="nn-form" style={{ maxWidth: 480 }}>
       <input type="hidden" name="lotProcessId" value={lotProcessId} />
       <input type="hidden" name="lotId" value={lotId} />
-      <ElegirPaso idBase="i" datos={paso} declararTipo />
+      <ElegirPaso idBase="i" datos={paso} declararTipo enviado={enviado} />
       {opciones.length > 0 ? (
         <div className="nn-field">
           <label htmlFor="i-kind">{t("processInterventionLabel")}</label>
-          <select id="i-kind" name="catalogValueId" defaultValue="">
+          <select id="i-kind" name="catalogValueId" defaultValue={enviado?.catalogValueId ?? ""}>
             <option value="">{t("chooseOption")}</option>
             {opciones.map((o) => (
               <option key={o.id} value={o.id}>
@@ -236,9 +240,9 @@ export function IntervencionForm({
       ) : null}
       <div className="nn-field">
         <label htmlFor="i-notes">{t("notesLabel")}</label>
-        <input id="i-notes" name="notes" type="text" />
+        <input id="i-notes" name="notes" type="text" defaultValue={enviado?.notes} />
       </div>
-      <LecturasDeCierre idBase="i" lecturas={lecturas} ayuda="manejo" />
+      <LecturasDeCierre idBase="i" lecturas={lecturas} ayuda="manejo" marcadas={estado.enviadoRepetido?.lecturasDeCierre} />
       {estado.error ? (
         <p className="nn-error" role="alert">
           {estado.error}
@@ -269,18 +273,20 @@ export function CerrarProcesoForm({
 }) {
   const [estado, accion, pending] = useActionState(cerrarProcesoAction, inicial);
   const t = useTranslations("Traceability");
+  // Como `AbrirProcesoForm` (el piloto): un rechazo trae la medición elegida, y el `<form>` se remonta con cada respuesta.
+  const vuelta = useVueltaDeLaAccion(estado);
 
   if (mediciones.length === 0) {
     return <p className="nn-muted">{t("processNoMoistureYet")}</p>;
   }
 
   return (
-    <form action={accion} className="nn-form" style={{ maxWidth: 480 }}>
+    <form key={vuelta} action={accion} className="nn-form" style={{ maxWidth: 480 }}>
       <input type="hidden" name="lotProcessId" value={lotProcessId} />
       <input type="hidden" name="lotId" value={lotId} />
       <div className="nn-field">
         <label htmlFor="c-measurement">{t("processClosingMoistureLabel")}</label>
-        <select id="c-measurement" name="closingMoistureMeasurementId" defaultValue="" required>
+        <select id="c-measurement" name="closingMoistureMeasurementId" defaultValue={estado.enviado?.closingMoistureMeasurementId ?? ""} required>
           <option value="">{t("chooseOption")}</option>
           {mediciones.map((m) => (
             <option key={m.id} value={m.id}>
@@ -305,9 +311,11 @@ export function CerrarProcesoForm({
 export function CambiarObjetivoForm({ lotProcessId, lotId, actual }: { lotProcessId: string; lotId: string; actual: number }) {
   const [estado, accion, pending] = useActionState(cambiarObjetivoAction, inicial);
   const t = useTranslations("Traceability");
+  // Como `AbrirProcesoForm` (el piloto): un rechazo trae el % H y la razón que se escribieron, no el objetivo guardado, y el `<form>` se remonta.
+  const vuelta = useVueltaDeLaAccion(estado);
 
   return (
-    <form action={accion} className="nn-form" style={{ maxWidth: 480 }}>
+    <form key={vuelta} action={accion} className="nn-form" style={{ maxWidth: 480 }}>
       <input type="hidden" name="lotProcessId" value={lotProcessId} />
       <input type="hidden" name="lotId" value={lotId} />
       <div className="nn-field">
@@ -319,13 +327,13 @@ export function CambiarObjetivoForm({ lotProcessId, lotId, actual }: { lotProces
           step="0.1"
           min="0.1"
           max="100"
-          defaultValue={actual}
+          defaultValue={estado.enviado?.targetMoisturePct ?? actual}
           required
         />
       </div>
       <div className="nn-field">
         <label htmlFor="o-reason">{t("processChangeReasonLabel")}</label>
-        <input id="o-reason" name="razon" type="text" />
+        <input id="o-reason" name="razon" type="text" defaultValue={estado.enviado?.razon} />
       </div>
       {estado.error ? (
         <p className="nn-error" role="alert">
@@ -350,19 +358,21 @@ export function CambiarIntencionForm({
 }) {
   const [estado, accion, pending] = useActionState(cambiarIntencionAction, inicial);
   const t = useTranslations("Traceability");
+  // Como `AbrirProcesoForm` (el piloto): un rechazo trae la intención y la razón que se escribieron, no la intención guardada, y el `<form>` se remonta.
+  const vuelta = useVueltaDeLaAccion(estado);
 
   return (
-    <form action={accion} className="nn-form" style={{ maxWidth: 480 }}>
+    <form key={vuelta} action={accion} className="nn-form" style={{ maxWidth: 480 }}>
       <input type="hidden" name="lotProcessId" value={lotProcessId} />
       <input type="hidden" name="lotId" value={lotId} />
       <div className="nn-field">
         <label htmlFor="n-intent">{t("processNewIntentLabel")}</label>
-        <textarea id="n-intent" name="intent" rows={3} defaultValue={actual} required />
+        <textarea id="n-intent" name="intent" rows={3} defaultValue={estado.enviado?.intent ?? actual} required />
         <p className="nn-muted">{t("processIntentChangeHelp")}</p>
       </div>
       <div className="nn-field">
         <label htmlFor="n-reason">{t("processChangeReasonLabel")}</label>
-        <input id="n-reason" name="razon" type="text" />
+        <input id="n-reason" name="razon" type="text" defaultValue={estado.enviado?.razon} />
       </div>
       {estado.error ? (
         <p className="nn-error" role="alert">
@@ -384,13 +394,15 @@ export function CambiarIntencionForm({
 export function DevolverASecadoForm({ lotId, motivos }: { lotId: string; motivos: OpcionSimple[] }) {
   const [estado, accion, pending] = useActionState(devolverASecadoAction, inicial);
   const t = useTranslations("Traceability");
+  // Como `AbrirProcesoForm` (el piloto): un rechazo —«otro» sin nota, típicamente— trae el motivo y la nota, y el `<form>` se remonta.
+  const vuelta = useVueltaDeLaAccion(estado);
 
   return (
-    <form action={accion} className="nn-form" style={{ maxWidth: 480 }}>
+    <form key={vuelta} action={accion} className="nn-form" style={{ maxWidth: 480 }}>
       <input type="hidden" name="lotId" value={lotId} />
       <div className="nn-field">
         <label htmlFor="s-reason">{t("processBackToDryingReasonLabel")}</label>
-        <select id="s-reason" name="motivoValueId" defaultValue="" required>
+        <select id="s-reason" name="motivoValueId" defaultValue={estado.enviado?.motivoValueId ?? ""} required>
           <option value="">{t("chooseOption")}</option>
           {motivos.map((m) => (
             <option key={m.id} value={m.id}>
@@ -401,7 +413,7 @@ export function DevolverASecadoForm({ lotId, motivos }: { lotId: string; motivos
       </div>
       <div className="nn-field">
         <label htmlFor="s-note">{t("processBackToDryingNoteLabel")}</label>
-        <input id="s-note" name="nota" type="text" placeholder={t("processBackToDryingPlaceholder")} />
+        <input id="s-note" name="nota" type="text" placeholder={t("processBackToDryingPlaceholder")} defaultValue={estado.enviado?.nota} />
       </div>
       {estado.error ? (
         <p className="nn-error" role="alert">

@@ -24,6 +24,7 @@
  */
 import type { AdditionMoment, ProcessTargetMoment, StepEndOperator, StepEndRule } from "../../generated/prisma/client";
 import { AMBIENTES_DE_SECADO } from "../traceability/secadoForm";
+import type { LoEnviado, LoEnviadoRepetido } from "../formularios/loEnviado";
 import { RecipeError } from "./errorDeReceta";
 import type { AdicionDelPaso, FinDelPaso, MetaDelPaso, PasoConDetalle, PasoEditable } from "./pasos";
 
@@ -243,6 +244,79 @@ export function valoresDelFormulario(paso: PasoConDetalle): PasoInicial {
       maxValue: aTexto(m.maxValue),
       note: m.note ?? "",
       everyHours: aTexto(m.everyHours),
+    })),
+  };
+}
+
+/**
+ * El paso que el formulario pinta tras un envío RECHAZADO: lo que el operario mandó, no lo guardado — Tanda 2 del arreglo «un formulario rechazado se
+ * vacía» (2026-12-10; el patrón, en `lib/formularios/loEnviado.ts`). `base` es lo de siempre: el paso guardado al editar, en blanco al añadir.
+ *
+ * **Qué sale de lo enviado y qué de `base`, y por qué no es lo mismo para todo.** Un campo suelto que no vino es uno que no se pintaba —un eje que el tipo
+ * no muestra, todo menos el tipo si no había tipo—, y se queda el de `base`, que es lo que enseñaría hoy si se volviera a desplegar. Pero una casilla
+ * desmarcada, una capacidad sin marcar o una fila quitada TAMPOCO viajan, y tomarlas de `base` resucitaría al editar lo que el operario quitó: ésas salen
+ * SÓLO de lo enviado. Las filas se rehacen por su índice, en orden; un valor que no es de la lista (un operador, un momento) cae al de una fila nueva.
+ */
+export function pasoDeLoEnviado(base: PasoInicial, enviado: LoEnviado, repetido: LoEnviadoRepetido | undefined): PasoInicial {
+  const suelto = (campo: keyof PasoInicial & string, deBase: string): string => enviado[campo] ?? deBase;
+  const filas = (coleccion: "adiciones" | "fines" | "metas"): Record<string, string | undefined>[] => {
+    const patron = new RegExp(`^${coleccion}\\[(\\d+)\\]\\[(\\w+)\\]$`);
+    const porIndice = new Map<number, Record<string, string>>();
+    for (const [nombre, valor] of Object.entries(enviado)) {
+      const m = patron.exec(nombre);
+      if (m === null) continue;
+      const i = Number(m[1]);
+      porIndice.set(i, { ...porIndice.get(i), [m[2]!]: valor });
+    }
+    return [...porIndice.entries()].sort(([a], [b]) => a - b).map(([, fila]) => fila);
+  };
+  const reglaDeFin = REGLAS_DE_FIN.find((r) => r === enviado.reglaDeFin) ?? base.reglaDeFin;
+  return {
+    stepTypeValueId: suelto("stepTypeValueId", base.stepTypeValueId),
+    intencion: suelto("intencion", base.intencion),
+    opcional: Object.hasOwn(enviado, "opcional"),
+    estadoFrutoValueId: suelto("estadoFrutoValueId", base.estadoFrutoValueId),
+    mucilagoObjetivo: suelto("mucilagoObjetivo", base.mucilagoObjetivo),
+    oxigenoValueId: suelto("oxigenoValueId", base.oxigenoValueId),
+    temperaturaValueId: suelto("temperaturaValueId", base.temperaturaValueId),
+    temperaturaMinC: suelto("temperaturaMinC", base.temperaturaMinC),
+    temperaturaMaxC: suelto("temperaturaMaxC", base.temperaturaMaxC),
+    fuenteMicrobianaValueId: suelto("fuenteMicrobianaValueId", base.fuenteMicrobianaValueId),
+    medioValueId: suelto("medioValueId", base.medioValueId),
+    fisicoValueId: suelto("fisicoValueId", base.fisicoValueId),
+    modoSecado: suelto("modoSecado", base.modoSecado),
+    horasMin: suelto("horasMin", base.horasMin),
+    horasSugeridas: suelto("horasSugeridas", base.horasSugeridas),
+    horasMax: suelto("horasMax", base.horasMax),
+    volteoCadaHoras: suelto("volteoCadaHoras", base.volteoCadaHoras),
+    humedadMinPct: suelto("humedadMinPct", base.humedadMinPct),
+    humedadMaxPct: suelto("humedadMaxPct", base.humedadMaxPct),
+    finPorTiempo: Object.hasOwn(enviado, "finPorTiempo"),
+    reglaDeFin,
+    adiciones: filas("adiciones").map((f) => ({
+      categoriaValueId: f.categoriaValueId ?? "",
+      cantidad: f.cantidad ?? "",
+      unidad: f.unidad ?? "",
+      momento: MOMENTOS_DE_ADICION.find((m) => m === f.momento) ?? "pre_green",
+    })),
+    // La unidad no vuelve: el formulario la deriva de la variable al pintar. La lectura de cierre sí: es un dato del paso que se reenvía sin enseñarse.
+    fines: filas("fines").map((f) => ({
+      variable: f.variable ?? "",
+      operador: OPERADORES_DE_FIN.find((o) => o === f.operador) ?? "lte",
+      valor: f.valor ?? "",
+      unidad: "",
+      desdeLecturaId: f.desdeLecturaId ?? "",
+    })),
+    capacidadesRequeridas: [...(repetido?.capacidadesRequeridas ?? [])],
+    metas: filas("metas").map((f) => ({
+      variable: f.variable ?? "",
+      moment: MOMENTOS_DE_META.find((m) => m === f.moment) ?? "initial",
+      unit: "",
+      targetValue: f.targetValue ?? "",
+      minValue: f.minValue ?? "",
+      maxValue: f.maxValue ?? "",
+      note: f.note ?? "",
+      everyHours: f.everyHours ?? "",
     })),
   };
 }

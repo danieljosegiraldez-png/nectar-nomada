@@ -4,6 +4,7 @@ import { useActionState } from "react";
 import { useTranslations } from "next-intl";
 import { concederEdicionFormAction, quitarEdicionFormAction } from "../../actions/beneficios";
 import { BotonDeEnvio } from "../../components/BotonDeEnvio";
+import { useVueltaDeLaAccion } from "../../components/useVueltaDeLaAccion";
 import type { PersonaDelBeneficio } from "../../../lib/traceability/concesiones";
 
 type Props = { beneficioId: string; personas: PersonaDelBeneficio[] };
@@ -40,11 +41,14 @@ export function Concesiones({ beneficioId, personas }: Props) {
 function FormularioConceder({ beneficioId, assignmentId }: { beneficioId: string; assignmentId: string }) {
   const t = useTranslations("AjustesDelBeneficio");
   const [state, action] = useActionState(concederEdicionFormAction, {});
-  return <form action={action}>
+  // Un rechazo trae la razón ENVIADA y el `<form>` se remonta con cada respuesta para que React no lo reinicie: el piloto del 2026-12-10
+  // (`lib/formularios/loEnviado.ts` y `useVueltaDeLaAccion`, que dicen por qué).
+  const vuelta = useVueltaDeLaAccion(state);
+  return <form key={vuelta} action={action}>
     {state.error && <p role="alert">{t(`error_${state.error}`)}</p>}
     <input type="hidden" name="beneficioId" value={beneficioId} />
     <input type="hidden" name="assignmentId" value={assignmentId} />
-    <label>{t("razon")}<input name="reason" required /></label>
+    <label>{t("razon")}<input name="reason" required defaultValue={state.enviado?.reason} /></label>
     <BotonDeEnvio>{t("conceder")}</BotonDeEnvio>
   </form>;
 }
@@ -52,6 +56,7 @@ function FormularioConceder({ beneficioId, assignmentId }: { beneficioId: string
 function FormularioQuitar({ beneficioId, assignmentId, razon }: { beneficioId: string; assignmentId: string; razon: string | null }) {
   const t = useTranslations("AjustesDelBeneficio");
   const [state, action] = useActionState(quitarEdicionFormAction, {});
+  // Sin lo enviado ni `key={vuelta}`, a propósito: no lleva nada que el operario escriba —sólo los dos ids ocultos—, así que un rechazo no vacía nada.
   return <form action={action}>
     {state.error && <p role="alert">{t(`error_${state.error}`)}</p>}
     <input type="hidden" name="beneficioId" value={beneficioId} />
