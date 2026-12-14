@@ -73,16 +73,16 @@ export function RecibirCerezaForm({
   return (
     <form key={vuelta} action={formAction} className="nn-form">
       <input type="hidden" name="beneficioId" value={beneficioId} />
-      {/* La clave la escribe el navegador al montar el campo. El `key` cambia con cada resultado
-          (guardada o rechazada), así que tras cada uno nace un campo vacío con clave nueva; si la
-          respuesta se pierde, el estado no cambia, la clave tampoco, y el reintento es idempotente.
-          Desde el 2026-12-10 el `<form>` entero se remonta con cada respuesta (`key={vuelta}`), y eso
-          renueva la clave también tras dos respuestas IGUALES seguidas —dos recepciones guardadas,
-          `{ ok: true }` y `{ ok: true }`—, donde este `key` no cambia. Sin eso (leído en el código, no
-          medido en el navegador) la tercera reusaba la clave de la segunda, y el servidor devolvía la
-          recepción ya guardada en vez de guardar otra. */}
+      {/* La clave la escribe el navegador al montar el campo. El `key` cuenta las respuestas de la
+          acción (guardada o rechazada), así que tras cada una nace un campo vacío con clave nueva,
+          también si responde lo mismo que la anterior; además el `<form>` entero se remonta con cada
+          respuesta (`key={vuelta}`). Con el contenido del estado como `key`, dos «guardada» seguidas
+          no la cambiaban, la tercera recepción viajaba con la clave de la segunda y el servidor la
+          tomaba por un reintento: no se guardaba (medido en el navegador el 2026-12-14, #768). Si la
+          respuesta se pierde, no hay respuesta nueva, la clave no cambia y el reintento es
+          idempotente. */}
       <input
-        key={JSON.stringify(state)}
+        key={vuelta}
         type="hidden"
         name="claveDeEnvio"
         ref={(el) => {
