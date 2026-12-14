@@ -27,6 +27,11 @@ del dueño» y P-C se cerró el 2026-09-04 con el ADR-107; el 2026-09-06 se actu
 no su cabecera. Lo que queda es un dato que falta, no un trabajo: los Huerbsch no han dado sus correos.
 Y **020 · corregir una lectura de ambiente no tiene pantalla**, hecho el 2026-10-01 en el PR #583,
 el mismo día en que se encontró recorriendo la pantalla en un navegador.
+Y **014 · las listas de lotes no miraban la clasificación**, hecha el 2026-10-14 de raíz, por
+decisión de Daniel: las listas filtran ya con la regla de `can()`, y en el mismo cambio cuentan los
+permisos quitados y añadidos a una persona, que se saltaban. Y **022 · una limpieza que se ponía roja
+por basura ajena**, hecha el 2026-10-06 en el PR #664; su cabecera siguió diciendo «abierto» hasta el
+2026-10-14. Ninguna de las dos estuvo nunca en la tabla.
 Sus fichas siguen en la carpeta con el estado escrito arriba del todo.
 Y **026 · páginas que daban 500 con un id mal formado en la URL**, cerrada el 2026-10-10 en el PR #696: medidas
 las 52 páginas con segmento dinámico, ninguna da 500 con un id basura ni con uno que no existe.
