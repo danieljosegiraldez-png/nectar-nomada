@@ -113,6 +113,12 @@ describe("el guardia se resuelve hasta su símbolo", () => {
    * «recibe principal, sin guardia visible», con su razón en el allowlist) y la
    * justificación a mano ya existía: esta prueba sólo registra el hecho.
    *
+   * **Desde el 2026-12-10 son CUATRO.** La cuarta es `escribeRecetasEnAlguna`
+   * (`lib/traceability/processTargets.ts`), la pregunta de la entrada «Recetas» del
+   * menú: recibe principal, no nombra ningún guardia y llega al servicio por
+   * `puedeAutoriaDeReceta` → `exigeAutoriaDeReceta` → `can()`, que es justo lo que
+   * decide su booleano. Su razón está en el allowlist.
+   *
    * Si el número crece, la convención se está quedando atrás y conviene saberlo;
    * si baja, alguien las acercó al servicio. Las tres puertas se excluyen porque
    * «alcanzar» es trivial para ellas.
@@ -124,6 +130,7 @@ describe("el guardia se resuelve hasta su símbolo", () => {
       "lib/equipos/bandejas.ts:registrarBandejas",
       "lib/equipos/modosDeInstrumento.ts:declararModoDeInstrumento",
       "lib/traceability/drying.ts:cerrarCorridaEnTransaccion",
+      "lib/traceability/processTargets.ts:escribeRecetasEnAlguna",
     ]);
   });
 
