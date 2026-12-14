@@ -14,6 +14,7 @@ import {
 import { TimezoneOffsetField } from "../TimezoneOffsetField";
 import { CampoNumerico } from "../CampoNumerico";
 import { ahoraEnElCampo } from "../traceability/AnotarEntregaForm";
+import { useVueltaDeLaAccion } from "../useVueltaDeLaAccion";
 
 const inicial: RecepcionActionState = {};
 const PUNTOS = ["CHERRY_PULP", "MUCILAGE_PRESSED", "TANK_LIQUID_MID", "TANK_LIQUID_SURFACE", "PARCHMENT_BED"] as const;
@@ -45,6 +46,7 @@ export function RecibirCerezaForm({
 }) {
   const t = useTranslations("Recepcion");
   const [state, formAction, pending] = useActionState(recibirCerezaAction, inicial);
+  const vuelta = useVueltaDeLaAccion(state);
   const [modo, setModo] = useState<"recibir" | "rechazar">("recibir");
   const [proveedor, setProveedor] = useState("");
   const fuente = fuenteDeLaEntrega ?? (proveedor ? `P:${proveedor}` : "");
@@ -54,11 +56,14 @@ export function RecibirCerezaForm({
   return (
     <form action={formAction} className="nn-form">
       <input type="hidden" name="beneficioId" value={beneficioId} />
-      {/* La clave la escribe el navegador al montar el campo. El `key` cambia con cada resultado
-          (guardada o rechazada), así que tras cada uno nace un campo vacío con clave nueva; si la
-          respuesta se pierde, el estado no cambia, la clave tampoco, y el reintento es idempotente. */}
+      {/* La clave la escribe el navegador al montar el campo. El `key` cuenta las respuestas de la
+          acción (guardada o rechazada), así que tras cada una nace un campo vacío con clave nueva,
+          también si responde lo mismo que la anterior: con el contenido del estado como `key`, dos
+          «guardada» seguidas no la cambiaban y la tercera recepción viajaba con la clave de la
+          segunda, que el servidor tomaba por un reintento y no guardaba. Si la respuesta se pierde,
+          no hay respuesta nueva, la clave no cambia y el reintento es idempotente. */}
       <input
-        key={JSON.stringify(state)}
+        key={vuelta}
         type="hidden"
         name="claveDeEnvio"
         ref={(el) => {
