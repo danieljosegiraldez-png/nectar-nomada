@@ -13,7 +13,60 @@ node scripts/inventario-de-acceso.mjs --json   # una fila por operación
 
 ## Lo medido el 2026-09-05, actualizado el 2026-09-26 con las lecturas de la clasificación de verde y el 2026-10-01 con la Parte 1 (el proceso cubre al lote)
 
-**626 operaciones** que tocan la base, en **170 archivos** — medido el 2026-10-05 con
+**663 operaciones** que tocan la base, en **180 archivos** — medido el 2026-12-14 con `node scripts/inventario-de-acceso.mjs` sobre la unión de catorce PR (entre ellos el de la ficha 014, #742, y el de la entrada «Recetas» del menú, #766) sobre `main` `a8dde8ed`. No es la suma de las dos cifras de abajo: `ambitosConLaClave`, que trae el menú y allí se contaba como «acotado por construcción», lee las asignaciones por `getResolvedAssignments`, que la ficha 014 hizo exportada, así que ya no la absorbe y no se cuenta. 661 + 2 = 663.
+Antes, en la rama del menú «Recetas» (#766), **665**, medidas el 2026-12-10, con las tres que trae: `ambitosConLaClave` (`lib/rbac/service.ts`, **acotado por construcción**), `organizacionesDeLoQueCuelgaDe` (`lib/traceability/locations.ts`, **depende del llamador**) y `escribeRecetasEnAlguna` (`lib/traceability/processTargets.ts`, **recibe principal, sin guardia visible**, explicada en el allowlist); los tres archivos ya se contaban.
+Antes, en la rama de la ficha 014 (#742), **661**, medido el 2026-11-29 con `node scripts/inventario-de-acceso.mjs` sobre la rama de la ficha 014 (#742) juntada con `origin/main` (`7a49db39`), comparando clase por clase: es **una menos** que las 662 de `main`, y no porque se quite acceso. `lib/rbac/service.ts` exporta `getResolvedAssignments` para que las listas lean los permisos efectivos de `can()`, y eso entra como operación **acotada por construcción** (su `where` filtra por la cuenta). Al dejar de ser privada, sus cuatro llamadores ya no la **absorben**: `resolvedPermissionKeys` y `permissionKeysAnywhere` salen del inventario —no tocan la base por sí mismas— y `can` y `resolveLotVisibility` pasan de «acotado» a «recibía principal sin guardia visible», porque lo único que les queda propio es recorrer el árbol de ubicaciones. Las dos van explicadas en el allowlist. 662 + 1 − 2 = 661; «acotado» 34 + 1 − 4 = 31; «sin guardia visible» 23 + 2 = 25.
+Antes eran **662**, en 180 archivos — medido el 2026-11-29 con `node scripts/inventario-de-acceso.mjs` sobre la unión de la rama de la Parte 2a (PR-B, `443d5fc4`, ya con las dos tandas de la auditoría AUD-1) con
+`origin/main` (`0e899cdd`), para el PR #759. Son **tres más** que las 659 en 180 de la rama sola, y las tres vienen de `main`: `cerrarFloracion` y `floracionesDeLaPortada` (`lib/traceability/floracion.ts`, la floración de F1), las dos
+**guardia directo** —esa fila sube de 411 a 413—, y `consumosDeLaVisita` (`lib/traceability/operations.ts`, lo gastado en una visita), **depende del llamador** —de 109 a 110—; los dos archivos ya los contaba la rama, así que los archivos
+y las otras cinco filas no se mueven. **Contra `main` solo** (`0e899cdd`: 644 operaciones en 173 archivos) son **dieciocho más** en **siete archivos más**, y son las de la Parte 2a que cuentan las notas de abajo: `avanceDelProceso`
+(`lib/recetas/avance.ts`), `exigePasoCoherente` (`lib/recetas/guardian.ts`), las cuatro de las lecturas de cierre (`lib/recetas/lecturasDeCierre.ts`), las dos de convertir la Libre (`lib/recetas/convertir.ts`), las dos de la Libre (`lib/recetas/libre.ts`),
+las tres de `lib/recetas/pasos.ts` (`exigeVerLosLotesDeLaLibre`, `validarPasosPlaneados`, `escribirPasosPlaneados`), las cuatro de `lib/recetas/paraLasPantallas.ts` y `avisosDeRecepcion` (`lib/recetas/recepcion.ts`); 644 + 18 = 662 y 173 + 7 = 180.
+**Ninguna operación cambia de clase al unir:** medido comparando, fila por fila (archivo y nombre), el inventario de cada punta —cada una con el script en un worktree aparte, no leída de su documento— con el de la unión: 0 cambios de clase
+desde la rama y 0 desde `main`, y la unión es exactamente la rama más esas tres de `main`.
+
+**Lo que `main` midió por su lado mientras la rama avanzaba** (y por eso las dos puntas discrepaban en este párrafo al unirlas): el 2026-10-18, **644 operaciones** en **173 archivos**, sobre la rama `gasto-de-visita` juntada con `origin/main`
+(`5ef53785`, ya con la floración de F1): **una más** que las 643 de `main`, `consumosDeLaVisita` (`lib/traceability/operations.ts`), **depende del llamador**, de 102 a 103. Y el 2026-10-13, **643** en **173**, sobre la rama `f1-floracion`
+juntada con `origin/main` (`5ce5ca68`): **tres más** que las 640 del 2026-10-11, dos de F1 —`cerrarFloracion` y `floracionesDeLaPortada`, **guardia directo** con `requireLotAccess`, de 402 a 404— y `negativaDelAparato`
+(`lib/sync/deviceTokens.ts`, la revocación en las escrituras por token, #708), **depende del llamador**, de 101 a 102. Las otras cinco filas no se movían. (La rama contó esa misma `negativaDelAparato` al unir `1efa8d9c`, abajo.)
+
+**La medición anterior de la rama**, del 2026-11-12: **659 operaciones** en **180 archivos**, tras el hallazgo 1 de la ronda de arreglo AUD-1 de la tarea 13 del PR-B. Es **una más** que las 658 en 180 de la
+medición anterior (2026-10-16, tras la parte A) y es `exigeVerLosLotesDeLaLibre` (`lib/recetas/pasos.ts`), que ya existía y ahora se exporta (la primera nota de abajo): «guardia directo». Los archivos y las otras seis filas no se mueven.
+**La medición de la parte A** (2026-10-16): **658 operaciones** en **180 archivos**. Eran **cuatro más** que las 654 en 179 de la medición anterior, las cuatro de `lib/recetas/paraLasPantallas.ts` (un archivo nuevo), las cuatro «guardia directo».
+**La medición anterior**, también del 2026-10-16: **654 operaciones** en **179 archivos**, al unir `origin/main` (`1efa8d9c`) en la rama de la Parte 2a (PR-B) antes de la tarea 13.
+**Contra la rama sola** (`287c1a79`: 653 operaciones en 179 archivos) es **una más**, y es `negativaDelAparato` (`lib/sync/deviceTokens.ts`, la revocación en las escrituras por token, #708), que trajo `main` y es de la clase
+«depende del llamador»: el archivo ya lo contaba la rama, así que los archivos no se mueven, esa fila sube de 108 a 109 y las otras seis no se mueven.
+**Contra `main` solo** (`1efa8d9c`: 641 operaciones en 173 archivos, que son las 640 en 173 del ancestro común `7c6a2cda` más esa misma `negativaDelAparato`, medida por #708 el 2026-10-13) son **trece más** en **seis archivos más**, y son las de la Parte 2a
+que cuentan las notas de abajo: `avanceDelProceso` (`lib/recetas/avance.ts`), `exigePasoCoherente` (`lib/recetas/guardian.ts`), las cuatro de la receta Libre (`lib/recetas/libre.ts` y dos de `lib/recetas/pasos.ts`), las cuatro de las lecturas de cierre
+(`lib/recetas/lecturasDeCierre.ts`), las dos de convertir la Libre en receta (`lib/recetas/convertir.ts`) y `avisosDeRecepcion` (`lib/recetas/recepcion.ts`). **El 641 de `main` y el 641 de las notas de abajo no son el mismo número:** el de `main` es el ancestro común
+más `negativaDelAparato`; el de las notas es el ancestro común más `avanceDelProceso`, medido antes de que `main` trajera aquélla. La cuenta cuadra por clase: «guardia directo» 402 + 4 = 406, «guardia transitivo» 67 + 1 = 68, «depende del llamador» 102 + 7 = 109,
+«recibía principal sin guardia visible» 22 + 1 = 23, y las otras tres no se mueven; 641 + 13 = 654 y 173 + 6 = 179. **Ninguna operación cambia de clase al unir:** medido comparando, fila por fila, el inventario de cada punta —medida cada una con el script, en un worktree aparte,
+y no leída de su documento— con el de la unión (654 filas, 0 cambios de clase, y la unión es exactamente la rama más `main`). **La medición anterior**, la de la rama antes de unir, del 2026-10-16 y de la tarea 12 del PR-B: **653 operaciones** en **179 archivos**,
+**una más** que las 652 en 178 de la anterior, y era `avisosDeRecepcion` (`lib/recetas/recepcion.ts`, un archivo nuevo, tarea 12 del PR-B: ver la primera nota de abajo), de la clase
+«depende del llamador»; las otras seis filas no se movían. **La anterior a ésa**, del 2026-10-14 y de la parte B de la tarea 11 del PR-B: **652 operaciones** en **178 archivos**, **dos más**
+que las 650 en 177 de la anterior, y eran las dos de convertir la Libre en receta (`lib/recetas/convertir.ts`, un archivo nuevo: ver la segunda nota de abajo), las dos «guardia directo». **La anterior a ésa**, del mismo día y de la parte A de la tarea 11:
+**650 operaciones** en **177 archivos**, **cuatro más** que las 646 en 176 de la anterior, y eran las cuatro de las lecturas de cierre (`lib/recetas/lecturasDeCierre.ts`, un archivo nuevo: ver la
+tercera nota de abajo): una «guardia directo», dos «depende del llamador» y una «guardia transitivo». **La anterior a ésa**, del 2026-10-14 y de la tarea 10 del PR-B:
+**646 operaciones** en **176 archivos**, **cuatro más** que las 642 en 175 de la anterior, y eran las cuatro de la receta Libre (`lib/recetas/libre.ts`, un archivo nuevo, y dos de `lib/recetas/pasos.ts`: ver la
+cuarta nota de abajo): una «guardia directo», dos «depende del llamador» y una «recibe principal». **La anterior a ésa**, del
+2026-10-12 y de la tarea 7 del PR-B: **642 operaciones** en **175 archivos**, **una más** que las 641 en 174 de la anterior, y era `exigePasoCoherente`
+(`lib/recetas/guardian.ts`: ver la quinta nota de abajo), de la clase «depende del llamador». **La anterior a ésa**, también del 2026-10-12 y de la tarea 6 del PR-B: **641 operaciones**
+en **174 archivos**, **una más** que las 640 en 173 de la anterior, y era `avanceDelProceso` (`lib/recetas/avance.ts`: ver la sexta nota de abajo), de la
+misma clase. **La anterior a ésa**, del 2026-10-11 con el mismo script, al volver a unir
+`origin/main` (`62a206da`) en la rama de la Parte 2a: **640 operaciones** en **173 archivos**, **tres más** que las 637 en 173 de la unión anterior, y las tres vienen de `main`
+(`lib/equipos/equipos.ts`, Parte 2c PR 1, #717: ver la séptima nota de abajo), todas **guardia directo**, así que «guardia directo» sube de 399 a 402
+y las otras seis filas no se mueven (ninguna operación de la rama cambia de clase). **La unión anterior**, medida el 2026-10-10 al unir `a2f269b5`: **637 operaciones** en **173 archivos**, que eran **tres más** que las 634 en 173 de la rama antes de unir, y las tres
+vienen de `main` —`puedeCrearBeneficioEnOrganizacion`, **guardia directo**, y `organizacionesParaBeneficio`,
+**guardia transitivo**, las dos de `lib/traceability/beneficios.ts` (ADR-198 PR 2, #687), y
+`getReportRoastPreparations`, **guardia directo**, de `lib/traceability/reports.ts` (#679)—, así que
+«guardia directo» sube de 397 a 399, «guardia transitivo» de 66 a 67 y las otras cinco filas no se mueven
+(ninguna operación de la rama cambia de clase al unir: medido comparando, fila por fila, el inventario de la
+rama antes de unir con el de la unión). **La cuenta cuadra con `main` solo:** `a2f269b5` mide 628 operaciones en 170 archivos, y
+628 + 11 − 2 = 637 y 170 + 3 = 173 con lo que la Parte 2a añade y retira (abajo). Las **634 en 173** de la rama
+eran: las **625 en 170** de la medición del 2026-10-05; sobre ellas, las once operaciones y los tres archivos de más son de la Parte 2a (tarea 3, `lib/recetas/pasos.ts`; tarea 4, `lib/recetas/versiones.ts`; tarea 14, `lib/recetas/catalogosDelEditor.ts` y `crearRecetaEnBorrador`: ver las notas de abajo), y las dos operaciones de menos son las que la Parte E de la tarea 14 retiró (`createRecipeWithVersion` y `createRecipeVersion`: 625 + 11 − 2 = 634; `processTargets.ts` sigue teniendo operaciones, así que el archivo no baja). Y `main` solo, medido el 2026-10-08 con
+ADR-198 PR 2 sobre `origin/main` (`1a28e5ae`), daba 628 operaciones en 170 archivos: **dos más** que las 626 del
+2026-10-05, las dos de `lib/traceability/beneficios.ts`, así que esas dos filas subían y las otras cinco no se
+movían. Antes, medido el 2026-10-05 con
 `node scripts/inventario-de-acceso.mjs`, ya **sobre el AST** (`PENDING_IMPLEMENTATIONS/007`), sobre
 **el árbol fusionado** con `origin/main` (`a8f50df709`). El 2026-10-04 daban **624 en 170** sobre
 `origin/main` (`966ada98d1`): la de más es **`situacionesDeLaFinca`** en
@@ -30,13 +83,186 @@ las seis que aparecen y las catorce que cambian de clase están explicadas en la
 
 | Operaciones | Patrón | Qué significa |
 |---:|---|---|
-| **398** | guardia directo | Llama al servicio de autorización, directamente o por un guardia local del archivo |
-| **59** | guardia transitivo | **No** llama al servicio de autorización: llama a otra función —de su archivo o importada— que sí guarda. Hasta el 2026-10-04 esta fila **no existía**, y no porque no hubiera operaciones así: la clase era **inalcanzable por construcción** (`locales` y `transitivo` eran la misma expresión y `guardias` su unión), así que estas 59 se contaban en «guardia directo» |
-| **34** | acotado por construcción | La consulta filtra por el propio principal **dentro de un `where`** —o por un `resolve*Visibility` que sale de sus asignaciones—: **no puede** devolver lo ajeno. Firmar con él (`createdBy`, `actorUserAccountId`) no cuenta |
-| **99** | depende del llamador | No recibe principal. La autorización, si existe, está en quien la llama |
+| **413** | guardia directo | Llama al servicio de autorización, directamente o por un guardia local del archivo |
+| **68** | guardia transitivo | **No** llama al servicio de autorización: llama a otra función —de su archivo o importada— que sí guarda. Hasta el 2026-10-04 esta fila **no existía**, y no porque no hubiera operaciones así: la clase era **inalcanzable por construcción** (`locales` y `transitivo` eran la misma expresión y `guardias` su unión), así que estas 59 se contaban en «guardia directo» |
+| **31** | acotado por construcción | La consulta filtra por el propio principal **dentro de un `where`** —o por un `resolve*Visibility` que sale de sus asignaciones—: **no puede** devolver lo ajeno. Firmar con él (`createdBy`, `actorUserAccountId`) no cuenta |
+| **111** | depende del llamador | No recibe principal. La autorización, si existe, está en quien la llama |
 | **10** | público por diseño | `lib/discover/service.ts` y su `PUBLIC_WHERE` (ADR-024 §3) |
 | **4** | previo a la sesión | El flujo de autenticación, incluido `lib/auth/config.ts` |
-| **22** | recibía principal sin guardia visible | Las dieciocho que ya estaban explicadas en el allowlist, más cinco que entraron después, menos `listScopeChoices`, que el AST movió a «depende del llamador» —su cuerpo no menciona `userAccountId`: el troceo por texto lo leía de la función de al lado—, 22 en total: `cerrarCorridaEnTransaccion` y `crearInspeccionEnTransaccion`, ayudantes transaccionales cuyo llamador autoriza antes de abrir la transacción; `fichaDeUnidad`, que autoriza por dentro con `colaDeSecado`; y `abrirProcesoEnTx` y `dividirProcesoEnTx`, que reciben el principal sólo para firmar |
+| **26** | recibía principal sin guardia visible | Desde el 2026-10-14, también `can` y `resolveLotVisibility`: leen las asignaciones por `getResolvedAssignments`, que es acotada y ya no la absorben (arriba). Las otras 24: las dieciocho que ya estaban explicadas en el allowlist, más seis que entraron después, menos `listScopeChoices`, que el AST movió a «depende del llamador» —su cuerpo no menciona `userAccountId`: el troceo por texto lo leía de la función de al lado—, 24 en total (la penúltima, de la tarea 10 de la Parte 2a; la última, `escribeRecetasEnAlguna`, la del menú, del 2026-12-10, que sólo devuelve el booleano que decide `puedeAutoriaDeReceta`): `cerrarCorridaEnTransaccion` y `crearInspeccionEnTransaccion`, ayudantes transaccionales cuyo llamador autoriza antes de abrir la transacción; `fichaDeUnidad`, que autoriza por dentro con `colaDeSecado`; y `abrirProcesoEnTx`, `dividirProcesoEnTx` y `crearRecetaLibreEnTx` (que firma la receta Libre y su evento), que reciben el principal sólo para firmar |
+
+> **Convertir una Libre pide leerla (Parte 2a, tarea 13 del PR-B, ronda AUD-1, hallazgo 1, 2026-11-12): 658→659 y «guardia directo» 410→411; los 180 archivos no se mueven.**
+> `exigeVerLosLotesDeLaLibre` (`lib/recetas/pasos.ts`) ya existía —es la regla con la que `pasosDeLaVersion` abre una Libre: `view` sobre el lote de CADA proceso que usa su
+> versión— y se exporta para que `convertirLibre` y `puedeConvertirLibre` (`lib/recetas/convertir.ts`) la pidan antes de copiar los pasos y las intenciones de la Libre. Sin ella,
+> quien ve el lote de su proceso y no el de otro que usa la misma versión (una división) se llevaba una copia legible de lo que la Libre original no le deja leer. Es
+> «guardia directo» porque llama a `requireLotAccess`; la etiqueta no es la protección, lo es la prueba (Ruling INV): `tests/recetas/convertir.test.ts` (R3E y «la oferta de convertir
+> dice lo mismo que la lectura de la Libre»), con su control —quien ve todos los lotes de la Libre convierte— y su flip.
+
+> **Lo que las pantallas operativas leen de la receta con pasos (Parte 2a, tarea 13 del PR-B, parte A, 2026-10-16): 654→658,
+> 179→180 archivos y «guardia directo» 406→410.** `pasosParaElegir`, `opcionesParaPlanear`, `lecturasParaMarcar` y
+> `avisosParaLaPagina` (`lib/recetas/paraLasPantallas.ts`) son nuevas y piden `view` sobre el lote antes de leer. Son la **puerta** de tres lecturas que
+> **no** autorizan y que este inventario clasifica «depende del llamador» (Ruling INV: la etiqueta no es una protección, lo es una prueba): `avanceDelProceso`
+> (tarea 6), `lecturasCandidatasDeCierre` (tarea 11) y `avisosDeRecepcion` (tarea 12). Lo que cada una hace para que esas tres sigan sin filtrar nada ajeno:
+> `pasosParaElegir` no llama al avance si el proceso vive en un lote que quien mira no ve, y del avance deja pasar un recuento por paso y ni un id ni una fecha
+> de los registros del hilo; `lecturasParaMarcar` toma de la corrida el lote que entró en ella y descarta las lecturas de los lotes que quien mira no ve;
+> `avisosParaLaPagina` nombra una recepción —y deja salir su id, su fecha y su Brix— sólo a quien ve algún lote que ella armó, y a quien no, le da el aviso
+> reducido a su tipo y su banda, sin repetir. Cada una lo prueba con la cuenta que no debe (`tests/recetas/paraLasPantallas.test.ts` y
+> `tests/recetas/avisosParaLaPagina.test.ts`); quién importa `lecturasCandidatasDeCierre`, `vigenteDe` y `avisosDeRecepcion` lo fijan dos guardias de arquitectura,
+> y `ritmo-con-quien-lo-lea` exige que `avisosDeRecepcion` tenga quien la use. Esto cierra la promesa de la nota de la tarea 12 (la puerta que «no existe todavía»).
+> El archivo importa el cliente total y por eso tiene su entrada en `importan_cliente_total`. Los módulos puros `pasosDelFormulario` y `errorParaLaFicha` no tocan
+> la base y no cambian ninguna cifra.
+
+> **Los avisos de recepción de la receta (Parte 2a, tarea 12 del PR-B, 2026-10-16): 652→653,
+> 178→179 archivos y «depende del llamador» 107→108.** `avisosDeRecepcion`
+> (`lib/recetas/recepcion.ts`) es nueva y no recibe principal: para el lote que recibe, lee por el resolvedor el proceso que lo
+> cubre y, si su receta declara un paso `reception`, las recepciones de cereza de la ascendencia del lote contra la banda de Brix
+> del paso; y si la receta no declara el paso o el paso no trae banda, lo dice con un aviso propio (PE-77/78) en vez de callar o prestarle
+> una banda. Devuelve ids, fechas, Brix y avisos de las recepciones de TODA la ascendencia —incluidas las de lotes que quien mira quizá no ve—, no filas de
+> recepción, y por no recibir principal **depende del llamador** (Ruling INV): esa etiqueta no es una protección. Lo que acota quién la llama es una
+> prueba: `tests/arquitectura/avisos-de-recepcion-por-una-puerta.test.ts` fija que sólo `lib/recetas/paraLasPantallas.ts` (la puerta de la
+> tarea 13, que no existe todavía) pueda importarla. Que esa puerta pida `view` sobre el lote antes de llamarla y filtre lo que enseña de las recepciones de
+> lotes que quien mira no ve, con su prueba del lote oculto, es de la tarea 13. Hasta entonces sólo la llaman sus pruebas. No escribe nada: el aviso se calcula al leer, y la receta y la recepción, que sí están guardadas, bastan para reproducirlo (su
+> prueba corre dentro de una transacción de sólo lectura). No cambia ninguna otra cifra.
+
+> **Convertir la Libre en receta (Parte 2a, tarea 11 del PR-B, parte B, 2026-10-14): 650→652, 177→178 archivos y «guardia directo» 404→406.**
+> `lib/recetas/convertir.ts` es nuevo. `convertirLibre` y `puedeConvertirLibre` tienen guardia directo: `requireLotAccess(view)`
+> sobre el lote del proceso —`view` y no `manage`: convertir es un acto de autoría que lee el proceso, no trabajo de campo (C8)—, la
+> autoría de recetas de su organización (`exigeAutoriaDeReceta` / `puedeAutoriaDeReceta`, el permiso del Coffee Process Manager; ya no
+> `edit_beneficio`) y, por cada lote de cada registro del hilo del proceso que aporta una lectura (R3), `exigeVerLosLotes`. Los
+> ayudantes privados que leen el hilo y proponen (`leerProceso`, `hiloDelProceso`, `aporteDelHilo`, `proponerFines`) los absorbe
+> `convertirLibre`: reciben el cliente de su transacción, ya autorizada y con el linaje bloqueado, y el archivo está en el allowlist por
+> eso y por importar el cliente. El nivel no cambia la clase: el inventario sólo ve la llamada al guardia, así que «guardia directo»
+> sale igual con `view` que con `manage`; **lo que fija el nivel es una prueba** (`tests/recetas/convertir.test.ts`, con el lector que ve
+> el lote y no lo gestiona, y las filas de flip 26 y 27 que cambian `view` por `manage`). Coincide con el plan de la tarea
+> (+2 operaciones, +1 archivo, «guardia directo» +2, ninguna otra clase cambia). Las dos llevan su prueba de rechazo de quien no debe, con
+> el orden de las comprobaciones (ver el lote antes que la autoría): el operario y el Farm Manager, que ven el lote y no tienen la autoría;
+> quien tiene la autoría y no ve el lote; quien ve el lote y escribe recetas sólo en OTRA organización (R16); y quien no alcanza un lote
+> confidencial (R24). `vigenteDe` y `lecturasCandidatasDeCierre`, que no autorizan, las llama `convertirLibre` DESPUÉS de esas
+> comprobaciones y antes de escribir nada.
+
+> **Las lecturas de cierre (Parte 2a, tarea 11 del PR-B, 2026-10-14): 646→650, 176→177 archivos, «guardia directo» 403→404,
+> «guardia transitivo» 67→68 y «depende del llamador» 105→107.** `lib/recetas/lecturasDeCierre.ts` es nuevo y trae cuatro operaciones.
+> `lecturasCandidatasDeCierre` (la definición única de qué lectura se puede marcar: la vigente de cada cadena de correcciones, del lote de
+> la corrida o del proceso) y `vigenteDe` (lleva una lectura a su vigente) sólo leen: no reciben principal ni autorizan, dependen del
+> llamador y están en el allowlist. `exigeVerLosLotes` pide `view` sobre cada lote con `requireLotAccess` (guardia directo), y
+> `marcarLecturasDeCierre` —que escribe, dentro de la transacción de quien cierra, las marcas de las lecturas que motivaron el cierre
+> de una corrida o de un manejo del proceso (diseño §5.3)— llama a `exigeVerLosLotes` por el lote de cada lectura que no es el que su puerta
+> ya autorizó (R5) y por eso es **guardia transitivo**, no directo: **el plan de la tarea la daba por «guardia directo»**, y el guion mide
+> lo que el AST ve, que es una delegación (+1 directo y +1 transitivo, no +2 directo). La llaman `endFermentationRun`,
+> `cerrarCorridaEnTransaccion` —que comparten `endDryingRun` y bajar la última bandeja— y `registrarIntervencion`, que siguen en su clase
+> de antes: cambian su cuerpo, no su fila. `marcarLecturasDeCierre` **no** es un guardia para ellos: `cerrarCorridaEnTransaccion` sigue en
+> «recibe principal, sin guardia visible», explicada en el allowlist, porque lo que la protege es que su llamador autoriza antes de abrir
+> la transacción. Eso sí: `tests/arquitectura/el-guardia-es-un-simbolo.test.ts` resuelve las llamadas hasta su símbolo y ve que
+> `cerrarCorridaEnTransaccion` ahora ALCANZA el servicio de autorización (por `marcarLecturasDeCierre` y `exigeVerLosLotes`), así que
+> las operaciones «que autorizan sin que el nombre lo vea» pasan de dos a tres; la clase no cambia y la prueba lo registra como hecho.
+> **Lo que dicen sus razones lo sostiene una prueba, no el comentario** (Ruling INV): el rechazo de quien no ve el lote
+> de una lectura (`exigeVerLosLotes`, `view` y no `manage`) y el de una cuenta que sólo gestiona la parcela hermana, por las cuatro puertas,
+> están en `tests/recetas/lecturasDeCierre.test.ts`, cada uno con su control y su flip; las dos lecturas sin principal las autoriza quien
+> las llama, y esa obligación pasa a la tarea 13 (`lecturasParaMarcar`, con su prueba de rechazo del lote oculto).
+
+> **La receta Libre dentro de la apertura (Parte 2a, tarea 10 del PR-B, 2026-10-14): 642→646, 175→176 archivos,
+> «guardia directo» 402→403, «depende del llamador» 103→105 y «recibía principal sin guardia visible»
+> 22→23.** `lib/recetas/libre.ts` es el archivo nuevo: `parecidoDeLaLibre` pregunta si los pasos de una Libre ya son una
+> receta publicada y pide `lot:manage` sobre el lote ANTES de leer nada (guardia directo); `crearRecetaLibreEnTx` es el núcleo con `tx` que crea la
+> receta Libre dentro de la transacción de `abrirProceso` y recibe el principal sólo para firmar (la clase «recibe principal»,
+> como `abrirProcesoEnTx`). En `lib/recetas/pasos.ts`, `validarPasosPlaneados` y `escribirPasosPlaneados` no reciben principal; la
+> primera la llama `abrirProceso` y la segunda `crearRecetaLibreEnTx`, las dos después de gestionar el lote: dependen del llamador.
+> **Lo que dicen sus razones lo sostiene una prueba, no el comentario** (Ruling INV):
+> `tests/arquitectura/pasos-planeados-un-solo-camino.test.ts` falla si otro archivo nombra `escribirPasosPlaneados` (sólo `libre.ts`) o
+> `crearRecetaLibreEnTx` (sólo `lotProcess.ts`). El plan de la tarea fijaba sólo la primera; la segunda —que crea una receta publicada en la
+> organización que se le pase, sin pedir la autoría— se fijó también, porque su razón decía «su único llamador es `abrirProceso`» y nada lo
+> comprobaba. Ninguna de las cuatro pide la autoría de recetas, a propósito: una Libre no la exige (V13: abrir un proceso es `lot:manage`;
+> diseño §5.2). `abrirProceso` y `parecido.ts` (puro, sin base) no cambian ninguna fila.
+
+> **El guardián de pasos (Parte 2a, tarea 7 del PR-B, 2026-10-12): 641→642, 174→175 archivos y «depende del llamador» 102→103.**
+> `exigePasoCoherente` (`lib/recetas/guardian.ts`) es nueva y recibe sólo la transacción de quien la llama, como el resto de la familia «reciben
+> transacción» del allowlist: decide si una corrida o un manejo de fermentación cumple un paso de la receta de su proceso o es una desviación (diseño
+> §4.2 y §4.4), lee el paso y los valores de `tipo_paso`, y no escribe, no bloquea ni autoriza. **Es «depende del llamador» y no «guardia transitivo»**:
+> esa clase es la de las funciones que llaman a otra que guarda, y ésta no llama a ninguna. El plan de la tarea también la daba por «depende del
+> llamador» (+1 operación, +1 archivo, +1 en esa fila): lo medido coincide en la clase y en el +1 de cada cifra, y sólo difieren las cifras de partida (el
+> plan se redactó con 618, 168 y 94; hoy son 641, 174 y 102). `startFermentationRun`, `startDryingRun` y `recordFermentationIntervention` la llaman y
+> siguen en «guardia directo»: las tres piden gestionar el lote ANTES de abrir la transacción. **La clase no es la prueba de esto** (Ruling INV): lo que
+> demuestra que el acceso llega antes que el guardián son las tres pruebas de «el acceso al lote se pide ANTES que el guardián» de
+> `tests/recetas/guardian.test.ts` —una por puerta, cada una con su control (quien sí gestiona el lote, con lo mismo, llega al guardián) y su mutación
+> (quitar el acceso de la puerta)—. La tercera puerta, además, pasa a escribir dentro de una transacción con el linaje bloqueado y deja su evento
+> (`fermentation_intervention.record`): cambia su cuerpo, no su fila.
+
+> **El avance de la receta sobre el hilo del proceso (Parte 2a, tarea 6 del PR-B, 2026-10-12): 640→641,
+> 173→174 archivos y «depende del llamador» 101→102.** `avanceDelProceso`
+> (`lib/recetas/avance.ts`) es nueva y no recibe principal: para el lote que recibe, lee por el resolvedor el proceso que lo
+> cubre y, sobre su hilo —él y los procesos de los que deriva por división o devolución, con su misma versión—, los pasos de la
+> receta y los registros de las cuatro tablas que los cumplen. Devuelve ids, fechas de inicio y el siguiente paso, no filas. La
+> llamarán las pantallas de empezar corridas y registrar manejos (tarea 13), después de autorizar ese lote; hasta entonces sólo
+> la llaman sus pruebas. Que `ProcesoEnCadena` lleve la versión de receta (`procesoDelLinaje.ts`) no cambia ninguna cifra.
+
+> **Arreglos previos de la Parte 2c, PR 1 (2026-10-11): 628→631 operaciones, 170→170 archivos; «guardia directo» 399→402.**
+> Medido con `--json` sobre los dos árboles (`origin/main` `637cabce` y la rama), no sumado a mano. Las 3 nuevas son de `lib/equipos/equipos.ts`: `retirarEquipo` en «guardia directo» (guardias: `can`, `puedeConfigurar`, `exigePermiso`; toca `equipment`, `fermentationRun`, `dryingRunTray`, `roastSession`, `equipmentTransfer`, `SQL-crudo`); `reactivarEquipo` en «guardia directo» (guardias: `can`, `puedeConfigurar`, `exigePermiso`; toca `equipment`, `equipmentTransfer`, `SQL-crudo`); `recipientesParaFermentar` en «guardia directo» (guardias: `requireLotAccess`, `puedeVerEquipo`; toca `lot`, `equipment`).
+> Ninguna sale ni cambia de clase. El allowlist no cambia. docs/arquitectura/permiso-por-dominio.json gana `lib/equipos/equipos.ts:retirarEquipo`: confirmada por Daniel (1 de 1 con `confirmado_por_daniel: true`).
+
+> **Se retiran `createRecipeWithVersion` y `createRecipeVersion` (Parte 2a, tarea 14, Parte E): 636→634 operaciones, «guardia transitivo» 68→66; los 173 archivos y «guardia directo» (397) no se mueven.**
+> Eran las dos puertas viejas de las metas de versión; desde que el editor las sustituyó sólo las llamaban pruebas (medido: ningún archivo de `app/`,
+> `lib/`, `prisma/` ni `scripts/`), y una receta que escribían no se podía publicar (`version_sin_pasos`). **Eran «guardia transitivo» desde la tarea 3**
+> —delegaban en `exigeAutoriaDeReceta`, que guarda en su archivo y se importa—, no «guardia directo»: **el plan de esta Parte E las daba por «guardia
+> directo»** (−2 en esa fila y «transitivo» sin moverse) **y es la misma lectura que ya midieron falsa las tareas 3, 4 y 14**; lo midió el script
+> (`node scripts/inventario-de-acceso.mjs --json`: cero filas para cada una, y `updateRecipeMetadata`, que se queda, sigue en «guardia transitivo») y
+> lo comprueba `cifras-del-inventario`. `processTargets.ts` sigue teniendo operaciones, así que los archivos no bajan. Las notas de las tareas 3 y 4
+> que las nombran se refieren a ellas tal como fueron. `crearRecetaEnBorrador` y `nuevaVersionBorrador` ocupan su lugar con la misma guardia,
+> `exigeAutoriaDeReceta`.
+
+> **El editor de recetas por pasos (Parte 2a, tarea 14): 634→636, 172→173 archivos, «guardia transitivo» 67→68 y «depende del llamador» 100→101; «guardia directo» no se mueve (397).**
+> `crearRecetaEnBorrador` (en `lib/recetas/versiones.ts`) pide sólo `exigeAutoriaDeReceta` (`lib/recetas/autoria.ts`: el permiso del Coffee Process
+> Manager en alguna ubicación de la organización de la receta —una plantilla, sólo con alcance de plataforma—), que guarda en su archivo y **se
+> importa**: por eso sale **«guardia transitivo»**, como `nuevaVersionBorrador` y `derivarReceta` en la tarea anterior. **El plan de la tarea 14 la daba
+> por «guardia directo»** (+1 en esa fila y «transitivo» sin moverse) **y es la misma lectura que ya midieron falsa las tareas 3 y 4**; lo midió el
+> script (`node scripts/inventario-de-acceso.mjs --json`, con `derivarReceta` como control, también «guardia transitivo») y lo comprueba
+> `cifras-del-inventario`: la autorización es la misma, y la clase sólo dice si el guardia vive en el archivo o se importa.
+> `lib/recetas/catalogosDelEditor.ts` es nuevo y `catalogosDelEditor` **depende del llamador** y está en el allowlist: lee el vocabulario de los
+> desplegables del editor (valores canónicos de catálogo, no dato de nadie) y las pantallas que la llaman ya pasaron por `getRecipeForEditor` y
+> `puedeAutoriaDeReceta`.
+
+> **`abrirProceso` valida la versión que se le pasa (Parte 2a, tarea 5a): ninguna cifra cambia.** Sigue en «guardia directo»
+> (`loteGestionable`). Lo nuevo —que la versión, si se pasa, exista y esté publicada, su receta viva y sea de la organización del lote o
+> compartida, con la fila de la versión y la de su receta bloqueadas (`FOR SHARE`) después del linaje— vive en
+> `exigeRecetaParaAbrir`, privada del mismo archivo, que el script absorbe en `abrirProceso`: gana el modelo `SQL-crudo` por su
+> `SELECT … FOR SHARE`. `listRecipeVersionsForLot` sigue en su fila: sólo filtra más (ni recetas archivadas ni Libres) y trae
+> cuántos pasos tiene cada versión. `recordRoastSession` y `elegirPerfilDeTueste` rechazan una versión no publicada o Libre con
+> un ayudante privado sin acceso a la base (`exigeVersionPublicada`): tampoco cambian de fila.
+
+> **Versiones y plantillas de la receta con pasos (2026-10-06): 631→634, 171→172 archivos; «guardia transitivo» 65→67 y «depende del llamador» 99→100; «guardia directo» no se mueve (397).**
+> Parte 2a, tarea 4. `lib/recetas/versiones.ts` es el archivo nuevo, con tres operaciones. `nuevaVersionBorrador` y `derivarReceta` piden sólo
+> `exigeAutoriaDeReceta` —el permiso del Coffee Process Manager en alguna ubicación de la organización de la receta; una plantilla, sólo con
+> alcance de plataforma—, que guarda en `lib/recetas/autoria.ts` y **se importa**: por eso salen **«guardia transitivo»**, el mismo mecanismo
+> de `quitarPaso`, `moverPaso` y `publicarVersion` en la tarea anterior. **El plan de la tarea 4 las daba por «guardia directo»** (+2 y
+> «transitivo» sin moverse) **y es la misma lectura que ya midió falsa la tarea 3**; lo midió el script (`node scripts/inventario-de-acceso.mjs
+> --json`) y lo comprueba `cifras-del-inventario`: la autorización es la misma, y la clase sólo dice si el guardia vive en el archivo o se importa.
+> `copiarContenidoDeVersion` **depende del llamador** y está en el allowlist: copia lo que cuelga de una versión a otra dentro de la transacción de
+> quien la llama, que ya autorizó (las dos de arriba y `createRecipeVersion`). `createRecipeVersion` cambia su cuerpo —deja de copiar sólo las fases
+> y pasa por esa copia—, no su fila.
+
+> **La autoría de recetas pasa por `exigeAutoriaDeReceta` (2026-10-06): 397→394 «guardia directo», 59→62 «guardia transitivo», ninguna operación más.**
+> Parte 2a, tarea 3. Las tres puertas de `lib/traceability/processTargets.ts` que escriben recetas
+> (`createRecipeWithVersion`, `updateRecipeMetadata` y `createRecipeVersion`) dejaron de llamar ellas mismas a
+> `requireLotAccess` y a `exigeEditarBeneficioEnOrganizacion` y llaman a `exigeAutoriaDeReceta`
+> (`lib/recetas/autoria.ts`, la regla única de V16: el permiso del Coffee Process Manager). Esa función guarda en su archivo y
+> **se importa**, así que el inventario las ve como «guardia transitivo» —delegan en otra función que guarda— y no como
+> «guardia directo»: la autorización es la misma, y es más fuerte que antes (`edit_beneficio` ya no basta). Medido con
+> `node scripts/inventario-de-acceso.mjs --json`: las tres salen con `exigeAutoriaDeReceta` como guardia y clase «guardia
+> transitivo», y ninguna otra operación cambia de clase. **El plan de la tarea 3 daba por hecho que seguirían en «guardia
+> directo»** (`.superpowers/plan-2a/tareas/T03.md`, paso 9h); lo midió la compuerta (`cifras-del-inventario`), no la lectura.
+> `lib/recetas/autoria.ts` no toca la base y no aparece en el inventario.
+
+> **La receta con pasos: borrador, pasos y publicar (2026-10-06): 625→631, 170→171 archivos; «guardia directo» 394→397 y «guardia transitivo» 62→65.**
+> Parte 2a, tarea 3. `lib/recetas/pasos.ts` es el archivo nuevo, con seis operaciones. **Tres son «guardia directo»**: `agregarPaso` y
+> `actualizarPaso` piden `requireLotAccess(view)` —por el lote de cada lectura de cierre que un fin cita (R6)— además de `exigeAutoriaDeReceta`, y
+> `pasosDeLaVersion`, que sólo lee, pide `requireLotAccess` por `exigeLecturaDeLosPasos` (la autoría, o `manage` sobre un lote de la organización,
+> como `getRecipeForEditor`) o, si la receta es Libre, `requireLotAccess(view)` sobre el lote de cada proceso que la usa
+> (`exigeVerLosLotesDeLaLibre`, R24). **Las otras tres son «guardia transitivo»**: `quitarPaso`, `moverPaso` y `publicarVersion` sólo piden
+> `exigeAutoriaDeReceta` —el permiso del Coffee Process Manager en alguna ubicación de la organización de la receta o con alcance de
+> plataforma; una plantilla, sólo plataforma—, que guarda en `lib/recetas/autoria.ts` y **se importa**: el mismo mecanismo por el que las tres
+> puertas de `processTargets.ts` pasaron a «transitivo» en el commit anterior de la tarea. **El plan de la tarea 3 daba las seis por «guardia
+> directo»** (+6) **sin haber contado ese mecanismo**; lo midió el script (`node scripts/inventario-de-acceso.mjs --json`) y lo comprueba
+> `cifras-del-inventario`: la autorización es la misma, y la clase sólo dice si el guardia vive en el archivo o se importa. Y
+> `createRecipeVersion` calcula ahora el número de versión dentro de su transacción, con la receta en `FOR UPDATE`: cambia su cuerpo, no su fila.
 
 > **DOS MECANISMOS DE AUTORIZACIÓN QUE ESTE INVENTARIO NO VE (2026-10-04).** Los destapó la revisión
 > independiente al mirar las razones nuevas del allowlist, y conviene leerlos antes de apoyarse en una cifra:

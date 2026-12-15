@@ -28,7 +28,7 @@ import { recordTransformation, TraceabilityAccessError } from "../../lib/traceab
 import { loteDividido, procesoQueCubre, procesosParaEntrada } from "../../lib/traceability/procesoDelLinaje";
 import { LotProcessError } from "../../lib/traceability/errorDeProceso";
 import type { Prisma } from "../../generated/prisma/client";
-import { abrirProcesoDePrueba, borrarProcesosDeLotesDonde } from "../helpers/procesoDePrueba";
+import { abrirProcesoDePrueba, borrarProcesosDeLotesDonde, recetaDePrueba } from "../helpers/procesoDePrueba";
 import { assertDefinedWhere } from "../helpers/assertDefinedWhere";
 
 const RUN = `bodega-${Date.now()}`;
@@ -36,8 +36,9 @@ let orgId: string, plotId: string, scopeId: string, gestor: string;
 /** Revisión final (ronda de arreglo 1, F7): una segunda parcela, quien sólo la ve a ella (`soloB`) y quien ve las dos (`ambos`). */
 let plotB: string, scopeB: string, soloB: string, ambos: string;
 /** Los dos valores de catálogo que lleva todo proceso, buscados una vez: la carrera no tiene que gastar su
- *  arranque en dos lecturas, o una de las dos mitades llegaría siempre tarde y la prueba no correría nada. */
-let gradoId: string, cerezaId: string;
+ *  arranque en dos lecturas, o una de las dos mitades llegaría siempre tarde y la prueba no correría nada.
+ *  Y por lo mismo la versión de la receta de prueba (Parte 2a, tarea 5b: no se abre un proceso sin receta). */
+let gradoId: string, cerezaId: string, recetaDePruebaVersionId: string;
 const lotes: string[] = [];
 const transformaciones: string[] = [];
 /** Mediciones de cierre. Se borran DESPUÉS de los procesos que las referencian (`closing_moisture_measurement_id` es RESTRICT). */
@@ -93,12 +94,13 @@ async function asignaciones(lotId: string) {
   return { todas, abiertas };
 }
 
-/** Abre un proceso con los valores de catálogo ya buscados (`abrirProcesoDePrueba` los busca en cada llamada). */
+/** Abre un proceso con los valores de catálogo y la receta de prueba ya buscados (`abrirProcesoDePrueba` los busca en
+ *  cada llamada). */
 function abrirDirecto(lotId: string) {
   return abrirProceso(gestor, {
     lotId, intent: "TEST: proceso abierto a la vez que se almacena (Parte 1, R7)", targetMoisturePct: 11.5,
     startedAt: new Date("2020-01-01T00:00:00Z"), provenanceClass: "original_record",
-    processGradeValueId: gradoId, cherryStateValueId: cerezaId, processRecipeVersionId: null,
+    processGradeValueId: gradoId, cherryStateValueId: cerezaId, processRecipeVersionId: recetaDePruebaVersionId,
   });
 }
 
@@ -183,6 +185,7 @@ beforeAll(async () => {
   ]);
   gradoId = g.id;
   cerezaId = c.id;
+  recetaDePruebaVersionId = (await recetaDePrueba(orgId)).recipeVersionId;
 }, 60000);
 
 afterAll(async () => {
@@ -1231,7 +1234,9 @@ describe("R7 — coberturaDelLote, lo que la ficha y la página del proceso ense
     const cereza = await lote("CB2-C");
     const pergamino = await lote("CB2-P");
     await enlazar([cereza], [pergamino]);
-    const p1 = await abrirProcesoDePrueba(gestor, cereza); // «Sin receta»
+    // Un proceso VIEJO «Sin receta» (R9): desde la Parte 2a el servicio ya no abre uno; se inserta crudo, como lo dejó la
+    // transición, y la cadena tiene que seguir enseñándolo sin inventarle versión.
+    const p1 = await procesoAbiertoCrudo(cereza);
     await cerrarProceso(gestor, { lotProcessId: p1.id, endedAt: ahora(), closingMoistureMeasurementId: await humedad(pergamino, 11) });
     const p2 = await abrirProcesoDePrueba(gestor, pergamino, { processRecipeVersionId: await versionDeReceta("Reproceso CB2") });
     const c = await coberturaDelLote(gestor, pergamino);
@@ -1242,6 +1247,23 @@ describe("R7 — coberturaDelLote, lo que la ficha y la página del proceso ense
     expect(cadena[1]!.etiqueta).toBe("Sin receta");
     expect(cadena[1]!.recetaConVersion, "«Sin receta» no tiene versión que enseñar").toBeNull();
     expect(cadena[1]!.humedadDeCierre).toBe(11);
+  });
+
+  // F2-6 (ronda 2 de la revisión final del PR-A): la página del proceso lee `i.catalogValue ?? i.stepTypeValue` de lo que carga esta función, y `lot_process_intervention.catalog_value_id` es
+  // anulable desde la Parte 2a. Si la carga dejara de traer el tipo de paso, la intervención sin valor de catálogo llegaría a la pantalla sin nada que nombrar. Se crean cruda, porque
+  // ningún servicio escribe todavía una sin valor de catálogo (el PR-B).
+  it("una intervención que sólo lleva tipo de paso llega con su tipo, y la que lleva valor de catálogo con el suyo (F2-6)", async () => {
+    const cereza = await lote("CB6-C");
+    const p = await abrirProcesoDePrueba(gestor, cereza);
+    const acto = await prisma.variableCatalogValue.findFirstOrThrow({ where: { value: "washing", catalog: { key: "tipo_paso" } }, select: { id: true } });
+    const como = await prisma.variableCatalogValue.findFirstOrThrow({ where: { value: "anaerobico", catalog: { key: "condicion_oxigeno" } }, select: { id: true } });
+    await prisma.lotProcessIntervention.create({ data: { lotProcessId: p.id, occurredAt: new Date("2026-03-06T10:00:00Z"), stepTypeValueId: acto.id, createdBy: gestor } });
+    await prisma.lotProcessIntervention.create({ data: { lotProcessId: p.id, occurredAt: new Date("2026-03-06T11:00:00Z"), catalogValueId: como.id, createdBy: gestor } });
+    const vigente = visible((await coberturaDelLote(gestor, cereza)).vigente);
+    expect(
+      vigente.interventions.map((i) => [i.catalogValue?.value ?? null, i.stepTypeValue?.value ?? null]),
+      "por orden de ocurrencia: primero el acto sin «cómo», después el «cómo» sin acto",
+    ).toEqual([[null, "washing"], ["anaerobico", null]]);
   });
 
   it("con el id en MAYÚSCULAS devuelve lo mismo que en minúsculas", async () => {

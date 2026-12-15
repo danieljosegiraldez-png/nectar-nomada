@@ -23,7 +23,7 @@ interface OrganizationOption {
  * two field-taps and one submit-tap. Task note and "Reported by" are left
  * at their defaults (blank; self). Always optional to open — never
  * blocks the form it sits alongside (startFermentationAction,
- * endFermentationFormAction, etc.).
+ * endFermentationAction, etc.).
  */
 export function LabourEntryForm({
   lotId,

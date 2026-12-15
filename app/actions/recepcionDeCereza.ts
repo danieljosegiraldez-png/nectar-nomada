@@ -22,13 +22,22 @@ import { ProveedorError, crearProveedorDeCereza } from "../../lib/traceability/p
 import { TraceabilityAccessError } from "../../lib/traceability/lots";
 import { FechaDeDiaInvalida, LocalDateTimeError, TZ_OFFSET_FIELD, fechaDeDia, parseLocalDateTime } from "../../lib/time/localDateTime";
 import type { SamplePoint } from "../../lib/beneficio/brix";
+import { loEnviado, type LoEnviado } from "../../lib/formularios/loEnviado";
 
 /**
  * Spec recepción de cereza en el beneficio §4 — las acciones de `/beneficio/recepcion` y
  * `/beneficio/pedidos`. Toda la autorización está en los servicios; aquí sólo se lee el formulario
  * y se traducen los errores con nombre.
  */
-export type RecepcionActionState = { error?: string; ok?: boolean };
+export type RecepcionActionState = {
+  error?: string;
+  ok?: boolean;
+  /**
+   * Lo que el operario mandó en un formulario RECHAZADO, para pintarlo otra vez en vez de vaciarlo (`lib/formularios/loEnviado.ts`, el piloto del
+   * 2026-12-10). Cada acción nombra los campos de SU formulario en una constante `CAMPOS_DE_…`, junto a ella; un éxito no lo devuelve.
+   */
+  enviado?: LoEnviado;
+};
 
 const CODIGOS = [
   "clave_de_envio_obligatoria", "fecha_invalida", "pesos_invalidos", "punto_de_muestreo_obligatorio", "motivo_obligatorio",
@@ -75,6 +84,26 @@ export async function elegirBeneficioAction(formData: FormData): Promise<void> {
   redirect(volver.startsWith("/") && !volver.startsWith("//") ? volver : "/beneficio/recepcion");
 }
 
+/**
+ * Los campos de `RecibirCerezaForm` que un rechazo devuelve: el modo, el productor y su peso declarado, el pedido, los pesos, el Brix con su punto, el
+ * motivo del rechazo, la nota y la hora. No el beneficio ni la entrega ocultos, y tampoco la clave de envío ni el desfase: los escribe el navegador al
+ * montar el campo, y que la clave se RENUEVE tras cada respuesta es justo lo que la hace idempotente.
+ */
+const CAMPOS_DE_RECIBIR_CEREZA = [
+  "modo",
+  "proveedorId",
+  "pesoDeclaradoKg",
+  "pedidoId",
+  "brutoKg",
+  "recipientes",
+  "taraPorRecipienteKg",
+  "brix",
+  "puntoDeMuestreo",
+  "motivoRechazo",
+  "nota",
+  "recibidaAt",
+] as const;
+
 /** Recibir o rechazar: una entrega de la finca (`entregaId`) o cereza de fuera (`proveedorId`). */
 export async function recibirCerezaAction(_prev: RecepcionActionState, formData: FormData): Promise<RecepcionActionState> {
   const yo = await usuario();
@@ -99,22 +128,28 @@ export async function recibirCerezaAction(_prev: RecepcionActionState, formData:
       rechazo: rechazar ? { motivo: texto(formData, "motivoRechazo") } : null,
     });
   } catch (error) {
-    return traducir(error);
+    return { ...(await traducir(error)), enviado: loEnviado(formData, CAMPOS_DE_RECIBIR_CEREZA) };
   }
   revalidatePath("/beneficio/recepcion");
   return { ok: true };
 }
+
+/** Los campos de `AnularRecepcionForm` que un rechazo devuelve: el motivo. No la recepción oculta. */
+const CAMPOS_DE_ANULAR_RECEPCION = ["motivo"] as const;
 
 export async function anularRecepcionAction(_prev: RecepcionActionState, formData: FormData): Promise<RecepcionActionState> {
   const yo = await usuario();
   try {
     await anularRecepcion(yo, { recepcionId: texto(formData, "recepcionId"), motivo: texto(formData, "motivo") });
   } catch (error) {
-    return traducir(error);
+    return { ...(await traducir(error)), enviado: loEnviado(formData, CAMPOS_DE_ANULAR_RECEPCION) };
   }
   revalidatePath("/beneficio/recepcion");
   return { ok: true };
 }
+
+/** Los campos de `ArmarLoteForm` que un rechazo devuelve: el código y los kilos de cada recepción (`kg.<recepcionId>`, los que lee abajo). No el beneficio oculto. */
+const CAMPOS_DE_ARMAR_LOTE = ["codigo", /^kg\./] as const;
 
 /**
  * Armar un lote con cereza de una o varias recepciones. Los kilos llegan como `kg.<recepcionId>`:
@@ -147,11 +182,14 @@ export async function armarLoteAction(_prev: RecepcionActionState, formData: For
     const lote = await armarLote(yo, { beneficioId: texto(formData, "beneficioId"), codigo: texto(formData, "codigo"), recepciones });
     loteId = lote.id;
   } catch (error) {
-    return traducir(error);
+    return { ...(await traducir(error)), enviado: loEnviado(formData, CAMPOS_DE_ARMAR_LOTE) };
   }
   revalidatePath("/beneficio/recepcion");
   redirect(`/lots/${loteId}`);
 }
+
+/** Los campos de `MermaForm` que un rechazo devuelve: kilos, motivo y hora. No la recepción oculta, ni el desfase que escribe el navegador. */
+const CAMPOS_DE_ANOTAR_MERMA = ["kg", "motivo", "anotadaAt"] as const;
 
 export async function anotarMermaAction(_prev: RecepcionActionState, formData: FormData): Promise<RecepcionActionState> {
   const yo = await usuario();
@@ -163,22 +201,28 @@ export async function anotarMermaAction(_prev: RecepcionActionState, formData: F
       anotadaAt: parseLocalDateTime(texto(formData, "anotadaAt"), String(formData.get(TZ_OFFSET_FIELD) ?? "")),
     });
   } catch (error) {
-    return traducir(error);
+    return { ...(await traducir(error)), enviado: loEnviado(formData, CAMPOS_DE_ANOTAR_MERMA) };
   }
   revalidatePath("/beneficio/recepcion");
   return { ok: true };
 }
+
+/** Los campos de `AnularMermaForm` que un rechazo devuelve: el motivo. No la merma oculta. */
+const CAMPOS_DE_ANULAR_MERMA = ["motivo"] as const;
 
 export async function anularMermaAction(_prev: RecepcionActionState, formData: FormData): Promise<RecepcionActionState> {
   const yo = await usuario();
   try {
     await anularMerma(yo, { mermaId: texto(formData, "mermaId"), motivo: texto(formData, "motivo") });
   } catch (error) {
-    return traducir(error);
+    return { ...(await traducir(error)), enviado: loEnviado(formData, CAMPOS_DE_ANULAR_MERMA) };
   }
   revalidatePath("/beneficio/recepcion");
   return { ok: true };
 }
+
+/** Los campos de `NuevoProveedorForm` que un rechazo devuelve: nombre y lugar, que es todo lo que lleva. */
+const CAMPOS_DE_CREAR_PROVEEDOR = ["nombre", "lugar"] as const;
 
 export async function crearProveedorAction(_prev: RecepcionActionState, formData: FormData): Promise<RecepcionActionState> {
   const yo = await usuario();
@@ -187,15 +231,21 @@ export async function crearProveedorAction(_prev: RecepcionActionState, formData
     // Se resuelve con `beneficioDeLaPagina`, que vuelve a comprobar la cookie contra los beneficios
     // que esta cuenta alcanza: la cookie acota, no autoriza.
     const { elegido } = await beneficioDeLaPagina(yo, (await cookies()).get(COOKIE_BENEFICIO)?.value);
-    if (!elegido) return { error: (await getTranslations("Recepcion"))("error_beneficio_no_valido") };
+    // Sin beneficio elegido se rechaza antes de llegar al servicio, y lo escrito vuelve igual que en el rechazo de abajo.
+    if (!elegido) {
+      return { error: (await getTranslations("Recepcion"))("error_beneficio_no_valido"), enviado: loEnviado(formData, CAMPOS_DE_CREAR_PROVEEDOR) };
+    }
     await crearProveedorDeCereza(yo, elegido.id, { nombre: texto(formData, "nombre"), lugar: texto(formData, "lugar") || null });
   } catch (error) {
-    return traducir(error);
+    return { ...(await traducir(error)), enviado: loEnviado(formData, CAMPOS_DE_CREAR_PROVEEDOR) };
   }
   revalidatePath("/beneficio/recepcion");
   revalidatePath("/beneficio/pedidos");
   return { ok: true };
 }
+
+/** Los campos de `PedidoForm` que un rechazo devuelve: fuente, fecha, kilos, margen y la calidad pedida. No el beneficio oculto. */
+const CAMPOS_DE_CREAR_PEDIDO = ["fuente", "fecha", "kgPedidos", "margenCantidadPct", "minMaduroPct", "maxVerdePct", "maxFlotesPct"] as const;
 
 /** La fuente llega como «F:<sitio>» (finca propia) o «P:<organización>» (productor de fuera). */
 export async function crearPedidoAction(_prev: RecepcionActionState, formData: FormData): Promise<RecepcionActionState> {
@@ -216,18 +266,22 @@ export async function crearPedidoAction(_prev: RecepcionActionState, formData: F
       maxFlotesPct: numero(formData, "maxFlotesPct"),
     });
   } catch (error) {
-    return traducir(error);
+    // Tanto el rechazo del servicio como el de la fuente o la fecha de arriba: los dos pasan por aquí, y los dos devuelven lo enviado.
+    return { ...(await traducir(error)), enviado: loEnviado(formData, CAMPOS_DE_CREAR_PEDIDO) };
   }
   revalidatePath("/beneficio/pedidos");
   return { ok: true };
 }
+
+/** Los campos de `CerrarPedidoForm` que un rechazo devuelve: la nota de cierre. No el pedido oculto. */
+const CAMPOS_DE_CERRAR_PEDIDO = ["nota"] as const;
 
 export async function cerrarPedidoAction(_prev: RecepcionActionState, formData: FormData): Promise<RecepcionActionState> {
   const yo = await usuario();
   try {
     await cerrarPedido(yo, { pedidoId: texto(formData, "pedidoId"), nota: texto(formData, "nota") || null });
   } catch (error) {
-    return traducir(error);
+    return { ...(await traducir(error)), enviado: loEnviado(formData, CAMPOS_DE_CERRAR_PEDIDO) };
   }
   revalidatePath("/beneficio/pedidos");
   return { ok: true };

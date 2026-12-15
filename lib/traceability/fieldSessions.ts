@@ -28,6 +28,7 @@ import { destinoDeBitacora } from "../integrations/bitacora";
 import { LocationAccessError } from "./locations";
 // A9.0 — la compuerta resuelve por el tipo de la `Location`. Ver su cabecera.
 import { requireFieldSessionAccess } from "./jornadaDeCampo";
+import { UUID } from "../validation/uuid";
 import type { DataQuality, ProvenanceClass, VisitPurpose } from "../../generated/prisma/client";
 
 export class FieldSessionValidationError extends Error {}
@@ -464,6 +465,9 @@ const SUBJECT_KEYS = [
  * propio de cada llamador y no de esta regla compartida.
  */
 export async function requireOpenFieldSessionForEvent(userAccountId: string, fieldSessionId: string, occurredAt: Date) {
+  // Un id que no es UUID es una jornada que no existe, no un `P2007` que el lote
+  // de sincronización convierte en un 500 para todas sus mutaciones (2026-10-14).
+  if (!UUID.test(fieldSessionId)) throw new FieldSessionValidationError("session_not_found");
   const session = await prisma.fieldSession.findUnique({ where: { id: fieldSessionId } });
   if (!session) throw new FieldSessionValidationError("session_not_found");
   // Una jornada cerrada rechaza el evento, pero DICE cuál de los dos casos es.
@@ -503,6 +507,7 @@ export async function recordFieldEvent(userAccountId: string, input: RecordField
   const subjects = SUBJECT_KEYS.filter((key) => input[key] != null);
   if (subjects.length > 1) throw new FieldSessionValidationError("multiple_subjects");
 
+  if (!UUID.test(input.eventKindValueId)) throw new FieldSessionValidationError("event_kind_not_found");
   const kind = await prisma.variableCatalogValue.findUnique({
     where: { id: input.eventKindValueId },
     include: { catalog: { select: { key: true } } },
@@ -610,6 +615,9 @@ export async function recordFieldEvent(userAccountId: string, input: RecordField
  * nothing about the morning's work.
  */
 export async function getFieldSessionTimeline(userAccountId: string, fieldSessionId: string) {
+  // El id llega de la URL de `field-sessions/[id]`. Sin forma de UUID, Prisma lanzaba `P2007` y la
+  // página daba 500 (PENDING_IMPLEMENTATIONS/026); es una jornada que no existe.
+  if (!UUID.test(fieldSessionId)) throw new FieldSessionValidationError("session_not_found");
   const session = await prisma.fieldSession.findUnique({
     where: { id: fieldSessionId },
     include: {
@@ -631,6 +639,15 @@ export async function getFieldSessionTimeline(userAccountId: string, fieldSessio
     include: {
       eventKindValue: { select: { value: true, definition: true } },
       operator: { select: { id: true, displayName: true } },
+      // V-6: la caja y lo hecho, para que la pantalla no pinte «observacion» diez veces. Lo
+      // justo que `queSeHizo` (lib/apiary/queSeHizo.ts) dice, y nada más.
+      // El `id` y la valoración, para que la pantalla ofrezca escribirla (Anexo E, campo de cierre).
+      inspection: { select: { id: true, outcome: true, assessment: true, colony: { select: { hive: { select: { identifier: true } } } } } },
+      colonyEvent: {
+        select: { eventType: true, treatmentProduct: true, feedingMaterial: true, colony: { select: { hive: { select: { identifier: true } } } } },
+      },
+      apiaryHarvestEvent: { select: { extractedWeightKg: true, colony: { select: { hive: { select: { identifier: true } } } } } },
+      varroaCount: { select: { mitesCounted: true, sampleBees: true, colony: { select: { hive: { select: { identifier: true } } } } } },
     },
     orderBy: [{ occurredAt: "asc" }, { createdAt: "asc" }],
   });

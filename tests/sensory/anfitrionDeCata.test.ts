@@ -19,8 +19,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { prisma } from "../../lib/db";
 import {
+  buscarMuestrasParaCata,
   crearSesionDeCata,
-  listarMuestrasParaCata,
   invitarParticipante,
   listarParticipantes,
   listarInvitables,
@@ -117,6 +117,15 @@ afterAll(async () => {
   if (ver) await prisma.sensoryProtocol.deleteMany({ where: assertDefinedWhere({ id: ver.protocolId }) });
   await prisma.assignment.deleteMany({ where: assertDefinedWhere({ userAccountId: { in: ids } }) });
   await prisma.scope.deleteMany({ where: assertDefinedWhere({ id: scopeId }) });
+  // Lo que escribieron los servicios lo firmó la cuenta de la corrida. Sin esto,
+  // borrar la cuenta deja esas filas con el actor a NULL (`ON DELETE SET NULL`):
+  // medido el 2026-10-13, 2 por corrida. Las cuentas se DESCUBREN por el RUN
+  // (las personas llevan el RUN en el nombre), no se heredan del `beforeAll`.
+  const personas = await prisma.person.findMany({ where: { displayName: { contains: RUN } }, select: { id: true } });
+  const cuentas = await prisma.userAccount.findMany({
+    where: { personId: { in: personas.map((p) => p.id) } }, select: { id: true },
+  });
+  await prisma.auditEvent.deleteMany({ where: assertDefinedWhere({ actorUserAccountId: { in: cuentas.map((c) => c.id) } }) });
   await prisma.userAccount.deleteMany({ where: assertDefinedWhere({ id: { in: ids } }) });
   await prisma.person.deleteMany({ where: assertDefinedWhere({ displayName: { contains: RUN } }) });
   await prisma.location.deleteMany({ where: assertDefinedWhere({ id: plotId }) });
@@ -125,7 +134,11 @@ afterAll(async () => {
 
 describe("el anfitrión de cata monta la cata", () => {
   it("alcanza las muestras con `sample:view`, sin poder cambiarlas", async () => {
-    const suyas = (await listarMuestrasParaCata(anfitrion)).map((m) => m.id);
+    // Buscando por el RUN y no leyendo la lista entera (2026-10-10): el anfitrión ve en PLATAFORMA, o sea las muestras
+    // de toda la base compartida. La lista corta en 200, así que bastan 200 muestras ajenas que ordenen antes para que las
+    // suyas no salgan; y pide el grado del proceso de cada una, que otro archivo puede borrar entre dos lecturas (P2025,
+    // reproducido con un archivo vecino que crea y borra procesos en bucle).
+    const suyas = (await buscarMuestrasParaCata(anfitrion, RUN)).muestras.map((m) => m.id);
     expect(suyas, "sin esto el anfitrión ve la pantalla y no puede elegir nada").toEqual(
       expect.arrayContaining([m1, m2]),
     );

@@ -254,17 +254,23 @@ beforeAll(async () => {
     closingMoistureMeasurementId: medicion.id,
   });
 
-  // El desnudo: un proceso SIN receta y sin nada más colgando.
-  await abrirProceso(gestor, {
-    lotId: loteDesnudo,
-    intent: "sin más datos por ahora",
-    targetMoisturePct: 11,
-    // «Desnudo» es sin receta, sin tueste y sin puntajes. El grado y el estado
-    // de la cereza SÍ van: desde el 2026-09-08 son obligatorios.
-    processGradeValueId: gradoNaturalId,
-    cherryStateValueId: cerezaValorId,
-    startedAt: new Date("2026-03-02T12:00:00Z"),
-    provenanceClass: "original_record",
+  // El desnudo: un proceso VIEJO sin receta y sin nada más colgando. Desde la receta obligatoria (Parte 2a, §5.1)
+  // `abrirProceso` ya no abre uno sin receta; los de antes siguen existiendo (R9), y el reporte tiene que seguir
+  // agrupándolos como «Sin receta». Se inserta crudo, como lo dejó la transición.
+  await prisma.lotProcess.create({
+    data: {
+      lotId: loteDesnudo,
+      sequenceOrder: 1,
+      processRecipeVersionId: null,
+      intent: "sin más datos por ahora",
+      targetMoisturePct: 11,
+      // «Desnudo» es sin receta, sin tueste y sin puntajes. El grado y el estado
+      // de la cereza SÍ van: desde el 2026-09-08 son obligatorios.
+      processGradeValueId: gradoNaturalId,
+      cherryStateValueId: cerezaValorId,
+      startedAt: new Date("2026-03-02T12:00:00Z"),
+      provenanceClass: "original_record",
+    },
   });
 });
 
@@ -301,6 +307,15 @@ afterAll(async () => {
   await prisma.processRecipe.deleteMany({ where: assertDefinedWhere({ id: { in: [recetaId, recetaTuesteId] } }) });
   await prisma.assignment.deleteMany({ where: assertDefinedWhere({ userAccountId: gestor }) });
   await prisma.scope.deleteMany({ where: assertDefinedWhere({ id: scopeId }) });
+  // Lo que escribieron los servicios lo firmó la cuenta de la corrida. Sin esto,
+  // borrar la cuenta deja esas filas con el actor a NULL (`ON DELETE SET NULL`):
+  // medido el 2026-10-13, 3 por corrida. Las cuentas se DESCUBREN por el RUN,
+  // no se heredan del `beforeAll`.
+  const personas = await prisma.person.findMany({ where: { displayName: { contains: RUN } }, select: { id: true } });
+  const cuentas = await prisma.userAccount.findMany({
+    where: { personId: { in: personas.map((p) => p.id) } }, select: { id: true } });
+  await prisma.auditEvent.deleteMany({
+    where: assertDefinedWhere({ actorUserAccountId: { in: cuentas.map((c) => c.id) } }) });
   await prisma.userAccount.deleteMany({ where: assertDefinedWhere({ id: gestor }) });
   await prisma.person.deleteMany({ where: assertDefinedWhere({ displayName: { contains: RUN } }) });
   await prisma.location.deleteMany({ where: assertDefinedWhere({ id: plotId }) });
@@ -395,5 +410,32 @@ describe("la cadena entera se puede unir", () => {
     expect(r.faltan.procesosCerrados).toBe(1);
     expect(r.faltan.procesosConTueste).toBe(1);
     expect(r.faltan.procesosConPuntaje).toBe(1);
+  });
+
+  /**
+   * F2-6 (ronda 2 de la revisión final del PR-A). Desde la Parte 2a `lot_process_intervention.catalog_value_id` es anulable: el acto es el tipo de paso, y la base exige uno de los dos
+   * (`lot_process_intervention_catalogo_o_tipo`). El reporte se adaptó —nombra el «cómo» si se declaró y, si no, el acto— y esa línea no tenía prueba: el día que el PR-B escriba una
+   * intervención sólo con tipo de paso, volver a leer `i.catalogValue.value` sin guarda reventaría el reporte ENTERO (no sólo esa fila). La intervención se crea cruda —ningún servicio
+   * escribe todavía una sin valor de catálogo— y se borra al terminar la prueba, para no cambiar lo que miden las demás.
+   */
+  it("una intervención sin valor de catálogo se nombra por su tipo de paso, y la que lo lleva por su «cómo» (F2-6)", async () => {
+    const proceso = await prisma.lotProcess.findFirstOrThrow({ where: { lotId: loteDesnudo }, select: { id: true } });
+    const acto = await prisma.variableCatalogValue.findFirstOrThrow({ where: { value: "washing", catalog: { key: "tipo_paso" } }, select: { id: true } });
+    try {
+      // El «cómo» es cualquier valor de catálogo (aquí el grado de este archivo, que lleva el RUN); el acto, el tipo de paso «washing», que siembra la tarea 2.
+      await prisma.lotProcessIntervention.create({
+        data: { lotProcessId: proceso.id, occurredAt: new Date("2026-03-03T10:00:00Z"), catalogValueId: gradoNaturalId, createdBy: gestor },
+      });
+      await prisma.lotProcessIntervention.create({
+        data: { lotProcessId: proceso.id, occurredAt: new Date("2026-03-03T11:00:00Z"), stepTypeValueId: acto.id, createdBy: gestor },
+      });
+      const r = await reporteDeProceso(gestor);
+      const fila = r.filas.find((f) => f.lotCode.startsWith("DESNUDO"));
+      expect(fila, "control: el lote de la intervención salió en el reporte").toBeDefined();
+      // En el orden en que ocurrieron: el «cómo» a las 10, el acto a las 11.
+      expect(fila!.intervenciones).toEqual([`TEST Natural ${RUN}`, "washing"]);
+    } finally {
+      await prisma.lotProcessIntervention.deleteMany({ where: assertDefinedWhere({ lotProcessId: proceso.id }) });
+    }
   });
 });

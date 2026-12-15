@@ -113,7 +113,12 @@ const VACIO: Omit<DatosDelTablero, "medidoEn"> = {
   curva: null,
 };
 
-/** Las metas con ritmo de una fase, con la última lectura de cada variable **dentro** de ella. */
+/**
+ * Las metas con ritmo de una fase, con la última lectura de cada variable **dentro** de ella.
+ *
+ * Parte 2a, tarea 9: las metas de un PASO pasan por el mismo filtro de fase. La tarea 3 escribe la fase de una meta de paso desde
+ * el tipo de su paso (`FASE_DEL_TIPO`), y todo tipo que cumple una corrida tiene la fase de esa corrida.
+ */
 function metasDeFase(
   objetivos: readonly { variable: string; everyHours: number | null; phase: string | null }[],
   fase: string,
@@ -134,7 +139,10 @@ const procesoSelect = {
   processRecipeVersion: {
     select: {
       fases: { select: { phase: true, expectedHours: true } },
+      // Parte 2a, tarea 9a (§3.2): las metas de la VERSIÓN son las que no tienen paso. Las de un paso son de ese paso: sin este filtro, el lote de
+      // una corrida que no lo cumple vería en la cola de atención y en la curva las metas de todos los pasos de su versión.
       targets: {
+        where: { recipeStepId: null },
         select: {
           variable: true,
           everyHours: true,
@@ -145,11 +153,35 @@ const procesoSelect = {
           targetValue: true,
         },
       },
+      // Parte 2a, tarea 9 (R9): cuántos pasos tiene la versión. La fase sólo vale para una corrida sin paso si la versión no tiene ninguno.
+      _count: { select: { steps: true } },
     },
   },
 } as const;
 
 type ProcesoDelTablero = Prisma.LotProcessGetPayload<{ select: typeof procesoSelect }>;
+
+/**
+ * Lo que el tablero lee del PASO que cumple una corrida (Parte 2a, tarea 9, diseño §3.1 y §3.2): su duración y sus metas. Las
+ * consultas de las corridas lo piden por la relación de la corrida con su paso —no por su proceso: el proceso de un lote sale del
+ * resolvedor— y la corrida que no cumple ninguno trae `null`.
+ */
+const pasoSelect = {
+  horasSugeridas: true,
+  targets: {
+    select: {
+      variable: true,
+      everyHours: true,
+      phase: true,
+      moment: true,
+      minValue: true,
+      maxValue: true,
+      targetValue: true,
+    },
+  },
+} as const;
+
+type PasoDelTablero = Prisma.ProcessRecipeStepGetPayload<{ select: typeof pasoSelect }>;
 
 const medicionSelect = {
   id: true,
@@ -186,6 +218,7 @@ export async function datosDelTablero(
         startedAt: true,
         vesselNote: true,
         vesselEquipmentId: true,
+        recipeStep: { select: pasoSelect },
         transformations: {
           orderBy: { occurredAt: "asc" },
           take: 1,
@@ -199,6 +232,7 @@ export async function datosDelTablero(
         id: true,
         startedAt: true,
         dryingBedLocationId: true,
+        recipeStep: { select: pasoSelect },
         transformations: {
           orderBy: { occurredAt: "asc" },
           take: 1,
@@ -340,14 +374,21 @@ export async function datosDelTablero(
     const veredicto = cobertura === null ? LINAJE_DEMASIADO_HONDO : veredictoDelLote(entrada);
     const fases = proceso?.processRecipeVersion?.fases ?? [];
     const targets = proceso?.processRecipeVersion?.targets ?? [];
+    // Parte 2a, tarea 9 (§3.1 y §3.2; R9): una corrida que cumple un paso lee SUS horas y SUS metas —aunque las horas sean nulas: un
+    // paso sin horas no hereda las de la fase, que son las de otro paso—. Sin paso: las de la fase SÓLO si la versión no tiene pasos
+    // (el mundo de antes de la 2a), y las metas de la versión, como hasta ahora; bajo una versión con pasos, una corrida sin paso es
+    // una desviación (§4.4) y sale SIN horas —la fase es la del primer paso, el ritmo de otro—, con las metas de la versión. Todo
+    // sale de la corrida de esta vuelta, no de otra del mismo lote.
+    const paso = c.recipeStep;
+    const versionConPasos = (proceso?.processRecipeVersion?._count.steps ?? 0) > 0;
 
     const entradaDeTablero: EntradaDeLoteParaTablero = {
       lotId: lot.id,
       lotCode: lot.lotCode,
       veredicto: typeof veredicto === "string" ? veredicto : (veredicto as unknown as VeredictoParaCola),
       faseIniciada: c.startedAt,
-      expectedHours: fases.find((f) => f.phase === c.fase)?.expectedHours ?? null,
-      metas: metasDeFase(targets, c.fase, ultimaPorVariable),
+      expectedHours: paso ? paso.horasSugeridas : versionConPasos ? null : (fases.find((f) => f.phase === c.fase)?.expectedHours ?? null),
+      metas: metasDeFase(paso ? paso.targets : targets, c.fase, ultimaPorVariable),
       corridaId: c.id,
       ultimaLectura: mediciones[0]?.occurredAt ?? null,
     };
@@ -438,15 +479,34 @@ export async function datosDelTablero(
   // (`tanques` ∪ `camas`, los dos de abajo), calculado aquí porque la ocupación lo calcula una función
   // más allá, en la página.
   const duracionDeFase = (
-    corrida: { readonly transformations: readonly { readonly inputs: readonly { readonly lot: { readonly id: string } }[] }[] },
+    corrida: {
+      readonly recipeStep: { readonly horasSugeridas: number | null } | null;
+      readonly transformations: readonly { readonly inputs: readonly { readonly lot: { readonly id: string } }[] }[];
+    },
     fase: "fermentation" | "drying",
   ) => {
+    // Parte 2a, tarea 9 (§3.1; R9): la liberación se calcula POR CORRIDA. Con paso, la duración es la de su paso —aunque sea nula—;
+    // sin paso, la de la fase del proceso del lote (el del resolvedor) SÓLO si la versión de ese proceso no tiene pasos, como hasta
+    // ahora: bajo una versión con pasos, una corrida sin paso es una desviación y no hereda la fase —la del primer paso—, así que su
+    // unidad queda sin hora de liberación. Dos secados de un mismo lote con horas distintas liberan sus camas a horas distintas, y
+    // «por lote y fase» los igualaba.
+    if (corrida.recipeStep) return corrida.recipeStep.horasSugeridas;
     const lotId = corrida.transformations[0]?.inputs[0]?.lot.id;
     const proceso = lotId ? procesoPorLote.get(lotId) : null;
+    if ((proceso?.processRecipeVersion?._count.steps ?? 0) > 0) return null;
     return proceso?.processRecipeVersion?.fases.find((f) => f.phase === fase)?.expectedHours ?? null;
   };
+  // Parte 2c §4.6: una bandeja de secado es un `vessel` con `trayTypeId`, no un tanque. Contarla aquí inflaba «N de TOTAL
+  // tanques libres y sanos»: una bandeja vacía nunca tiene una fermentación apuntándole, así que salía libre y sana.
+  // `listarEquipos` la sigue devolviendo —es el inventario, y `instrumentos` de abajo sólo lee los activos (D9), bandejas incluidas— y el filtro vive
+  // donde se CUENTAN tanques. Efecto observable, a propósito: una corrida cuyo `vesselEquipmentId` fuera una bandeja (nada
+  // en la base lo impide) deja de ocupar un «tanque» y `ocupacionDelSitio` la cuenta como `ajenas`.
+  // Parte 2c, D5 (Daniel, 2026-10-05): **un tanque retirado sale de los totales** —ni libre, ni en uso, ni «requiere intervención»:
+  // ya no es capacidad—. El filtro va encima del de bandeja. `listarEquipos` NO se filtra (es el inventario: el retirado sigue ahí,
+  // y /equipos lo marca) y `disponibilidadDeRecipientes` ya sólo trae `active`, así que la «Capacidad ahora» de /equipos y este
+  // tablero cuentan lo mismo.
   const tanquesVisibles: UnidadDelSitio[] = equipos
-    .filter((e) => e.kind === "vessel")
+    .filter((e) => e.kind === "vessel" && e.trayTypeId === null && e.lifecycleStatus === "active")
     .map((e) => ({
       id: e.id,
       nombre: e.name,
@@ -455,13 +515,18 @@ export async function datosDelTablero(
     }));
   // Una cama no tiene informe de condición, así que su `condicion` es `null` — nunca puede
   // salir «requiere intervención» por ese motivo, y eso es un hecho del modelo, no un hueco.
-  const camasVisibles: UnidadDelSitio[] = camas.map((c) => ({
-    id: c.id,
-    nombre: c.name,
-    // `RecordStatus` no tiene «retired»: una cama fuera de servicio está `archived`.
-    lifecycleStatus: c.status === "archived" ? ("retired" as const) : ("active" as const),
-    condicion: null,
-  }));
+  const camasVisibles: UnidadDelSitio[] = camas
+    // Parte 2c, D6 (Daniel, 2026-10-05): **una cama archivada sale de los totales y del mapa**, igual que un tanque retirado.
+    // `RecordStatus` no tiene «retired»: una cama fuera de servicio está `archived`, y hasta hoy entraba aquí como `retired`
+    // (contaba en el total y en el mapa). Efecto observable, a propósito: una corrida de secado abierta sobre una cama archivada
+    // ya no tiene unidad visible y `ocupacionDelSitio` la cuenta como `ajenas`, que se dice en voz alta y no se silencia.
+    .filter((c) => c.status !== "archived")
+    .map((c) => ({
+      id: c.id,
+      nombre: c.name,
+      lifecycleStatus: "active" as const,
+      condicion: null,
+    }));
   const idsVisibles = new Set([...tanquesVisibles, ...camasVisibles].map((u) => u.id));
 
   // **Cuántas corridas abiertas tiene cada unidad visible, SIN filtrar por lote.** Es el arreglo de
@@ -516,7 +581,8 @@ export async function datosDelTablero(
     return declarada !== null && idsVisibles.has(declarada);
   });
   // Las unidades visibles con su estado: `proximaLiberacion` las necesita para no prometer la
-  // liberación de una unidad retirada o averiada, que no va a servir cuando se vacíe (015).
+  // liberación de una unidad averiada, que no va a servir cuando se vacíe (015). Una retirada (D5) o una cama archivada
+  // (D6) ya no llega aquí: `tanquesVisibles` y `camasVisibles` las quitaron arriba.
   const liberacion = proximaLiberacion({
     corridas: corridasConDuracion,
     unidades: [...tanquesVisibles, ...camasVisibles],
@@ -541,7 +607,14 @@ export async function datosDelTablero(
     camas: camasVisibles,
     corridas,
     corridasPorUnidad,
-    instrumentos: equipos.map((e) => ({ id: e.id, name: e.name, kind: e.kind, verificacion: e.verificacion })),
+    // Parte 2c, D9 (Daniel, 2026-10-05): **un instrumento retirado sale del bloque «instrumentos que piden atención»**. Ese bloque
+    // (`instrumentosQuePidenAtencion`, en `tablero.ts`) mira `kind` y `verificacion` y nunca el estado, así que un instrumento
+    // retirado y sin contraste lo pedía para siempre. Se filtra AQUÍ, sobre la lista entera, y no en la función pura: así
+    // `instrumentosVisibles` lee la misma lista y un retirado tampoco cuenta como «visible» en ese bloque. `listarEquipos` NO
+    // se filtra (es el inventario) y /equipos ya no lo pone en «atención» (D5).
+    instrumentos: equipos
+      .filter((e) => e.lifecycleStatus === "active")
+      .map((e) => ({ id: e.id, name: e.name, kind: e.kind, verificacion: e.verificacion })),
     desviacionesAbiertasPorLote: porLote,
     sinAmbito: false,
     etapas,
@@ -579,6 +652,7 @@ async function curvaDeUnLote(
     readonly id: string;
     readonly fase: "fermentation" | "drying";
     readonly startedAt: Date;
+    readonly recipeStep: PasoDelTablero | null;
     readonly transformations: readonly { readonly inputs: readonly { readonly lot: { readonly id: string } }[] }[];
   }[],
   procesoPorLote: ReadonlyMap<string, ProcesoDelTablero | null>,
@@ -630,7 +704,8 @@ async function curvaDeUnLote(
 
   // El proceso que cubre al lote, del resolvedor (Parte 1, R7), no el de la FK de la corrida abierta.
   const proceso = abierta ? (procesoPorLote.get(lotId) ?? null) : null;
-  const metas = proceso?.processRecipeVersion?.targets ?? [];
+  // Parte 2a, tarea 9 (§3.2): la banda sale de las metas del PASO de la corrida abierta; sin paso, de las de la versión.
+  const metas = abierta?.recipeStep ? abierta.recipeStep.targets : (proceso?.processRecipeVersion?.targets ?? []);
   const delaFase = metas.filter((t) => abierta && t.variable === variable && t.phase === abierta.fase);
   // **TODOS los objetivos de la fase, con su momento, y la elección la hace `curvaDeLote`.** Esta
   // línea hacía `find("during") ?? find("final")`, y ahí vivían los dos defectos de

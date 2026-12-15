@@ -15,6 +15,7 @@ import { assertDefinedWhere } from "../helpers/assertDefinedWhere";
 import { parsearMutaciones } from "../../lib/sync/parsearMutaciones";
 import { pushFieldEvents, type MutacionDeRevisionDeTrampa } from "../../lib/sync/pushFieldEvents";
 import { createTrap } from "../../lib/traceability/traps";
+import { huellaDeCuenta } from "../../lib/auth/huellaDeCuenta";
 import { crearUsuarioSinAcceso } from "../helpers/traceability";
 
 const RUN_ID = `parcela-sin-senal-${Date.now()}`;
@@ -101,6 +102,14 @@ afterAll(async () => {
   await prisma.device.deleteMany({ where: assertDefinedWhere({ id: deviceId }) });
   await prisma.assignment.deleteMany({ where: assertDefinedWhere({ userAccountId }) });
   await prisma.scope.deleteMany({ where: assertDefinedWhere({ id: scopeId }) });
+  // Lo que escribieron los servicios lo firmó la cuenta de la corrida. Sin esto,
+  // borrar la cuenta deja esas filas con el actor a NULL (`ON DELETE SET NULL`):
+  // medido el 2026-10-13, 22 por corrida. Las cuentas se DESCUBREN por el RUN_ID.
+  const personas = await prisma.person.findMany({ where: { displayName: { contains: RUN_ID } }, select: { id: true } });
+  const cuentas = await prisma.userAccount.findMany({
+    where: { personId: { in: personas.map((p) => p.id) } }, select: { id: true } });
+  await prisma.auditEvent.deleteMany({
+    where: assertDefinedWhere({ actorUserAccountId: { in: cuentas.map((c) => c.id) } }) });
   await prisma.userAccount.deleteMany({ where: assertDefinedWhere({ id: userAccountId }) });
   await prisma.person.deleteMany({ where: assertDefinedWhere({ displayName: { contains: RUN_ID } }) });
   await prisma.location.deleteMany({ where: assertDefinedWhere({ id: locationId }) });
@@ -962,8 +971,7 @@ describe("el replay aplica la revisión de trampa y no la duplica", () => {
 });
 
 /**
- * Tarea 11, ruling del controlador — el camino sin señal aplica la MISMA
- * regla que `recordRoundTrapCheckFormAction` (Tarea 10): procedencia y
+ * Tarea 11, ruling del controlador (Tarea 10) — en la ronda, procedencia y
  * observador se fijan en el SERVIDOR, nunca desde lo que trae la mutación.
  * Un payload de cola es tan falsificable como un `<input type="hidden">`
  * (SECURITY.md §2), así que aunque la mutación forjada trajera un observador
@@ -1035,7 +1043,8 @@ describe("ruling del controlador: procedencia y observador NUNCA salen del paylo
     });
     trampaIds.push(trampa.id);
 
-    const [r] = await pushFieldEvents(crypto.randomUUID(), deviceId, [
+    const cuentaInexistente = crypto.randomUUID();
+    const [r] = await pushFieldEvents(cuentaInexistente, deviceId, [
       {
         kind: "trap_check",
         clientDraftId: `d-sin-cuenta-${Date.now()}`,
@@ -1043,7 +1052,11 @@ describe("ruling del controlador: procedencia y observador NUNCA salen del paylo
         specimenId: trampa.id,
         observedAt: new Date("2026-09-15"),
         brocaLevel: "pocos",
-      } satisfies MutacionDeRevisionDeTrampa,
+        // ADR-199 — el aparato es de `userAccountId`: sin cuenta, este borrador sería ajeno y se rechazaría
+        // por eso, no por `observer_self_missing`. Se manda la cuenta de quien envía, como hace un cliente
+        // nuevo.
+        cuentaDelBorrador: huellaDeCuenta(cuentaInexistente),
+      } satisfies MutacionDeRevisionDeTrampa & { cuentaDelBorrador: string },
     ]);
     expect(r).toMatchObject({ status: "rejected", reason: "observer_self_missing" });
     // Control: no quedó ninguna revisión — un rechazo no escribe nada a
@@ -1079,9 +1092,9 @@ describe("aplicarRevisionDeTrampa deniega el acceso a quien no tiene specimen:ma
     const ajeno = await crearUsuarioSinAcceso();
     try {
       const clientDraftId = `d-sin-acceso-${Date.now()}`;
-      // Se reutiliza el `deviceId` del `beforeAll`: `pushFieldEvents` sólo
-      // comprueba que el APARATO exista y no esté revocado, nunca que sea el
-      // mismo que registró la cuenta — así que no hace falta un segundo.
+      // Se reutiliza el `deviceId` del `beforeAll`, que registró otra cuenta. ADR-199: un borrador SIN
+      // cuenta en ese aparato sería ajeno y se rechazaría por eso, no por el acceso; así que la mutación
+      // lleva la cuenta de quien envía, como hace un cliente nuevo, y la prueba sigue probando el acceso.
       const [r] = await pushFieldEvents(ajeno.userAccountId, deviceId, [
         {
           kind: "trap_check",
@@ -1090,7 +1103,8 @@ describe("aplicarRevisionDeTrampa deniega el acceso a quien no tiene specimen:ma
           specimenId: trampa.id,
           observedAt: new Date("2026-09-15"),
           brocaLevel: "pocos",
-        } satisfies MutacionDeRevisionDeTrampa,
+          cuentaDelBorrador: huellaDeCuenta(ajeno.userAccountId),
+        } satisfies MutacionDeRevisionDeTrampa & { cuentaDelBorrador: string },
       ]);
       expect(r).toMatchObject({ status: "rejected" });
       // La razón exacta que `requireTrapAccess` lanza cuando `can()` niega el

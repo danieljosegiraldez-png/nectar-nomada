@@ -1,9 +1,9 @@
 import Link from "next/link";
-import { redirect } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { AvisosDeBotiquin } from "../../components/inventario/AvisosDeBotiquin";
 import { getTranslations } from "next-intl/server";
 import { getCurrentUser } from "../../../lib/auth/session";
-import { getApiaryDetail, getManageableApiaryProjects } from "../../../lib/apiary/hives";
+import { ApiaryAccessError, getApiaryDetail, getManageableApiaryProjects } from "../../../lib/apiary/hives";
 import { densidadDePolinizacion } from "../../../lib/apiary/polinizacion";
 import { coordenadasPropuestas } from "../../../lib/traceability/coordenadasDelSitio";
 import { coloniasPorIrregularidad } from "../../../lib/apiary/irregularidades";
@@ -36,6 +36,7 @@ import { Ayuda } from "../../components/apiary/Ayuda";
 import { TrasladoForm } from "../../components/apiary/TrasladoForm";
 import { ManejoEnLoteForm } from "../../components/apiary/ManejoEnLoteForm";
 import { ConsultaAVecinosForm } from "../../components/apiary/ConsultaAVecinosForm";
+import { CompromisoDePolinizacionForm } from "../../components/apiary/CompromisoDePolinizacionForm";
 import {
   consultasDeSitio,
   estadoDelProtocolo,
@@ -59,8 +60,18 @@ export default async function ApiaryDetailPage({ params }: { params: Promise<{ i
   const { id } = await params;
   const t = await getTranslations("Apiary");
   const tt = await getTranslations("Traceability");
-  const [apiary, projects, jornadas, { people, selfPersonId }] = await Promise.all([
-    getApiaryDetail(user.userAccountId, id),
+  // `getApiaryDetail` va PRIMERO y sola, no dentro del `Promise.all`: es la que dice si el apiario
+  // existe y si se puede ver, y las otras tres reciben el mismo id de la URL. En paralelo, un id que
+  // no existía —o mal formado— reventaba en cualquiera de ellas con un 500 que esta página no
+  // atrapaba. «No existe» y «sin permiso» dan 404, como en `etiquetas` y en `plots/[id]` (ficha 026).
+  let apiary;
+  try {
+    apiary = await getApiaryDetail(user.userAccountId, id);
+  } catch (error) {
+    if (error instanceof ApiaryAccessError) notFound();
+    throw error;
+  }
+  const [projects, jornadas, { people, selfPersonId }] = await Promise.all([
     getManageableApiaryProjects(user.userAccountId),
     listFieldSessions(user.userAccountId, id),
     getObserverCandidates(user.userAccountId, [{ locationId: id }]),
@@ -331,8 +342,9 @@ export default async function ApiaryDetailPage({ params }: { params: Promise<{ i
 
       {/* A9.9 (D6) — el compromiso de polinización, que es el único número que
           convierte la conversación con el cliente en algo que no sea una
-          impresión. Sólo aparece si hay compromiso vigente: un sitio de
-          producción no tiene por qué enseñar una fila vacía.
+          impresión. Sin compromiso vigente aparece SÓLO para quien puede abrir
+          uno (paso 12 del plan del Apiario, ADR-200 §6): un sitio de
+          producción no tiene por qué enseñar una fila vacía a quien sólo mira.
 
           Usa `nn-detail-meta`, que ya existe, en vez de estrenar clases: la
           banda de vitales de A9.8 sigue en revisión y dos hojas compitiendo por
@@ -341,9 +353,10 @@ export default async function ApiaryDetailPage({ params }: { params: Promise<{ i
           El déficit sale como RANGO porque el objetivo lo es —«4-6 colmenas/ha»
           es lo que declaró el dueño—, y colapsarlo inventaría una precisión que
           nadie dio. */}
-      {polinizacion.length > 0 ? (
+      {polinizacion.length > 0 || vecinos.length > 0 ? (
         <section className="nn-section">
           <h2>{t("pollinationHeading")}</h2>
+          {polinizacion.length === 0 ? <p className="nn-muted">{t("pollinationNinguno")}</p> : null}
           {polinizacion.map((p) => (
             <div key={p.compromisoId}>
               <p className="nn-detail-meta">
@@ -372,6 +385,15 @@ export default async function ApiaryDetailPage({ params }: { params: Promise<{ i
               {p.contractReference ? <p className="nn-muted">{p.contractReference}</p> : null}
             </div>
           ))}
+          {/* Abrir una meta. Los clientes son las organizaciones aprobadas que `vecinosOfrecidos`
+              ya autoriza sobre este sitio —la misma lista y el mismo permiso que la consulta a
+              vecinos—, así que la lista sólo llega llena a quien el servicio va a dejar escribir. */}
+          {vecinos.length > 0 ? (
+            <details>
+              <summary>{t("pollinationNuevoSummary")}</summary>
+              <CompromisoDePolinizacionForm locationId={apiary.id} organizaciones={vecinos} />
+            </details>
+          ) : null}
         </section>
       ) : null}
 

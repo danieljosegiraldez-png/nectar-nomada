@@ -37,6 +37,18 @@ import { Prisma, type ProvenanceClass, type RoastPurpose } from "../../generated
 export class RoastSessionValidationError extends Error {}
 
 /**
+ * Un tueste sólo sigue —y un lote sólo elige como óptimo— una versión PUBLICADA de una receta que no sea Libre (Parte 2a,
+ * §3.3 y §5.2; tarea 5, decisión del controlador del 2026-10-04). Hasta la 2a toda versión nacía publicada y bastaba con que
+ * existiera y fuera de la organización del lote; desde la tarea 3 nace en borrador y desde la 10 hay recetas Libres (una por
+ * proceso, escritas al abrirlo). Los selectores ya no las ofrecen (`listRecipeVersionsForLot`): esto es la puerta, para un
+ * formulario fabricado. Se llama DESPUÉS de la comprobación de organización, para que una versión ajena se rechace por ser
+ * ajena y no cuente su estado a quien no es de su organización.
+ */
+function exigeVersionPublicada(version: { status: string; recipe: { esLibre: boolean } }): void {
+  if (version.status !== "approved" || version.recipe.esLibre) throw new RoastSessionValidationError("version_no_publicada");
+}
+
+/**
  * Los códigos de tueste que tienen frase propia en `messages/*.json`, como
  * `error_roast_<código>`. El resto sale envuelto en `error_roast`, que dice «No se pudo guardar el
  * tueste: <código>» — en español con el código en inglés dentro.
@@ -45,7 +57,8 @@ export class RoastSessionValidationError extends Error {}
  * `"use server"` y de ahí sólo se pueden exportar funciones `async` (ver CLAUDE.md). Y al lado de
  * los `throw` se ve: quien añada un código ve esta lista en la misma pantalla.
  *
- * Son los seis del camino de la muestra (2026-10-04). Los otros siete siguen con el envoltorio.
+ * Son los del camino de la muestra (2026-10-04) y, desde el 2026-10-17, el de la carga que falta al
+ * tostar desde el lote. Los demás siguen con el envoltorio.
  * `tests/traceability/frasesDeTueste.test.ts` exige que cada uno de éstos sea un código que de
  * verdad se lanza y que tenga su frase en los DOS idiomas.
  */
@@ -57,6 +70,8 @@ export const CODIGOS_DE_TUESTE_CON_FRASE = [
   "sample_source_lot_mismatch",
   "sample_source_requires_sample_purpose",
   "sample_roast_series_exhausted",
+  // 2026-10-17: tostar desde el lote sin decir cuánto se cargó (ver `recordRoastSession`).
+  "charge_weight_required",
 ] as const;
 
 export async function listGreenSamplesForRoast(userAccountId: string, lotId: string) {
@@ -130,6 +145,11 @@ export async function recordRoastSession(userAccountId: string, input: RecordRoa
       throw new RoastSessionValidationError("sample_mass_in_kg_required");
     }
 
+  } else if (input.chargeWeightKg == null) {
+    // Desde el LOTE, sin carga no se sabe cuánto café salió de él — decisión de Daniel del
+    // 2026-10-17: se exige, como la trilla exige la masa que entra. Antes pasaba, y el libro de
+    // masa daba el lote verde entero por tostado.
+    throw new RoastSessionValidationError("charge_weight_required");
   }
   if (input.equipmentId) {
     const equipos = await listarEquipos(userAccountId);
@@ -165,19 +185,22 @@ export async function recordRoastSession(userAccountId: string, input: RecordRoa
     if (version.recipe.organizationId != null && version.recipe.organizationId !== sourceLot.organizationId) {
       throw new RoastSessionValidationError("recipe_belongs_to_another_organization");
     }
+    exigeVersionPublicada(version);
   }
 
   const provenanceClass = input.provenanceClass;
   const occurredAt = input.endedAt ?? input.startedAt;
 
   const result = await prisma.$transaction(async (tx) => {
+    // Serialize all roasts against their origin before balance and series decisions.
+    // Lock before any writes (including FK links), then keep it through settlement.
+    // This also preserves the lot → sample lock order used by sample extraction.
+    const [lockedLot] = await tx.$queryRaw<{ lotCode: string }[]>`
+      SELECT lot_code AS "lotCode" FROM traceability.lot WHERE id = ${sourceLot.id}::uuid FOR UPDATE`;
+    if (!lockedLot) throw new TraceabilityAccessError("lot_not_found");
     let outputLotCode = input.outputLotCode;
     if (input.purpose === "sample") {
       // One series per origin lot, shared by all its extracted samples.
-      // Hold the parent before the sample lock to keep lock ordering stable.
-      const [lockedLot] = await tx.$queryRaw<{ lotCode: string }[]>`
-        SELECT lot_code AS "lotCode" FROM traceability.lot WHERE id = ${sourceLot.id}::uuid FOR UPDATE`;
-      if (!lockedLot) throw new TraceabilityAccessError("lot_not_found");
       const prefix = `${lockedLot.lotCode}-T`;
       const occupied = await tx.lot.findMany({
         where: { organizationId: sourceLot.organizationId, lotCode: { startsWith: prefix } },
@@ -298,7 +321,13 @@ export async function recordRoastSession(userAccountId: string, input: RecordRoa
 
     // P0 — decrement the green lot by what was actually charged. A roast
     // always has an output, so this always settles.
+    //
+    // **`consumoParcial` es lo que hace cierta la frase de arriba** (2026-10-17). Sin él,
+    // `stage_change` es de consumo total y `settleMassBalance` ignoraba la carga: medido en el
+    // navegador, tostar 0,2 kg de un verde de 8 escribía un `transfer_out` de 8 kg y el verde
+    // quedaba en cero. Lo guarda `tests/traceability/tuesteDescuentaLaCarga.test.ts`.
     const reconciliation = sourceSample ? null : await settleMassBalance(tx, {
+      consumoParcial: true,
       transformationId: transformation.id,
       transformationType: "stage_change",
       organizationId: sourceLot.organizationId,
@@ -390,7 +419,9 @@ export async function listRoastSessions(
       // almost nothing while hundreds of their own rows existed just past the
       // limit. That is not a cap, it is a wrong answer, and it is what let a
       // test lose its own three rows behind 200 leaked ones (ADR-086).
-      ...(visibility.mode === "all"
+      // Sin filtro sólo si el `where` no filtra nada: un ámbito de plataforma que no limpia
+      // `confidential` ya no lo ve todo (ficha 014), así que `mode === "all"` no basta.
+      ...(Object.keys(lotWhere).length === 0
         ? {}
         : { transformations: { some: { inputs: { some: { lot: lotWhere } } } } }),
     },
@@ -467,6 +498,7 @@ export async function elegirPerfilDeTueste(
   if (version.recipe.organizationId != null && version.recipe.organizationId !== lot.organizationId) {
     throw new RoastSessionValidationError("recipe_belongs_to_another_organization");
   }
+  exigeVersionPublicada(version);
 
   const anterior = await prisma.lotRoastProfile.findUnique({ where: { lotId: input.lotId } });
 
@@ -518,6 +550,13 @@ export async function getPerfilDeTuesteElegido(userAccountId: string, lotId: str
 
   return prisma.lotRoastProfile.findUnique({
     where: { lotId },
-    include: { recipeVersion: { include: { recipe: true, targets: { orderBy: { displayOrder: "asc" } } } } },
+    // Parte 2a, tarea 9a (§3.2, adjudicación I5): las metas de la VERSIÓN son las que no cuelgan de ningún paso; las de cada paso son de su
+    // paso y no del perfil. Hoy ninguna pantalla lee estas metas (la ficha pinta el nombre, la versión y las notas): el filtro es el
+    // contrato de esta función, para que el día que alguien las pinte no enseñe como del perfil las de un paso.
+    include: {
+      recipeVersion: {
+        include: { recipe: true, targets: { where: { recipeStepId: null }, orderBy: { displayOrder: "asc" } } },
+      },
+    },
   });
 }

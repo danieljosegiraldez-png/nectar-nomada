@@ -69,6 +69,10 @@ afterAll(async () => {
   const runs = await prisma.fermentationRun.findMany({ where: { transformations: { some: { inputs: { some: { lotId: { in: lotIds } } } } } } });
   const runIds = runs.map((r) => r.id);
   await prisma.auditEvent.deleteMany({ where: assertDefinedWhere({ entityType: "fermentation_run", entityId: { in: runIds } }) });
+  // Parte 2a, tarea 7 (2026-10-03): registrar un manejo de fermentación escribe ahora su evento
+  // (`fermentation_intervention.record`), que cuelga de la INTERVENCIÓN: se borra por sus ids, antes de borrarlas.
+  const manejos = await prisma.fermentationIntervention.findMany({ where: assertDefinedWhere({ fermentationRunId: { in: runIds } }), select: { id: true } });
+  await prisma.auditEvent.deleteMany({ where: assertDefinedWhere({ entityType: "fermentation_intervention", entityId: { in: manejos.map((m) => m.id) } }) });
   await prisma.fermentationIntervention.deleteMany({ where: assertDefinedWhere({ fermentationRunId: { in: runIds } }) });
   await prisma.lotTransformation.deleteMany({ where: assertDefinedWhere({ fermentationRunId: { in: runIds } }) });
   await prisma.fermentationRun.deleteMany({ where: assertDefinedWhere({ id: { in: runIds } }) });
@@ -80,6 +84,14 @@ afterAll(async () => {
     where: assertDefinedWhere({ userAccountId: { in: [authorizedUserAccountId, wrongProjectUserAccountId] } }),
   });
   await prisma.scope.deleteMany({ where: assertDefinedWhere({ OR: [{ scopeRefId: projectAId }, { scopeRefId: projectBId }] }) });
+  // Lo que escribieron los servicios lo firmó la cuenta de la corrida. Sin esto,
+  // borrar la cuenta deja esas filas con el actor a NULL (`ON DELETE SET NULL`):
+  // medido el 2026-10-13, 2 por corrida. Las cuentas se DESCUBREN por el RUN_ID.
+  const personas = await prisma.person.findMany({ where: { displayName: { contains: RUN_ID } }, select: { id: true } });
+  const cuentas = await prisma.userAccount.findMany({
+    where: { personId: { in: personas.map((p) => p.id) } }, select: { id: true } });
+  await prisma.auditEvent.deleteMany({
+    where: assertDefinedWhere({ actorUserAccountId: { in: cuentas.map((c) => c.id) } }) });
   await prisma.userAccount.deleteMany({
     where: assertDefinedWhere({ id: { in: [authorizedUserAccountId, wrongProjectUserAccountId] } }),
   });
@@ -185,6 +197,8 @@ describe("Fermentation — full start/intervene/measure/end cycle", () => {
     });
 
     await expect(
+      // Sin tanque ni nombre A PROPÓSITO (D2): el acceso al lote se comprueba ANTES que el recipiente, así que quien no gestiona el
+      // lote recibe `TraceabilityAccessError` y no se entera de qué tanques existen. Si alguien invierte el orden, esta prueba cae.
       startFermentationRun(wrongProjectUserAccountId, {
         provenanceClass: "original_record",
         lotId: lot.id,
@@ -203,6 +217,7 @@ describe("Fermentation — full start/intervene/measure/end cycle", () => {
     await abrirProcesoDePrueba(authorizedUserAccountId, lot.id);
     const { run } = await startFermentationRun(authorizedUserAccountId, {
       lotId: lot.id,
+      vesselNote: "Tanque de prueba",
       startedAt: new Date(),
       provenanceClass: "original_record",
     });
@@ -226,6 +241,7 @@ describe("Fermentation — full start/intervene/measure/end cycle", () => {
     await abrirProcesoDePrueba(authorizedUserAccountId, lot.id);
     const { run } = await startFermentationRun(authorizedUserAccountId, {
       lotId: lot.id,
+      vesselNote: "Tanque de prueba",
       startedAt: new Date(),
       provenanceClass: "original_record",
     });

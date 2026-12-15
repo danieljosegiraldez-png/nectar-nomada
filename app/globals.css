@@ -6,9 +6,12 @@
   --nn-bg: #faf7f0;
   --nn-surface: #ffffff;
   --nn-ink: #141210;
-  /* Was #6b5f4f (4.9:1). Muted text carries real data in the operator
-     routes — lot type, project, location — and 4.9:1 is legible at a desk
-     and marginal on a phone in direct sun. #574a3b is 6.6:1 on --nn-bg. */
+  /* Was #6b5f4f (5.82:1). Muted text carries real data in the operator
+     routes — lot type, project, location — and that is legible at a desk
+     and marginal on a phone in direct sun. #574a3b is 8.02:1 on --nn-bg.
+     (Corregido el 2026-10-09: decía 4.9 y 6.6; medido con la fórmula de
+     tests/arquitectura/contraste-de-tokens.test.ts, que da 3.44 para
+     --nn-border-strong, igual que su comentario.) */
   --nn-ink-muted: #574a3b;
   --nn-border: #e6ddcc;
   /* A field control's border must read as an edge outdoors, where the
@@ -29,6 +32,15 @@
   --nn-miel: #fcea3c;
   --nn-miel-ink: var(--nn-ink);
   --nn-error: #a3311a;
+  /* Estados del beneficio — R3 del plan farm-to-green (ADR-197), 2026-10-09. No existían en
+     ninguna parte y la cola de secado caía a sus respaldos: «Le toca volteo» (#a8741a) daba
+     3.79:1 sobre --nn-bg, por debajo incluso del 4.5 del texto normal. El paquete pide ≥ 7:1
+     para los valores críticos, que se leen a pleno sol (09 §12): aviso 7.73 y peligro 7.68 sobre
+     --nn-bg. --nn-warn es el tono que ya se usaba como tinta de aviso (--nn-warning-ink);
+     --nn-muted, el del texto secundario. La palabra del estado informa; el color acompaña. */
+  --nn-warn: #6a4800;
+  --nn-danger: #8c2f2a;
+  --nn-muted: #574a3b;
   --nn-radius: 10px;
   /* Archivo es la de la marca; la pila del sistema queda de respaldo por si la
      fuente no llega — en el campo, con señal mala, eso pasa. */
@@ -616,6 +628,34 @@ button[type="submit"] {
   transform: translateY(1px);
 }
 
+/* Un .nn-button que es un ENLACE no es un botón para el navegador: `<a>` es
+   `inline`, y en un elemento inline el padding vertical no ocupa sitio en la
+   línea y `min-height` no actúa (medían 39 px, no 44). Cuando la etiqueta no
+   cabe y se parte, cada trozo pinta su fondo encima de la línea de arriba: en la
+   portada de la parcela, a 390 px, el segundo trozo de «Ir a la ronda de
+   trampas» tapaba el subrayado de «Abrir un» (2026-10-08). Siete pantallas lo
+   esquivaban con un `style` en línea, enlace por enlace.
+   `inline-flex`, como .nn-button-quiet, y no `inline-block`: con éste, el enlace
+   de padding pequeño de /research/[protocolId] quedaría en una caja de 44 px con
+   el texto pegado arriba. Sólo `a`: `<button>` ya es `inline-block` para el
+   navegador, y `<summary>` es `list-item` y perdería su marcador. */
+a.nn-button {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+
+/* Ya como cajas, dos que no caben en una línea quedan una encima de otra sin
+   ningún hueco: la línea mide lo mismo que el botón. 0,25 rem arriba y abajo dan
+   los 0,5 rem que separan las filas flex de botones.
+   Sólo en un `<p>` con DOS O MÁS de estos enlaces, que es el único sitio donde
+   pueden apilarse. La primera versión decía `p > a.nn-button` y daba por hecho
+   que un `<p>` no es flex: el de /lots lo es, y a 1280 px el margen estiraba a
+   sus hermanos de 46 a 54 px (2026-10-09). */
+p:has(> a.nn-button ~ a.nn-button) > a.nn-button {
+  margin-block: 0.25rem;
+}
+
 /* Secondary actions. Same tap floor as a primary, visually subordinate.
    InspectionForm is the case that forced this: it deliberately offers a
    one-tap "nothing unusual" primary — the common case standing at a hive —
@@ -640,6 +680,14 @@ button[type="submit"] {
 
 .nn-button-quiet:active {
   border-color: var(--nn-brand);
+}
+
+/* Como a.nn-button: un botón que es enlace no se subraya. Los tres que hay
+   (/lots y /lots/[id]) lo quitaban con un `style` en línea, y uno de ellos
+   añadía `display: inline-block`, que pisaba el `inline-flex` de arriba y dejaba
+   el texto pegado al borde de arriba de «Recetas de proceso». */
+a.nn-button-quiet {
+  text-decoration: none;
 }
 
 /* --- filter chips ------------------------------------------------------
@@ -1255,6 +1303,13 @@ a.nn-card-link:active {
   background: var(--nn-accent-bg);
 }
 
+/* Página servida SIN RED desde lo guardado — R2 (ADR-197). Los mismos tonos de aviso que ya
+   usan otros mensajes de la casa: no es un error, es un dato que puede estar viejo. */
+.nn-notice-viejo {
+  border-color: var(--nn-warn-border, #e0c07a);
+  background: var(--nn-warn-bg, #fdf6e6);
+}
+
 .nn-installation-overview {
   margin-block: 1.5rem;
   padding: clamp(1rem, 3vw, 1.5rem);
@@ -1561,6 +1616,19 @@ a.nn-card-link:active {
 .nn-mill-page {
   width: min(100%, 76rem);
   margin-inline: auto;
+}
+
+/* Tacto en el beneficio — R3 (ADR-197), 2026-10-09. El paquete pide ≥ 44 px para todo toque
+   y ≥ 56 px para las acciones principales de campo (09 §12): se pulsan con guantes y manos
+   mojadas. Las casillas van a --nn-tap: la del volteo medía 26 px por un estilo en línea, que
+   se quitó en el mismo cambio. tests/arquitectura/tacto-en-el-beneficio.test.ts lo vigila. */
+.nn-mill-page .nn-button {
+  min-height: 3.5rem;
+}
+
+.nn-mill-page input[type="checkbox"] {
+  width: var(--nn-tap);
+  height: var(--nn-tap);
 }
 
 .nn-mill-header {
@@ -2357,4 +2425,12 @@ a.nn-card-link:active {
   border: 1px solid var(--nn-border, rgba(0, 0, 0, 0.12));
   border-radius: 0.5rem;
   white-space: nowrap;
+}
+
+/* El aviso de cerrar sesión sin red es una frase entera. Con el `nowrap` del
+   panel quedaba en una sola línea de 849 px que, a 375 px, empezaba en x = -503:
+   medido en el navegador el 2026-10-10. */
+.nn-nav-cuenta-aviso {
+  white-space: normal;
+  width: min(18rem, calc(100vw - 2rem));
 }

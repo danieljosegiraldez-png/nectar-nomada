@@ -1,3 +1,10 @@
+/**
+ * Los códigos con que el servicio de las lecturas de cierre (Parte 2a, tareas 11 y 13, §5.3) rechaza una marca al bajar la última bandeja: una lectura que
+ * una corrección ya reemplazó (`lectura_reemplazada`) o que no es de la corrida (`lectura_de_cierre_ajena`). Son de `LotProcessError`, y reintentar con las mismas
+ * casillas falla igual: cada uno tiene su frase en este espacio de mensajes y NO sale como «no se pudo completar» (revisión del 2026-10-05, R11).
+ */
+export const CODIGOS_DE_LECTURA_DE_CIERRE = ["lectura_de_cierre_ajena", "lectura_reemplazada"] as const;
+
 export const ERRORES_DE_BANDEJA = [
   "sin_acceso",
   "corrida_no_encontrada",
@@ -21,6 +28,7 @@ export const ERRORES_DE_BANDEJA = [
   "fecha_antes_del_ultimo_traslado",
   "cantidad_invalida",
   "estado_salida_invalido",
+  ...CODIGOS_DE_LECTURA_DE_CIERRE,
   "desenlace_requerido",
 ] as const;
 
