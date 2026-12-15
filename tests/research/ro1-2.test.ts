@@ -152,6 +152,12 @@ afterAll(async () => {
   await prisma.lot.deleteMany({ where: assertDefinedWhere({ id: { in: [sourceLotId, ...outputLotIds] } }) });
 
   await prisma.assignment.deleteMany({ where: assertDefinedWhere({ userAccountId: { in: [researchLeadUserAccountId, labOperatorUserAccountId] } }) });
+  // Lo que escribieron los servicios de `lib/research` lo firmaron estas dos cuentas. Sin esto,
+  // borrarlas deja esas filas con el actor a NULL (`ON DELETE SET NULL`): medido el 2026-12-15,
+  // 47 por corrida, y `scripts/auditoria-sin-actor.mjs` pone rojo el carril con base.
+  await prisma.auditEvent.deleteMany({
+    where: assertDefinedWhere({ actorUserAccountId: { in: [researchLeadUserAccountId, labOperatorUserAccountId] } }),
+  });
   await prisma.userAccount.deleteMany({ where: assertDefinedWhere({ id: { in: [researchLeadUserAccountId, labOperatorUserAccountId] } }) });
   await prisma.person.deleteMany({ where: assertDefinedWhere({ displayName: { contains: RUN_ID } }) });
   await prisma.organization.deleteMany({ where: assertDefinedWhere({ id: organizationId }) });
