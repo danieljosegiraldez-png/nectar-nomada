@@ -820,6 +820,63 @@ function whereDeVisibilidad(visibility: LotVisibility): { OR: ClausulaDeVisibili
  * sube, porque un fallo de base leído como «no puedes» es un permiso denegado
  * en silencio.
  */
+/**
+ * El guardia de las MUESTRAS. Vivía privado en `samples.ts`; está aquí desde el 2026-10-12 para que la
+ * ficha del lote, el tueste y las mediciones pregunten al MISMO guardia (`PENDING_IMPLEMENTATIONS/005`,
+ * dominio `sample`, decisión de Daniel de ese día). `samples.ts` ya importa de este archivo, así que no hay
+ * ciclo. Como `requireLotAccess`, aprueba en cuanto UN candidato pasa.
+ */
+export async function requireSampleAccess(
+  userAccountId: string,
+  action: "manage" | "view",
+  candidates: ReadonlyArray<{ projectId?: string | null; locationId?: string | null; classification: ClassificationLevel }>,
+) {
+  for (const candidate of candidates) {
+    for (const target of scopeTargetsFor(candidate)) {
+      if (await can(userAccountId, action, "sample", target, candidate.classification)) return;
+    }
+  }
+  throw new TraceabilityAccessError("no_sample_access");
+}
+
+/**
+ * ¿Puede VER esta muestra? `sample:view` **o** `sample:manage` (Daniel, 2026-10-12). Aquí `manage` no
+ * implica `view` (`lib/rbac/catalog.ts`), y Farm Manager y Farm Operator sólo tienen `sample:manage`:
+ * exigir `view` les quitaría ver las muestras que toman ellos mismos. Sólo se traga la negativa.
+ */
+export async function puedeVerMuestra(
+  userAccountId: string,
+  ambito: { projectId?: string | null; locationId?: string | null; classification: ClassificationLevel },
+): Promise<boolean> {
+  for (const accion of ["view", "manage"] as const) {
+    try {
+      await requireSampleAccess(userAccountId, accion, [ambito]);
+      return true;
+    } catch (error) {
+      if (!(error instanceof TraceabilityAccessError)) throw error;
+    }
+  }
+  return false;
+}
+
+/**
+ * `donde`, acotado a las muestras que esta cuenta puede VER, o `null` si no puede ver ninguna. Es para
+ * las LISTAS con tope (`getActiveOperations`): el permiso se decide por ámbito —proyecto, ubicación y
+ * clasificación, que es todo lo que mira el predicado de arriba—, así que se pregunta una vez por cada
+ * ámbito que aparece y los permitidos vuelven a la consulta en el `where`. Filtrar la lista ya cortada
+ * dejaría a quien ve un proyecto como visor y otro como gestor sin las del segundo, tapadas por las más
+ * nuevas del primero. La regla de permisos es de Daniel (2026-10-12; `PENDING_IMPLEMENTATIONS/005`); que
+ * entre en la consulta, antes del tope, es de este arreglo.
+ */
+async function dondeVeLasMuestras(userAccountId: string, donde: Prisma.SampleWhereInput): Promise<Prisma.SampleWhereInput | null> {
+  const ambitos = await prisma.sample.groupBy({ by: ["projectId", "locationId", "classification"], where: donde });
+  const visibles: Prisma.SampleWhereInput[] = [];
+  for (const { projectId, locationId, classification } of ambitos) {
+    if (await puedeVerMuestra(userAccountId, { projectId, locationId, classification })) visibles.push({ projectId, locationId, classification });
+  }
+  return visibles.length === 0 ? null : { AND: [donde, { OR: visibles }] };
+}
+
 export async function puedeGestionarLote(
   userAccountId: string,
   lot: { projectId?: string | null; locationId?: string | null; classification: ClassificationLevel },
@@ -975,15 +1032,16 @@ export async function getActiveOperations(userAccountId: string) {
     .map((e) => e.lot as { id: string; lotCode: string })
     .filter((lot) => !recentlyMeasuredLotIds.has(lot.id));
 
+  // Las muestras pendientes de cata llevan su código en la pantalla: se enseñan sólo a quien puede verlas
+  // (`sample:view` o `sample:manage`), no a quien sólo ve el lote (Daniel, 2026-10-12;
+  // `PENDING_IMPLEMENTATIONS/005`). El permiso entra en la consulta, antes del tope de 50.
   const sampleWhere = sampleWhereFromVisibility(visibility);
-  const samplesAwaitingSensory =
+  const pendientesDeCata =
     sampleWhere === null
-      ? []
-      : await prisma.sample.findMany({
-          where: { ...sampleWhere, sourceLotId: { not: null }, blindMappings: { none: {} } },
-          orderBy: { createdAt: "desc" },
-          take: 50,
-        });
+      ? null
+      : await dondeVeLasMuestras(userAccountId, { ...sampleWhere, sourceLotId: { not: null }, blindMappings: { none: {} } });
+  const samplesAwaitingSensory =
+    pendientesDeCata === null ? [] : await prisma.sample.findMany({ where: pendientesDeCata, orderBy: { createdAt: "desc" }, take: 50 });
 
   return { activeFermentationRuns, activeDryingRuns, lotsNeedingMeasurement, samplesAwaitingSensory, sinAmbito: false };
 }
@@ -1059,7 +1117,7 @@ export async function getLotDetail(userAccountId: string, lotId: string) {
     transformations,
     quantityEvents,
     measurements,
-    samples,
+    todasLasMuestras,
     storageAssignments,
     tasks,
     perfilDeTueste,
@@ -1111,6 +1169,21 @@ export async function getLotDetail(userAccountId: string, lotId: string) {
     // whether to ask.
     prisma.apiaryHarvestEvent.findUnique({ where: { resultingLotId: lotId } }),
   ]);
+
+  // Las muestras se enseñan sólo a quien puede verlas: `sample:view` o `sample:manage` (Daniel, 2026-10-12;
+  // PENDING_IMPLEMENTATIONS/005). Quien sólo tiene `lot:view` —el Project Viewer— ve el lote SIN muestras, y
+  // con ellas desaparece lo que cuelga de esta lista: sus adjuntos, su vínculo sensorial y su auditoría.
+  // Una a una: cada muestra lleva su propio ámbito.
+  const samples: typeof todasLasMuestras = [];
+  for (const muestra of todasLasMuestras) {
+    if (await puedeVerMuestra(userAccountId, muestra)) samples.push(muestra);
+  }
+  // ¿Puede la ficha hablar de las muestras? Una lista vacía no lo dice: para el visor vacía es «no puedes
+  // verlas», no «no hay», y «Aún no se han tomado muestras» sería falso. Con muestras en el lote, puede si
+  // alguna le llega —la clasificación de una muestra no se copia del lote, y quien ve el lote puede no ver
+  // la muestra—; sin ninguna, si tiene el permiso sobre el lote. Así la presencia de la sección no le dice
+  // a quien no puede verlas qué lotes las tienen.
+  const puedeVerMuestras = todasLasMuestras.length > 0 ? samples.length > 0 : await puedeVerMuestra(userAccountId, lot);
 
   const fermentationRunIds = [...new Set(transformations.map((t) => t.fermentationRunId).filter((id): id is string => id != null))];
   const dryingRunIds = [...new Set(transformations.map((t) => t.dryingRunId).filter((id): id is string => id != null))];
@@ -1239,6 +1312,7 @@ export async function getLotDetail(userAccountId: string, lotId: string) {
     quantityEvents,
     measurements,
     samples,
+    puedeVerMuestras,
     fermentationRuns,
     dryingRuns,
     storageAssignments,
