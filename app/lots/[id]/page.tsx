@@ -157,6 +157,7 @@ export default async function LotDetailPage({
     quantityEvents,
     measurements,
     samples,
+    puedeVerMuestras,
     fermentationRuns,
     dryingRuns,
     storageAssignments,
@@ -1486,23 +1487,27 @@ export default async function LotDetailPage({
           )}
         </details>
       </section>
-      <section className="nn-section">
-        <h2>{t("samplesHeading")}</h2>
-        {samples.length === 0 ? (
-          <p className="nn-muted">{t("noSamples")}</p>
-        ) : (
-          <ul>
-            {samples.map((s) => (
-              <li key={s.id}>
-                {s.sampleCode} ({s.sampleType})
-                {puedeRegistrar ? (
-                  <PhotoUploadForm lotId={lot.id} parent={{ kind: "sample", sampleId: s.id }} observers={observers} selfPersonId={selfPersonId} />
-                ) : null}
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+      {/* Sin permiso de muestras la sección no se pinta, como `harvestSources` más arriba: la lista llega vacía y
+          «Aún no se han tomado muestras» le afirmaría a quien no puede verlas que no hay ninguna. */}
+      {puedeVerMuestras ? (
+        <section className="nn-section">
+          <h2>{t("samplesHeading")}</h2>
+          {samples.length === 0 ? (
+            <p className="nn-muted">{t("noSamples")}</p>
+          ) : (
+            <ul>
+              {samples.map((s) => (
+                <li key={s.id}>
+                  {s.sampleCode} ({s.sampleType})
+                  {puedeRegistrar ? (
+                    <PhotoUploadForm lotId={lot.id} parent={{ kind: "sample", sampleId: s.id }} observers={observers} selfPersonId={selfPersonId} />
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      ) : null}
       {samples.some((s) => sensoryLinkage[s.id]?.length) ? (
         <section className="nn-section">
           <details>

@@ -275,6 +275,17 @@ entero: 207 archivos, 2576 pruebas, salida 0.
   `sample:manage`, porque ningún perfil del catálogo tiene `lot:manage` sin él. Con el código anterior caían
   exactamente las cinco filas de rechazo y del visor. Flip: quitar cada guardia tumba sólo su fila, y un
   predicado que aceptara sólo `view` tumba las tres lecturas de los gestores.
+
+  **Dos cosas que esa primera versión dejó fuera, medidas el 2026-12-15 sobre el árbol unido con `main`.**
+  La ficha seguía diciéndole al visor «Aún no se han tomado muestras de este lote» ante una lista que el
+  filtro dejaba vacía aunque el lote las tuviera: `getLotDetail` devuelve ahora `puedeVerMuestras` y la
+  ficha y el informe no pintan la sección sin él (la misma convención que `harvestSources`). Y las
+  «muestras pendientes de cata» de `/lots` (`getActiveOperations`) leían las muestras sólo con la
+  visibilidad del lote, así que el visor veía sus códigos: ahora filtran por el permiso de muestras
+  **dentro de la consulta**, antes del tope de 50. Esa operación pasó de «acotado por construcción» a
+  «guardia transitivo» y entró en el dominio `lot` como excepción **sin confirmar por Daniel**
+  (`docs/arquitectura/permiso-por-dominio.json`): lo único que el analizador le resuelve es `sample`.
+  Lo guardan `permisoDeMuestras.test.ts` y `muestrasOcultasEnLaFicha.test.ts`.
 - **Los otros dominios.** Desde el 2026-10-11 están los cinco que la medición proponía: lote,
   ubicaciones, equipos, especímenes y muestras. No queda ninguno pendiente por volumen. Los permisos
   que no tienen dominio (`apiary`, `research`, `sensory`, `field_report`…) son trabajo nuevo, no

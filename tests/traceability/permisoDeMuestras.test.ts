@@ -18,11 +18,21 @@
  *
  * Los controles de las escrituras no esperan éxito, esperan OTRO error: con el permiso, el tueste
  * cae más adelante (la muestra no tiene masa en kg). Así se ve que el guardia no rechaza a todos.
+ *
+ * Las dos mitades que la primera versión dejó sin cerrar, halladas por una revisión que leyó el
+ * código y que aquí se midieron:
+ * - **La ficha decía «Aún no se han tomado muestras» a quien no puede verlas.** Filtrar la lista
+ *   la deja vacía, y la ficha leía la lista vacía como «no hay». `getLotDetail` devuelve ahora
+ *   `puedeVerMuestras`, y la ficha y el informe no pintan la sección cuando es falso.
+ * - **«Muestras pendientes de cata» seguía enseñando los códigos con sólo `lot:view`.**
+ *   `getActiveOperations` filtra ahora por el mismo permiso, y lo hace en la consulta, antes del
+ *   tope de 50: filtrar después dejaría a quien ve un proyecto como visor y otro como gestor sin
+ *   las del segundo, tapadas por las 50 más nuevas del primero.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { prisma } from "../../lib/db";
-import { getLotDetail, TraceabilityAccessError } from "../../lib/traceability/lots";
+import { getActiveOperations, getLotDetail, TraceabilityAccessError } from "../../lib/traceability/lots";
 import { correctMeasurement, inspeccionesParaMedicion, recordMeasurement } from "../../lib/traceability/measurements";
 import { listGreenSamplesForRoast, recordRoastSession } from "../../lib/traceability/roasting";
 import { assertDefinedWhere } from "../helpers/assertDefinedWhere";
@@ -43,6 +53,18 @@ let medicion: string;
 let medicionDelControl: string;
 let secado: string;
 let inspeccion: string;
+/** Un lote sin ninguna muestra: lo único que la ficha puede decirle de verdad a quien las ve es «no hay». */
+let loteSinMuestras: string;
+/** Un lote cuya única muestra es confidencial: la ven pocos, aunque el lote lo vea cualquiera de su proyecto. */
+let loteConMuestraConfidencial: string;
+let muestraConfidencial: string;
+/** Farm Operator con la autorización `clear_confidential` añadida a mano: el control de la clasificación. */
+let operarioConfidencial: string;
+/** Visor de un proyecto (V) y gestor de otro (M): el caso en que filtrar DESPUÉS del tope pierde muestras. */
+let mixto: string;
+let muestraDelGestor: string;
+const proyectosExtra: string[] = [];
+const MUESTRAS_DEL_VISOR = 51;
 
 async function cuenta(nombre: string, perfil: string, scopeId: string) {
   const persona = await prisma.person.create({
@@ -89,6 +111,43 @@ beforeAll(async () => {
     data: { transformationType: "stage_change", occurredAt: new Date("2026-09-02T09:00:00Z"), provenanceClass: "original_record", dryingRunId: secado, inputs: { create: [{ lotId: lote }] } },
   });
   inspeccion = (await prisma.samplingEvent.create({ data: { occurredAt: new Date("2026-09-03T09:00:00Z"), dryingRunId: secado } })).id;
+
+  loteSinMuestras = (await prisma.lot.create({ data: { lotCode: `${RUN_ID}-L0`, lotType: "green", organizationId, projectId } })).id;
+
+  // Su muestra es `confidential` y el lote `internal`: `samples.ts` copia el proyecto y la ubicación del lote
+  // a la muestra, pero NO su clasificación, así que las dos pueden divergir.
+  loteConMuestraConfidencial = (await prisma.lot.create({ data: { lotCode: `${RUN_ID}-LC`, lotType: "green", organizationId, projectId } })).id;
+  muestraConfidencial = (await prisma.sample.create({
+    data: { sampleCode: `${RUN_ID}-SC`, sampleType: "green", sourceLotId: loteConMuestraConfidencial, projectId, materialState: "GREEN", classification: "confidential" },
+  })).id;
+  const conAutorizacion = await cuenta("OperarioConfidencial", "Farm Operator", scope.id);
+  operarioConfidencial = conAutorizacion.id;
+  const confidencial = await prisma.permission.findFirstOrThrow({ where: { resourceType: "classification", action: "clear_confidential" } });
+  await prisma.assignmentPermissionOverride.create({
+    data: { assignmentId: conAutorizacion.asignacion, permissionId: confidencial.id, effect: "grant", reason: `${MARCA}: control de la clasificación` },
+  });
+
+  // El visor de V y gestor de M. Las 51 muestras de V son MÁS NUEVAS que la de M: con el tope de 50 de la
+  // lista, filtrar después de cortar deja a M sin ninguna.
+  const proyectoM = (await prisma.project.create({ data: { name: `${MARCA} proyecto M`, status: "approved", classification: "internal" } })).id;
+  const proyectoV = (await prisma.project.create({ data: { name: `${MARCA} proyecto V`, status: "approved", classification: "internal" } })).id;
+  proyectosExtra.push(proyectoM, proyectoV);
+  const ambitoM = await prisma.scope.create({ data: { scopeType: "project", scopeRefId: proyectoM } });
+  const ambitoV = await prisma.scope.create({ data: { scopeType: "project", scopeRefId: proyectoV } });
+  const visorDeV = await cuenta("Mixto", "Project Viewer", ambitoV.id);
+  mixto = visorDeV.id;
+  const rolGestor = await prisma.roleProfile.findUniqueOrThrow({ where: { name: "Farm Manager" } });
+  await prisma.assignment.create({ data: { userAccountId: mixto, roleProfileId: rolGestor.id, scopeId: ambitoM.id } });
+  const loteM = (await prisma.lot.create({ data: { lotCode: `${RUN_ID}-LM`, lotType: "green", organizationId, projectId: proyectoM } })).id;
+  const loteV = (await prisma.lot.create({ data: { lotCode: `${RUN_ID}-LV`, lotType: "green", organizationId, projectId: proyectoV } })).id;
+  muestraDelGestor = (await prisma.sample.create({
+    data: { sampleCode: `${RUN_ID}-SM`, sampleType: "green", sourceLotId: loteM, projectId: proyectoM, materialState: "GREEN" },
+  })).id;
+  await prisma.sample.createMany({
+    data: Array.from({ length: MUESTRAS_DEL_VISOR }, (_, i) => ({
+      sampleCode: `${RUN_ID}-SV${i}`, sampleType: "green", sourceLotId: loteV, projectId: proyectoV, materialState: "GREEN" as const,
+    })),
+  });
 }, 60000);
 
 /** Todo se descubre por la marca. La auditoría va antes que las cuentas: su actor es `SET NULL`. */
@@ -122,9 +181,9 @@ afterAll(async () => {
     await prisma.userAccount.deleteMany({ where: assertDefinedWhere({ id: { in: cuentas } }) });
   }
   await prisma.person.deleteMany({ where: assertDefinedWhere({ displayName: { startsWith: MARCA } }) });
-  if (projectId) {
-    await prisma.scope.deleteMany({ where: assertDefinedWhere({ scopeType: "project" as const, scopeRefId: projectId }) });
-    await prisma.project.deleteMany({ where: assertDefinedWhere({ id: projectId }) });
+  for (const id of [projectId, ...proyectosExtra].filter((p): p is string => Boolean(p))) {
+    await prisma.scope.deleteMany({ where: assertDefinedWhere({ scopeType: "project" as const, scopeRefId: id }) });
+    await prisma.project.deleteMany({ where: assertDefinedWhere({ id }) });
   }
   await deleteTestOrganizations(RUN_ID);
 }, 60000);
@@ -179,5 +238,73 @@ describe("escribir sobre una muestra exige sample:manage", () => {
   it("control: con sample:manage la corrección se guarda", async () => {
     const corregida = await correctMeasurement(gerente, { measurementId: medicionDelControl, ...correccion });
     expect(corregida.sampleId).toBe(muestra);
+  });
+});
+
+/**
+ * La ficha del lote filtra las muestras y, si sólo mirara la lista, un visor leería la lista vacía como
+ * «Aún no se han tomado muestras de este lote»: una afirmación sobre la finca que no puede sostener.
+ * `puedeVerMuestras` le dice a la página (y al informe) si puede hablar de ellas.
+ */
+describe("la ficha dice si quien mira puede hablar de las muestras del lote", () => {
+  const puede = async (quien: string, lot: string) => (await getLotDetail(quien, lot)).puedeVerMuestras;
+
+  it("con muestras en el lote: quien tiene sample:manage puede, y el visor y quien tiene el permiso quitado no", async () => {
+    expect(await puede(gerente, lote)).toBe(true);
+    expect(await puede(operario, lote)).toBe(true);
+    expect(await puede(visor, lote)).toBe(false);
+    expect(await puede(sinMuestras, lote)).toBe(false);
+  });
+
+  it("con el lote SIN muestras: al gestor se le puede decir «no hay», al visor no", async () => {
+    // Es el caso del hallazgo: el visor tampoco ve muestras donde no las hay, y para él la lista vacía no
+    // significa «no hay». Si la respuesta dependiera de si existen muestras, la presencia de la sección
+    // le diría al visor cuáles lotes las tienen.
+    expect((await getLotDetail(gerente, loteSinMuestras)).samples).toEqual([]);
+    expect(await puede(gerente, loteSinMuestras)).toBe(true);
+    expect((await getLotDetail(visor, loteSinMuestras)).samples).toEqual([]);
+    expect(await puede(visor, loteSinMuestras)).toBe(false);
+  });
+
+  it("si existen muestras y ninguna es visible por su clasificación, tampoco se dice «no hay»", async () => {
+    const sinClave = await getLotDetail(operario, loteConMuestraConfidencial);
+    expect(sinClave.samples).toEqual([]);
+    expect(sinClave.puedeVerMuestras).toBe(false);
+  });
+
+  it("control: con la autorización de clasificación añadida a mano la ve, y la sección se pinta", async () => {
+    const conClave = await getLotDetail(operarioConfidencial, loteConMuestraConfidencial);
+    expect(conClave.samples.map((s) => s.id)).toEqual([muestraConfidencial]);
+    expect(conClave.puedeVerMuestras).toBe(true);
+  });
+});
+
+/**
+ * «Muestras pendientes de cata» de `/lots`: leía las muestras con la visibilidad de `lot:view`, así que
+ * el visor veía los códigos de las muestras que la ficha ya le oculta.
+ */
+describe("las muestras pendientes de cata exigen sample:view o sample:manage", () => {
+  const pendientes = async (quien: string) => (await getActiveOperations(quien)).samplesAwaitingSensory.map((s) => s.id);
+
+  it("las ve quien tiene sample:manage", async () => {
+    expect(await pendientes(gerente)).toContain(muestra);
+    expect(await pendientes(operario)).toContain(muestra);
+  });
+
+  it("no las ve el visor, que sólo tiene lot:view, ni quien tiene sample:manage quitado", async () => {
+    expect(await pendientes(visor)).toEqual([]);
+    expect(await pendientes(sinMuestras)).not.toContain(muestra);
+  });
+
+  it("filtra por la clasificación de la MUESTRA: la confidencial no sale sin la autorización, y con ella sí", async () => {
+    expect(await pendientes(operario)).not.toContain(muestraConfidencial);
+    expect(await pendientes(operarioConfidencial)).toContain(muestraConfidencial);
+  });
+
+  it("el permiso se aplica ANTES del tope de 50: el visor de un proyecto y gestor de otro ve las del segundo", async () => {
+    // Las 51 muestras de V son más nuevas que la de M. Filtrar después de cortar en 50 dejaría la lista vacía.
+    const ids = await pendientes(mixto);
+    expect(ids).toContain(muestraDelGestor);
+    expect(ids).toEqual([muestraDelGestor]);
   });
 });
