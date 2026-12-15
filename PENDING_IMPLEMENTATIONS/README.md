@@ -10,7 +10,6 @@ idea se pierda cuando la respuesta es «ahora no».
 |---|------|---------------|
 | [002](002-reconciliacion-de-medios-r2.md) | Reconciliar `core.asset` con el bucket R2 | Todavía no hay fotos reales |
 | [005](005-enumerar-rutas-privilegiadas.md) | Probar la frontera de RBAC, no sólo el router | Nada — trabajo pendiente |
-| [006](006-sin-ci-en-este-repositorio.md) | CI: qué cubre hoy y qué no | Parcialmente hecho · lo que falta necesita base efímera |
 | [023](023-el-audit-no-lleva-el-sujeto-de-negocio.md) | Una fila de `core.audit_event` no dice de qué **lote** habla | Decisión de Daniel · ver la ficha |
 
 Hecho y retirado de esta lista: **004 · apuntar `nectarnomada.com` al sitio
@@ -20,6 +19,9 @@ CI**, resuelto el 2026-09-06 en el PR #177. Los dos están en
 ese puntero ya estaba muerto**: las entradas de §2 se archivan, y las de agosto
 llevan semanas fuera. Es la misma forma que `scripts/check-archivo-de-estado.mjs`
 vigila dentro del estado, y que no vigila aquí.
+Y **006 · qué cubre CI**, cerrada el 2026-10-12: la base efímera y la protección de `main` ya
+existían, y las tres pruebas que dependían de datos sin necesitarlos salieron a CI con sus fixtures.
+Fuera quedan, a propósito, las de datos reales y `open-decisions`.
 Y **012 · pruebas que ven toda la base y afirman sobre una lista con
 tope**, cerrado el 2026-09-18 en el PR #402 y en el del buscador de muestras de cata. Y **013 · las clases que `friendlyError` relanzaba**, hecho el 2026-09-21 en el PR #450.
 Y **003 · correo y acceso para más personas**, retirada el 2026-10-16: su fila decía «P-C · decisión
