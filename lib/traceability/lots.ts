@@ -865,7 +865,8 @@ export async function puedeVerMuestra(
  * clasificación, que es todo lo que mira el predicado de arriba—, así que se pregunta una vez por cada
  * ámbito que aparece y los permitidos vuelven a la consulta en el `where`. Filtrar la lista ya cortada
  * dejaría a quien ve un proyecto como visor y otro como gestor sin las del segundo, tapadas por las más
- * nuevas del primero (Daniel, 2026-10-12; `PENDING_IMPLEMENTATIONS/005`).
+ * nuevas del primero. La regla de permisos es de Daniel (2026-10-12; `PENDING_IMPLEMENTATIONS/005`); que
+ * entre en la consulta, antes del tope, es de este arreglo.
  */
 async function dondeVeLasMuestras(userAccountId: string, donde: Prisma.SampleWhereInput): Promise<Prisma.SampleWhereInput | null> {
   const ambitos = await prisma.sample.groupBy({ by: ["projectId", "locationId", "classification"], where: donde });
