@@ -95,6 +95,20 @@ afterAll(async () => {
   const userAccountIds = [authorizedUserAccountId, wrongProjectUserAccountId, unauthorizedUserAccountId];
   await prisma.assignment.deleteMany({ where: assertDefinedWhere({ userAccountId: { in: userAccountIds } }) });
   await prisma.scope.deleteMany({ where: assertDefinedWhere({ OR: [{ scopeRefId: projectAId }, { scopeRefId: projectBId }] }) });
+  // Lo que escribieron los servicios lo firmó la cuenta de la corrida. Sin esto,
+  // borrar la cuenta deja esas filas con el actor a NULL (`ON DELETE SET NULL`):
+  // medido el 2026-10-13, 8 por corrida. Las cuentas se DESCUBREN por el RUN_ID.
+  const personasDeLaCorrida = await prisma.person.findMany({
+    where: assertDefinedWhere({ displayName: { contains: RUN_ID } }),
+    select: { id: true },
+  });
+  const cuentasDeLaCorrida = await prisma.userAccount.findMany({
+    where: assertDefinedWhere({ personId: { in: personasDeLaCorrida.map((p) => p.id) } }),
+    select: { id: true },
+  });
+  await prisma.auditEvent.deleteMany({
+    where: assertDefinedWhere({ actorUserAccountId: { in: cuentasDeLaCorrida.map((c) => c.id) } }),
+  });
   await prisma.userAccount.deleteMany({ where: assertDefinedWhere({ id: { in: userAccountIds } }) });
   await prisma.person.deleteMany({ where: assertDefinedWhere({ displayName: { contains: RUN_ID } }) });
   await prisma.location.deleteMany({ where: assertDefinedWhere({ id: apiarySiteId }) });
@@ -116,6 +130,14 @@ describe("recordColonyEvent — feeding", () => {
     expect(event.provenanceClass).toBe("original_record");
     expect(event.feedingMaterial).toBe("sugar syrup 1:1");
     expect(event.treatmentBatchLabel).toBeNull();
+  });
+
+  it("la unidad llega en la forma de la lista: «KG» se guarda «kg», y lo que no está, tal cual (ADR-200 §5)", async () => {
+    const kg = await recordColonyEvent(authorizedUserAccountId, { colonyId, eventType: "feeding", feedingQuantity: 3, feedingUnit: "KG" });
+    expect(kg.feedingUnit).toBe("kg");
+    // Control: lo que no es de la lista no se convierte, y esto pasa con y sin el arreglo.
+    const libras = await recordColonyEvent(authorizedUserAccountId, { colonyId, eventType: "feeding", feedingQuantity: 3, feedingUnit: "libras" });
+    expect(libras.feedingUnit).toBe("libras");
   });
 });
 

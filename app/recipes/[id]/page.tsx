@@ -1,10 +1,11 @@
 import Link from "next/link";
-import { redirect } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { getTranslations } from "next-intl/server";
 import { mostrarFecha } from "../../../lib/time/mostrarInstante";
 import { getCurrentUser } from "../../../lib/auth/session";
 import { pasosDeLaVersion } from "../../../lib/recetas/pasos";
 import { puedeAutoriaDeReceta } from "../../../lib/recetas/autoria";
+import { TraceabilityAccessError } from "../../../lib/traceability/lots";
 import { getRecipeForEditor, listRecipeOrganizations, ProcessTargetError } from "../../../lib/traceability/processTargets";
 import { AccionesDelPaso } from "../../components/traceability/AccionesDelPaso";
 import { DerivarRecetaForm } from "../../components/traceability/DerivarRecetaForm";
@@ -15,6 +16,14 @@ import { RecipeMetadataForm } from "../../components/traceability/RecipeMetadata
 export const dynamic = "force-dynamic";
 
 type PasoDeLaPagina = Awaited<ReturnType<typeof pasosDeLaVersion>>[number];
+
+/**
+ * Cuántos pasos de la receta recién convertida tienen una lectura marcada sin dirección (`?sinDireccion=<n>`, AUD-1 hallazgo 5), o `null` si el parámetro no es un entero de
+ * uno a 999. El parámetro lo escribe cualquiera que arme la URL: se valida y NO se usa para nada más que para pintar el aviso —ni para leer nada, ni para decidir qué se puede hacer—.
+ */
+function pasosSinDireccion(crudo: string | undefined): number | null {
+  return crudo !== undefined && /^[1-9]\d{0,2}$/.test(crudo) ? Number(crudo) : null;
+}
 
 /**
  * Una receta como lista de pasos — diseño §6. Parte 2a, tarea 14 (2026-10-03; integrada el 2026-10-04).
@@ -38,7 +47,7 @@ export default async function RecipeDetailPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ ok?: string }>;
+  searchParams: Promise<{ ok?: string; sinDireccion?: string }>;
 }) {
   const user = await getCurrentUser();
   if (!user) redirect("/login");
@@ -46,8 +55,13 @@ export default async function RecipeDetailPage({
 
   // Un `const` y no un `let` + `try`: los cierres de más abajo (`renderPaso`, `metasDeVersion`) leen `recipe`, y un `let` sin tipo capturado por un cierre es un
   // error de tipos implícito (TS7034).
+  //
+  // «No existe», «sin permiso» e id mal formado dan 404, los tres: no se dice qué ids existen
+  // (Daniel, 2026-10-10; PENDING_IMPLEMENTATIONS/026). Antes volvía a la lista, y un
+  // `TraceabilityAccessError` —la receta Libre sin lote visible, o quien no opera ninguno de la
+  // organización— no lo atrapaba nadie: 500.
   const recipe = await getRecipeForEditor(user.userAccountId, id).catch((error: unknown) => {
-    if (error instanceof ProcessTargetError) redirect("/recipes");
+    if (error instanceof ProcessTargetError || error instanceof TraceabilityAccessError) notFound();
     throw error;
   });
 
@@ -57,6 +71,7 @@ export default async function RecipeDetailPage({
     puedeAutoriaDeReceta(user.userAccountId, recipe.organizationId),
   ]);
   const puedeAutorar = autoria && !recipe.esLibre;
+  const sinDireccion = pasosSinDireccion(query.sinDireccion);
   // F1-6: lo que quien mira puede ver. El borrador es de quien lo escribe: para los demás no se lee ni sus pasos.
   const versiones = puedeAutorar ? recipe.versions : recipe.versions.filter((v) => v.status !== "draft");
   const pasosPorVersion = new Map<string, PasoDeLaPagina[]>(
@@ -148,6 +163,7 @@ export default async function RecipeDetailPage({
       {query.ok === "borrador_creado" ? <p className="nn-ok" role="status">{t("recetaEditor_okBorradorCreado")}</p> : null}
       {query.ok === "receta_derivada" ? <p className="nn-ok" role="status">{t("recetaEditor_okRecetaDerivada")}</p> : null}
       {query.ok === "convertida" ? <p className="nn-ok" role="status">{t("recetaEditor_okConvertida")}</p> : null}
+      {query.ok === "convertida" && sinDireccion !== null ? <p className="nn-warn" role="status">{t("recetaEditor_okConvertidaSinDireccion", { count: sinDireccion })}</p> : null}
 
       {puedeAutorar ? (
         <section className="nn-section">

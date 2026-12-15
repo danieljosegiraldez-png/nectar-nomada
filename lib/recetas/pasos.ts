@@ -38,10 +38,12 @@ import type {
 } from "../../generated/prisma/client";
 import { recordAuditEvent } from "../audit";
 import { requireLotAccess, TraceabilityAccessError } from "../traceability/lots";
+import { AMBIENTES_DE_SECADO } from "../traceability/secadoForm";
 import { validateTargets } from "../traceability/processTargets";
 import { boundsFor } from "../traceability/units";
 import { exigeAutoriaDeReceta, puedeAutoriaDeReceta } from "./autoria";
 import { RecipeError } from "./errorDeReceta";
+import { MAX_PASOS_PLANEADOS } from "./parecido";
 import {
   EJES_POR_TIPO_DE_PASO,
   FASE_DEL_TIPO,
@@ -186,20 +188,31 @@ function idONulo(valor: string | null | undefined): string | null {
   return v ? v : null;
 }
 
+/**
+ * Un id de catálogo como lo devuelve la base: recortado y en MINÚSCULAS, o `null` si viene en blanco (AUD-1, hallazgo 3, 2026-11-12). La columna es `uuid` y Postgres
+ * pliega las mayúsculas al guardar y al comparar, pero el parecido de la Libre (`huellaDeLaSecuencia`) compara TEXTO con el de las recetas publicadas, que la base
+ * devuelve en minúsculas: los mismos pasos con los ids en mayúsculas no coincidían y la pregunta y la apertura se dejaban eludir. Se normaliza AQUÍ, en la vía única,
+ * y no en la huella: lo que se compara y lo que se escribe pasan por el mismo sitio. Sólo los ids de CATÁLOGO; el id de una lectura (`desdeLecturaId`) no lo es.
+ */
+function idDeCatalogo(valor: string | null | undefined): string | null {
+  const id = idONulo(valor);
+  return id === null ? null : id.toLowerCase();
+}
+
 function completar(paso: PasoEditable): PasoCompleto {
   return {
-    stepTypeValueId: paso.stepTypeValueId.trim(),
+    stepTypeValueId: paso.stepTypeValueId.trim().toLowerCase(),
     intencion: paso.intencion?.trim() || null,
     opcional: paso.opcional ?? false,
-    estadoFrutoValueId: idONulo(paso.estadoFrutoValueId),
+    estadoFrutoValueId: idDeCatalogo(paso.estadoFrutoValueId),
     mucilagoObjetivo: paso.mucilagoObjetivo ?? null,
-    oxigenoValueId: idONulo(paso.oxigenoValueId),
-    temperaturaValueId: idONulo(paso.temperaturaValueId),
+    oxigenoValueId: idDeCatalogo(paso.oxigenoValueId),
+    temperaturaValueId: idDeCatalogo(paso.temperaturaValueId),
     temperaturaMinC: paso.temperaturaMinC ?? null,
     temperaturaMaxC: paso.temperaturaMaxC ?? null,
-    fuenteMicrobianaValueId: idONulo(paso.fuenteMicrobianaValueId),
-    medioValueId: idONulo(paso.medioValueId),
-    fisicoValueId: idONulo(paso.fisicoValueId),
+    fuenteMicrobianaValueId: idDeCatalogo(paso.fuenteMicrobianaValueId),
+    medioValueId: idDeCatalogo(paso.medioValueId),
+    fisicoValueId: idDeCatalogo(paso.fisicoValueId),
     modoSecado: paso.modoSecado ?? null,
     horasMin: paso.horasMin ?? null,
     horasSugeridas: paso.horasSugeridas ?? null,
@@ -210,14 +223,14 @@ function completar(paso: PasoEditable): PasoCompleto {
     finPorTiempo: paso.finPorTiempo ?? false,
     reglaDeFin: paso.reglaDeFin ?? "first",
     adiciones: (paso.adiciones ?? []).map((a) => ({
-      categoriaValueId: a.categoriaValueId.trim(),
+      categoriaValueId: a.categoriaValueId.trim().toLowerCase(),
       cantidad: a.cantidad ?? null,
       unidad: a.unidad?.trim() || null,
       momento: a.momento,
     })),
     fines: (paso.fines ?? []).map((f) => ({ ...f, desdeLecturaId: idONulo(f.desdeLecturaId) })),
-    // Un conjunto: la misma capacidad dos veces sería la misma fila (`@@id([stepId, capacidadValueId])`).
-    capacidadesRequeridas: [...new Set((paso.capacidadesRequeridas ?? []).map((c) => c.trim()).filter((c) => c !== ""))],
+    // Un conjunto: la misma capacidad dos veces sería la misma fila (`@@id([stepId, capacidadValueId])`), también con otra caja: se baja ANTES de contar.
+    capacidadesRequeridas: [...new Set((paso.capacidadesRequeridas ?? []).map((c) => c.trim().toLowerCase()).filter((c) => c !== ""))],
     metas: paso.metas ?? [],
   };
 }
@@ -233,6 +246,9 @@ function validarPaso(tipo: TipoDePaso, paso: PasoCompleto): void {
     if (paso[campo] != null && !ejes.includes(eje)) throw new RecipeError("eje_no_aplica");
   }
   if (paso.adiciones.length > 0 && !ejes.includes("adiciones")) throw new RecipeError("eje_no_aplica");
+  // AUD-1, hallazgo 6: el modo de secado es un enum de la base (`DryingEnvironment`). `libreDelFormulario` lo castea sin validar y decía «lo rechaza el servicio», pero el servicio no
+  // lo miraba: un valor forjado llegaba a Prisma dentro de la transacción de abrir y salía como un 500. El mismo código que el lector del editor (`elegirONulo`).
+  if (paso.modoSecado != null && !(AMBIENTES_DE_SECADO as readonly string[]).includes(paso.modoSecado)) throw new RecipeError("valor_de_otro_catalogo");
 
   // I9: **`NaN` compara falso con todo**, así que `t < min || t > max` lo deja pasar: la temperatura es donde se colaba, y una
   // cantidad infinita pasa `cantidad > 0` y revienta después, en la base (`numeric(12,4)`). Las horas y las humedades ya fallaban
@@ -299,8 +315,8 @@ function validarPaso(tipo: TipoDePaso, paso: PasoCompleto): void {
     if (!Number.isFinite(f.valor) || f.valor < limites.min || f.valor > limites.max) throw new RecipeError("fin_invalido");
   }
 
-  // I9 (diseño §4.5): una recepción lleva una sola meta, la del Brix al recibir (`brix`, `initial`); con otra variable u otro momento se rechaza. Qué se hace con ella
-  // —compararla con las recepciones del lote— es del PR-B: aquí sólo se fija qué cabe en el paso.
+  // I9 (diseño §4.5): una recepción lleva una sola meta, la del Brix al recibir (`brix`, `initial`); con otra variable u otro momento se rechaza. Es lo único que lee
+  // `avisosDeRecepcion` (`lib/recetas/recepcion.ts`, tarea 12) para comparar con las recepciones del lote: aquí se fija qué cabe en el paso, allí qué se compara.
   if (tipo === "reception" && paso.metas.some((m) => !(m.variable === "brix" && m.moment === "initial"))) {
     throw new RecipeError("meta_de_recepcion_no_se_vigila");
   }
@@ -487,8 +503,13 @@ async function exigeLecturaDeLosPasos(userAccountId: string, organizationId: str
  *   copió la versión a dos lotes, quien ve uno no la lee.
  * - **Una Libre que ningún proceso usa no se abre a nadie**, tampoco al administrador: no hay lote por el que autorizar. No debería existir
  *   —la Libre nace con el proceso que la abre— y, ante la duda, se cierra.
+ *
+ * **Se exporta para quien COPIA una Libre** (AUD-1, hallazgo 1, 2026-11-12): `convertirLibre` y `puedeConvertirLibre` (`./convertir`) crean una receta
+ * de la organización con los pasos y las intenciones de la Libre, así que piden esta misma lectura antes de copiar —lo que entrega la copia es lo que
+ * esta función protege—. Sin ella, quien ve el lote de SU proceso y no el de otro que usa la misma versión (una división) se llevaba una copia
+ * que la Libre original no le deja leer.
  */
-async function exigeVerLosLotesDeLaLibre(userAccountId: string, recipeVersionId: string): Promise<void> {
+export async function exigeVerLosLotesDeLaLibre(userAccountId: string, recipeVersionId: string): Promise<void> {
   const usos = await prisma.lotProcess.findMany({
     where: { processRecipeVersionId: recipeVersionId },
     select: { lot: { select: { id: true, projectId: true, locationId: true, classification: true } } },
@@ -874,6 +895,37 @@ export async function moverPaso(userAccountId: string, input: { stepId: string; 
 }
 
 /**
+ * Diseño §3.1: las fases de una versión con pasos se DERIVAN —una por fase, del PRIMER paso de esa fase en `seq`, según
+ * `FASE_DEL_TIPO`— y reemplazan a las que hubiera: quedan como compatibilidad para los lectores que leen fases y no pasos. Recibe los
+ * pasos ya leídos, en `seq`; sin pasos no toca nada.
+ *
+ * La llaman `publicarVersion` (al publicar un borrador) y `escribirPasosPlaneados` (tarea 10: una Libre nace publicada). Sacada
+ * de `publicarVersion` sin cambiar lo que hace; la prueba de §3.1 de `tests/recetas/pasos.test.ts` la vigila.
+ */
+async function derivarFases(tx: Tx, recipeVersionId: string, pasos: readonly PasoConDetalle[]) {
+  if (pasos.length === 0) return;
+  const primeroDeCadaFase = new Map<ProcessPhase, PasoConDetalle>();
+  for (const p of pasos) {
+    const fase = FASE_DEL_TIPO[p.tipo];
+    if (fase && !primeroDeCadaFase.has(fase)) primeroDeCadaFase.set(fase, p);
+  }
+  await tx.processRecipePhase.deleteMany({ where: { recipeVersionId } });
+  for (const [phase, p] of primeroDeCadaFase) {
+    // `validarPaso` sólo deja volteo y banda de humedad en un paso de secado: en la fase de fermentación salen nulos.
+    await tx.processRecipePhase.create({
+      data: {
+        recipeVersionId,
+        phase,
+        expectedHours: p.horasSugeridas,
+        turnEveryHours: p.volteoCadaHoras,
+        targetMoistureMinPct: p.humedadMinPct,
+        targetMoistureMaxPct: p.humedadMaxPct,
+      },
+    });
+  }
+}
+
+/**
  * Publica un borrador: pasa a `approved`, y desde ahí no se edita (diseño §3.3).
  *
  * **Sin pasos no se publica** (I9, `version_sin_pasos`): desde la 2a toda versión nueva se publica con pasos, porque son lo que
@@ -895,25 +947,7 @@ export async function publicarVersion(userAccountId: string, recipeVersionId: st
 
     const pasos = await leerPasos(tx, recipeVersionId);
     if (pasos.length === 0) throw new RecipeError("version_sin_pasos");
-    const primeroDeCadaFase = new Map<ProcessPhase, PasoConDetalle>();
-    for (const p of pasos) {
-      const fase = FASE_DEL_TIPO[p.tipo];
-      if (fase && !primeroDeCadaFase.has(fase)) primeroDeCadaFase.set(fase, p);
-    }
-    await tx.processRecipePhase.deleteMany({ where: { recipeVersionId } });
-    for (const [phase, p] of primeroDeCadaFase) {
-      // `validarPaso` sólo deja volteo y banda de humedad en un paso de secado: en la fase de fermentación salen nulos.
-      await tx.processRecipePhase.create({
-        data: {
-          recipeVersionId,
-          phase,
-          expectedHours: p.horasSugeridas,
-          turnEveryHours: p.volteoCadaHoras,
-          targetMoistureMinPct: p.humedadMinPct,
-          targetMoistureMaxPct: p.humedadMaxPct,
-        },
-      });
-    }
+    await derivarFases(tx, recipeVersionId, pasos);
 
     const despues = await tx.processRecipeVersion.update({
       where: { id: recipeVersionId },
@@ -949,4 +983,87 @@ export async function pasosDeLaVersion(userAccountId: string, recipeVersionId: s
   }
   await exigeLecturaDeLosPasos(userAccountId, version.recipe.organizationId);
   return leerPasos(prisma, recipeVersionId);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// Los pasos de una receta Libre (Parte 2a, tarea 10, diseño §5.2)
+// ---------------------------------------------------------------------------------------------------------------------------
+
+/** Un paso planeado de una Libre, ya validado: su tipo resuelto y todos sus datos dichos. Lo produce `validarPasosPlaneados`. */
+export interface PasoPlaneado {
+  tipo: TipoDePaso;
+  paso: PasoCompleto;
+}
+
+/**
+ * Los pasos de una Libre tal como la creación los compara y los escribe: el tope de pasos y `completar` (un id vacío o con espacios
+ * es «ninguno», un id con espacios alrededor se recorta). **UNA sola vía** (ronda de arreglo del 2026-10-14, hallazgo 1): la leen
+ * `validarPasosPlaneados`, que es lo que la creación escribe, y la pregunta del parecido (`parecidoDeLaLibre`), que compara lo mismo
+ * que la creación comparará. Antes la pregunta comparaba los pasos CRUDOS: con ids en blanco —lo que manda un `select` vacío— decía
+ * «no hay parecido» mientras la apertura rechazaba con `libre_parecida`, y no aplicaba el tope. **Los ids de catálogo salen en minúsculas**
+ * (`idDeCatalogo`, AUD-1 hallazgo 3): la misma receta con los ids en mayúsculas es la misma receta. Es puro: no toca la base ni autoriza.
+ */
+export function normalizarPasosPlaneados(pasos: readonly PasoEditable[]): PasoCompleto[] {
+  if (pasos.length > MAX_PASOS_PLANEADOS) throw new RecipeError("libre_demasiados_pasos");
+  return pasos.map(completar);
+}
+
+/**
+ * Valida los pasos que una Libre planea, ANTES de abrir la transacción (como cada operación de arriba): el tipo de cada uno, los
+ * ejes que le tocan, los números posibles y los valores de SU catálogo. Devuelve los pasos completos, en el orden dado.
+ *
+ * **No autoriza, a propósito** (§5.2 y V13: abrir, también con Libre, es `lot:manage`, y la autoría de recetas es del Coffee
+ * Process Manager, V16): lo llama `abrirProceso` después de gestionar el lote. Es lo único de este archivo que no pasa por la
+ * regla de autoría, y por eso no se exporta ningún camino que escriba con ella: sólo `escribirPasosPlaneados`, que además
+ * comprueba a qué versión escribe y tiene un solo llamador.
+ *
+ * **Dos cosas que una Libre no acepta y una receta publicada sí** (revisión del 2026-10-05, R6). Más de `MAX_PASOS_PLANEADOS` pasos
+ * —el mismo número que lee la pantalla—, y un fin con `desdeLecturaId`: una Libre se define ANTES de ejecutarse (§5.2), así que ninguna
+ * lectura de cierre existe todavía de la que un fin pueda salir (el §5.3 las marca al ejecutar, y la conversión de la tarea 11 es la
+ * que propone fines desde ellas). La segunda comprobación **no pregunta a la base si la lectura está marcada**: rechaza todo
+ * `desdeLecturaId`, así que una lectura marcada de verdad, una de otra organización y un id cualquiera se rechazan por la misma razón y por
+ * el mismo camino, antes de cualquier consulta. Va después de `completar`, que es lo que ya trata un id en blanco como «ninguno».
+ */
+export async function validarPasosPlaneados(pasos: readonly PasoEditable[]): Promise<PasoPlaneado[]> {
+  const planeados: PasoPlaneado[] = [];
+  for (const paso of normalizarPasosPlaneados(pasos)) {
+    if (paso.fines.some((f) => f.desdeLecturaId != null)) throw new RecipeError("libre_con_lectura_de_cierre");
+    const tipo = await tipoDelPaso(paso.stepTypeValueId);
+    validarPaso(tipo, paso);
+    await exigeValoresDelPaso(tipo, paso);
+    planeados.push({ tipo, paso });
+  }
+  return planeados;
+}
+
+/**
+ * Escribe los pasos planeados de una Libre en su versión RECIÉN creada, DENTRO de la transacción de quien llama, con sus hijas, y
+ * deriva sus fases como al publicar. La versión no tiene pasos todavía: `seq` es el lugar en la lista, de 1 a n, sin apartar nada.
+ * Devuelve los pasos tal como los lee la pantalla, para el «después» de la auditoría de quien llama. No audita ni autoriza.
+ *
+ * **Lo que dice que es, lo comprueba** (R14, revisión del 2026-10-05). No autoriza —una Libre no pide la autoría de recetas—, y
+ * exportada sin comprobar nada habría escrito pasos en una versión `approved` de antes de la 2a, o en el borrador de otra
+ * organización, saltándose la regla de autoría (V16). Lee la versión DENTRO de la transacción y exige que su receta sea Libre y que no
+ * tenga pasos; si no, un `Error` común: una invariante rota de quien llama, no algo que una persona pueda provocar (`abrirProceso` crea la
+ * receta unas líneas antes), y por eso sin código ni texto. Sus llamadores los fija
+ * `tests/arquitectura/pasos-planeados-un-solo-camino.test.ts`: sólo `lib/recetas/libre.ts`.
+ */
+export async function escribirPasosPlaneados(tx: Tx, recipeVersionId: string, planeados: readonly PasoPlaneado[]) {
+  const version = await tx.processRecipeVersion.findUnique({
+    where: { id: recipeVersionId },
+    select: { recipe: { select: { esLibre: true } }, _count: { select: { steps: true } } },
+  });
+  if (!version) throw new Error("escribirPasosPlaneados: esa versión no existe");
+  if (!version.recipe.esLibre) throw new Error("escribirPasosPlaneados: sólo escribe los pasos de una receta Libre");
+  if (version._count.steps > 0) throw new Error("escribirPasosPlaneados: esa versión ya tiene pasos");
+  for (const [i, { tipo, paso }] of planeados.entries()) {
+    const creado = await tx.processRecipeStep.create({
+      data: { recipeVersionId, seq: i + 1, ...columnas(paso) },
+      select: { id: true },
+    });
+    await escribirHijos(tx, recipeVersionId, creado.id, tipo, paso);
+  }
+  const pasos = await leerPasos(tx, recipeVersionId);
+  await derivarFases(tx, recipeVersionId, pasos);
+  return pasos;
 }

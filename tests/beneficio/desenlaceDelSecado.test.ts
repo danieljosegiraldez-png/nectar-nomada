@@ -115,7 +115,8 @@ describe("bajar la última bandeja cierra el secado", () => {
   });
 
   it("sin desenlace devuelve su error y no baja la bandeja", async () => {
-    await expect(bajarBandejaAction({}, bajada({ ultima: true }))).resolves.toEqual({ error: "desenlace_requerido" });
+    // El CÓDIGO (`toMatchObject`): desde la Tanda 3 el rechazo trae también lo enviado, y eso lo mide `secadoConservaLoEscrito.test.ts`.
+    await expect(bajarBandejaAction({}, bajada({ ultima: true }))).resolves.toMatchObject({ error: "desenlace_requerido" });
     expect(deps.bajarBandeja).not.toHaveBeenCalled();
   });
 
