@@ -411,6 +411,50 @@ it("el objetivo del secado se alcanza por humedad, y una aw medida y alta lo imp
   expect(awAlta.secado?.status).not.toBe("TARGET_REACHED");
 });
 
+/**
+ * **La marca «sin aw» se decide con la MISMA lectura que decide el estado: la última.**
+ * `evaluarSecado` toma la aw sólo de la última lectura; el aviso salía de `lecturas.some(...)`, o
+ * sea de CUALQUIER lectura. Con una inspección anterior que sí midió la aw y una última que sólo
+ * midió humedad, el café llegaba al objetivo por humedad (ADR-181 #18) **sin** declarar que su
+ * última lectura no miró la aw: el veredicto y su aviso hablaban de lecturas distintas.
+ */
+it("la marca «sin aw» sale según la ÚLTIMA lectura, aunque una anterior sí midiera la aw", () => {
+  const anterior = {
+    ...HUMEDAD_EN_OBJETIVO, value: 11.4,
+    occurredAt: new Date("2026-03-18T09:00:00Z"), samplingEventId: "ev-anterior",
+  } as const;
+  const awAnterior = {
+    variable: "water_activity", value: 0.68, occurredAt: new Date("2026-03-18T09:05:00Z"),
+    provenanceClass: "direct_observation", fueCorregida: false,
+    materialState: "PARCHMENT", samplingEventId: "ev-anterior",
+  } as const;
+  // El orden del arreglo NO es el del tiempo, a propósito: «la última» es por fecha, no por posición.
+  const soloHumedadAlFinal = fase(veredictoDelLote({
+    ...COMUN, mediciones: [HUMEDAD_EN_OBJETIVO, anterior, awAnterior],
+  }));
+  // Control de que la medición anterior SÍ llegó al motor: con una sola lectura la aw sería nula
+  // por ausencia, y este caso no distinguiría «la última no la midió» de «nadie la midió».
+  expect(
+    fase(veredictoDelLote({ ...COMUN, mediciones: [anterior, awAnterior] })).secado?.waterActivity,
+    "la aw de la inspección anterior tiene que llegar al motor",
+  ).toBe(0.68);
+  expect(soloHumedadAlFinal.secado?.waterActivity, "la última lectura no trae aw").toBeNull();
+  expect(soloHumedadAlFinal.secado?.status).toBe("TARGET_REACHED");
+  expect(
+    soloHumedadAlFinal.limitaciones,
+    "llegó al objetivo sin mirar la aw de su última lectura: tiene que decirlo",
+  ).toContain("SIN_ACTIVIDAD_DE_AGUA");
+
+  // Contra-caso: si la que trae aw es la ÚLTIMA y la anterior no, no se avisa (no es «sin aw»).
+  const awAlFinal = { ...awAnterior, value: 0.55, occurredAt: new Date("2026-03-19T09:05:00Z"), samplingEventId: "ev-aw" };
+  const conAwAlFinal = fase(veredictoDelLote({
+    ...COMUN, mediciones: [{ ...anterior, value: 12.5 }, HUMEDAD_EN_OBJETIVO, awAlFinal],
+  }));
+  expect(conAwAlFinal.secado?.waterActivity).toBe(0.55);
+  expect(conAwAlFinal.secado?.status).toBe("TARGET_REACHED");
+  expect(conAwAlFinal.limitaciones).not.toContain("SIN_ACTIVIDAD_DE_AGUA");
+});
+
 
 it("un lote SIN el dato nuevo sigue declarando sus limitaciones, no se calla", () => {
   const viejo = fase(veredictoDelLote({
