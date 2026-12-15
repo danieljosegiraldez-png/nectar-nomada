@@ -146,6 +146,15 @@ afterAll(async () => {
   }
   await prisma.assignment.deleteMany({ where: assertDefinedWhere({ userAccountId: { in: ids } }) });
   await prisma.scope.deleteMany({ where: assertDefinedWhere({ id: scopeId }) });
+  // Lo que escribieron los servicios lo firmó la cuenta de la corrida. Sin esto,
+  // borrar la cuenta deja esas filas con el actor a NULL (`ON DELETE SET NULL`):
+  // medido el 2026-10-13, 4 por corrida. Las cuentas se DESCUBREN por el RUN
+  // (las personas llevan el RUN en el nombre), no se heredan del `beforeAll`.
+  const personas = await prisma.person.findMany({ where: { displayName: { contains: RUN } }, select: { id: true } });
+  const cuentas = await prisma.userAccount.findMany({
+    where: { personId: { in: personas.map((p) => p.id) } }, select: { id: true },
+  });
+  await prisma.auditEvent.deleteMany({ where: assertDefinedWhere({ actorUserAccountId: { in: cuentas.map((c) => c.id) } }) });
   await prisma.userAccount.deleteMany({ where: assertDefinedWhere({ id: { in: ids } }) });
   await prisma.person.deleteMany({ where: assertDefinedWhere({ displayName: { contains: RUN } }) });
   await prisma.location.deleteMany({ where: assertDefinedWhere({ id: plotId }) });
@@ -295,7 +304,9 @@ describe("crear una sesión de cata", () => {
    *   ejerce la comprobación:** «y la cata rechaza esa muestra aunque llegue en
    *   el formulario» cae con `sample_not_accessible`, y su control positivo es
    *   «nunca devuelve una muestra que la cuenta no ve», donde la misma
-   *   `puedeVerMuestra` sí le da la de su parcela.
+   *   `puedeVerMuestra` sí le da la de su parcela. Y la misma combinación monta
+   *   una cata entera: es la cuenta `acotado` de este archivo, que en «y aun así
+   *   la cata la acepta» pasa esa comprobación con una muestra de su parcela.
    *
    * **Corregido el 2026-10-10.** Este bloque decía desde el 2026-09-06 que sólo un
    * Platform Admin podía montar una cata y que esta comprobación no se podía
@@ -560,6 +571,9 @@ describe("buscarMuestrasParaCata", () => {
     await prisma.lot.deleteMany({ where: assertDefinedWhere({ id: loteId }) });
     await prisma.location.deleteMany({ where: assertDefinedWhere({ id: otroPlot }) });
     await prisma.assignment.deleteMany({ where: assertDefinedWhere({ userAccountId: juez }) });
+    // Este describe borra su cuenta ANTES que el `afterAll` de arriba, que ya no la
+    // encontraría por el RUN: lo que `juez` firmó se va con ella, o queda a NULL.
+    await prisma.auditEvent.deleteMany({ where: assertDefinedWhere({ actorUserAccountId: juez }) });
     await prisma.userAccount.deleteMany({ where: assertDefinedWhere({ id: juez }) });
   });
 

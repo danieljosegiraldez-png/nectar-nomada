@@ -5,7 +5,8 @@ import { useTranslations } from "next-intl";
 import { CampoNumerico } from "../CampoNumerico";
 import { actualizarPasoAction, agregarPasoAction, type TraceabilityActionState } from "../../actions/traceability";
 import type { CatalogosDelEditor, ValorDeCatalogo } from "../../../lib/recetas/catalogosDelEditor";
-import { MAX_FILAS, type PasoInicial } from "../../../lib/recetas/formularioDePaso";
+import { MAX_FILAS, pasoDeLoEnviado, type PasoInicial } from "../../../lib/recetas/formularioDePaso";
+import { useVueltaDeLaAccion } from "../useVueltaDeLaAccion";
 import type { ReferenciaDelPaquete } from "../../../lib/recetas/referencias";
 import {
   EJES_POR_TIPO_DE_PASO,
@@ -95,7 +96,7 @@ function CuerpoDelFormulario({
   recipeVersionId,
   despuesDeSeq,
   stepId,
-  inicial,
+  inicial: guardado,
   tipos,
   catalogos,
   modosDeSecado,
@@ -125,6 +126,13 @@ function CuerpoDelFormulario({
 }) {
   const t = useTranslations("Traceability");
   const [state, formAction, pending] = useActionState(modo === "agregar" ? agregarPasoAction : actualizarPasoAction, initialState);
+  // Tras un RECHAZO se pinta lo que el operario mandó, no lo guardado (ni el blanco de un paso nuevo): como `AbrirProcesoForm`, el piloto de
+  // `lib/formularios/loEnviado.ts`. `pasoDeLoEnviado` dice qué sale de lo enviado y qué se queda de lo guardado. El `<form>` se remonta con cada respuesta
+  // (`useVueltaDeLaAccion`): sin eso React lo reinicia al terminar, y el tipo y las filas, que son desplegables controlados, quedaban en su primera opción.
+  // El tipo y las filas son estado de React FUERA del `<form>`: tras un rechazo en vivo ya tienen lo que el operario tenía, y nacen de lo enviado para
+  // que un primer render con un rechazo (sin JavaScript, o en una prueba) también lo traiga. Un éxito redirige como antes.
+  const vuelta = useVueltaDeLaAccion(state);
+  const inicial = state.enviado ? pasoDeLoEnviado(guardado, state.enviado, state.enviadoRepetido) : guardado;
 
   const [tipoId, setTipoId] = useState(inicial.stepTypeValueId);
   const [adiciones, setAdiciones] = useState<FilaDeAdicion[]>(inicial.adiciones.map((a, i) => ({ ...a, key: i + 1 })));
@@ -224,7 +232,7 @@ function CuerpoDelFormulario({
   const titulo = { marginTop: "1.5rem", marginBottom: "0.25rem" } as const;
 
   return (
-    <form className="nn-form" action={formAction} style={{ maxWidth: 760 }}>
+    <form key={vuelta} className="nn-form" action={formAction} style={{ maxWidth: 760 }}>
       <input type="hidden" name="recipeId" value={recipeId} />
       <input type="hidden" name="recipeVersionId" value={recipeVersionId} />
       {modo === "agregar" ? <input type="hidden" name="despuesDeSeq" value={despuesDeSeq ?? ""} /> : null}

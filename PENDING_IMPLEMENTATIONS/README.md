@@ -9,7 +9,6 @@ idea se pierda cuando la respuesta es «ahora no».
 | # | Idea | Bloqueada por |
 |---|------|---------------|
 | [002](002-reconciliacion-de-medios-r2.md) | Reconciliar `core.asset` con el bucket R2 | Todavía no hay fotos reales |
-| [003](003-correos-de-las-personas.md) | Correo y acceso para más personas | P-C · decisión del dueño |
 | [005](005-enumerar-rutas-privilegiadas.md) | Probar la frontera de RBAC, no sólo el router | Nada — trabajo pendiente |
 | [006](006-sin-ci-en-este-repositorio.md) | CI: qué cubre hoy y qué no | Parcialmente hecho · lo que falta necesita base efímera |
 | [023](023-el-audit-no-lleva-el-sujeto-de-negocio.md) | Una fila de `core.audit_event` no dice de qué **lote** habla | Decisión de Daniel · ver la ficha |
@@ -23,8 +22,16 @@ llevan semanas fuera. Es la misma forma que `scripts/check-archivo-de-estado.mjs
 vigila dentro del estado, y que no vigila aquí.
 Y **012 · pruebas que ven toda la base y afirman sobre una lista con
 tope**, cerrado el 2026-09-18 en el PR #402 y en el del buscador de muestras de cata. Y **013 · las clases que `friendlyError` relanzaba**, hecho el 2026-09-21 en el PR #450.
+Y **003 · correo y acceso para más personas**, retirada el 2026-10-16: su fila decía «P-C · decisión
+del dueño» y P-C se cerró el 2026-09-04 con el ADR-107; el 2026-09-06 se actualizaron sus cifras y
+no su cabecera. Lo que queda es un dato que falta, no un trabajo: los Huerbsch no han dado sus correos.
 Y **020 · corregir una lectura de ambiente no tiene pantalla**, hecho el 2026-10-01 en el PR #583,
 el mismo día en que se encontró recorriendo la pantalla en un navegador.
+Y **014 · las listas de lotes no miraban la clasificación**, hecha el 2026-10-14 de raíz, por
+decisión de Daniel: las listas filtran ya con la regla de `can()`, y en el mismo cambio cuentan los
+permisos quitados y añadidos a una persona, que se saltaban. Y **022 · una limpieza que se ponía roja
+por basura ajena**, hecha el 2026-10-06 en el PR #664; su cabecera siguió diciendo «abierto» hasta el
+2026-10-14. Ninguna de las dos estuvo nunca en la tabla.
 Sus fichas siguen en la carpeta con el estado escrito arriba del todo.
 Y **026 · páginas que daban 500 con un id mal formado en la URL**, cerrada el 2026-10-10 en el PR #696: medidas
 las 52 páginas con segmento dinámico, ninguna da 500 con un id basura ni con uno que no existe.

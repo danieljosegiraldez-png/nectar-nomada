@@ -113,6 +113,20 @@ describe("ADR-136 — el manejo en lote", () => {
     await prisma.location.deleteMany({ where: assertDefinedWhere({ id: { in: [locationId, otroLocationId] } }) });
     await prisma.assignment.deleteMany({ where: assertDefinedWhere({ userAccountId }) });
     await prisma.scope.deleteMany({ where: assertDefinedWhere({ scopeRefId: projectId }) });
+    // Lo que escribieron los servicios lo firmó la cuenta de la corrida. Sin esto,
+    // borrar la cuenta deja esas filas con el actor a NULL (`ON DELETE SET NULL`):
+    // medido el 2026-10-13, 19 por corrida. Las cuentas se DESCUBREN por el RUN_ID.
+    const personasDeLaCorrida = await prisma.person.findMany({
+      where: assertDefinedWhere({ displayName: { contains: RUN_ID } }),
+      select: { id: true },
+    });
+    const cuentasDeLaCorrida = await prisma.userAccount.findMany({
+      where: assertDefinedWhere({ personId: { in: personasDeLaCorrida.map((p) => p.id) } }),
+      select: { id: true },
+    });
+    await prisma.auditEvent.deleteMany({
+      where: assertDefinedWhere({ actorUserAccountId: { in: cuentasDeLaCorrida.map((c) => c.id) } }),
+    });
     await prisma.userAccount.deleteMany({ where: assertDefinedWhere({ id: userAccountId }) });
     await prisma.person.deleteMany({ where: assertDefinedWhere({ id: personId }) });
     await prisma.project.deleteMany({ where: assertDefinedWhere({ id: projectId }) });
@@ -141,6 +155,53 @@ describe("ADR-136 — el manejo en lote", () => {
     expect([...new Set(filas.map((f) => f.occurredAt.toISOString()))]).toHaveLength(1);
     // Una fila por colonia, no una fila por lote.
     expect([...new Set(filas.map((f) => f.colonyId))].sort()).toEqual([...vivas].sort());
+  });
+
+  it("la unidad del lote llega en la forma de la lista, la misma en cada colonia (ADR-200 §5)", async () => {
+    // El lote pasa por la misma regla que la colonia sola (`normalizarEventoDeColonia`): «LB» es «lb».
+    const r = await registrarEventoEnLote(userAccountId, {
+      colonyIds: vivas,
+      eventType: "feeding",
+      occurredAt: AHORA,
+      feedingQuantity: 3,
+      feedingUnit: "LB",
+      loteDeClienteId: `${RUN_ID}-unidad`,
+    });
+    const filas = await prisma.colonyEvent.findMany({ where: { id: { in: r.colonyEventIds } } });
+    expect(filas).toHaveLength(3);
+    expect([...new Set(filas.map((f) => f.feedingUnit))]).toEqual(["lb"]);
+  });
+
+  it("la cantidad y la dosis se copian ENTERAS a cada colonia, no se reparten", async () => {
+    // Es lo que obliga al formulario del lote a decir «por colonia» (ADR-200, Consecuencias): diez
+    // litros tecleados para tres colonias se guardan como diez en CADA una, treinta en total.
+    const comida = await registrarEventoEnLote(userAccountId, {
+      colonyIds: vivas,
+      eventType: "feeding",
+      occurredAt: AHORA,
+      feedingQuantity: 10,
+      feedingUnit: "L",
+      loteDeClienteId: `${RUN_ID}-cantidad`,
+    });
+    const tratamiento = await registrarEventoEnLote(userAccountId, {
+      colonyIds: vivas,
+      eventType: "treatment",
+      occurredAt: AHORA,
+      treatmentProduct: "Apivar",
+      treatmentBatchLabel: `L-${RUN_ID.slice(-4)}-d`,
+      treatmentWithdrawalDays: 14,
+      treatmentTarget: "varroa",
+      treatmentDose: 2,
+      treatmentDoseUnit: "tiras",
+      loteDeClienteId: `${RUN_ID}-dosis`,
+    });
+    const deComida = await prisma.colonyEvent.findMany({ where: { id: { in: comida.colonyEventIds } } });
+    const deTratamiento = await prisma.colonyEvent.findMany({ where: { id: { in: tratamiento.colonyEventIds } } });
+    // Control: son tantas filas como colonias, así que una cifra repartida se vería.
+    expect(deComida).toHaveLength(vivas.length);
+    expect(deTratamiento).toHaveLength(vivas.length);
+    expect(deComida.map((f) => f.feedingQuantity?.toString())).toEqual(vivas.map(() => "10"));
+    expect(deTratamiento.map((f) => f.treatmentDose?.toString())).toEqual(vivas.map(() => "2"));
   });
 
   it("deja un AuditEvent por fila, no uno por lote", async () => {

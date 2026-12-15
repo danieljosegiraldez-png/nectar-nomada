@@ -294,6 +294,37 @@ export async function lugaresDeOrganizacion(organizationId: string) {
 }
 
 /**
+ * Las organizaciones que declaran las ubicaciones que cuelgan de `raices`, a cualquier profundidad (sin contar las raíces).
+ *
+ * **Para qué (2026-12-10): la mitad «hacia abajo» de la pregunta inversa a `lugaresDeOrganizacion`.** Un permiso con ámbito en
+ * la ubicación L alcanza a L y a todo lo que cuelga de ella (`conAncestros`, `lib/rbac/service.ts`), y una ubicación alcanzada X
+ * está en `lugaresDeOrganizacion(O)` si O es la suya o, si no declara ninguna, la del primer antepasado que sí la declara
+ * (`resolveOrganizationForLocation`). Así que las organizaciones donde un ámbito en L puede servir son la de L —subiendo con
+ * `resolveOrganizationForLocation`— y las que declaran sus descendientes: éstas. Es un superconjunto a propósito (no mira
+ * clasificaciones ni el tope de profundidad de `conAncestros`): quien decide es la regla real sobre cada una. Lo usa
+ * `escribeRecetasEnAlguna` (`processTargets.ts`). Una consulta por nivel; el `Set` corta un ciclo de `parentLocationId`.
+ */
+export async function organizacionesDeLoQueCuelgaDe(raices: readonly string[]): Promise<Set<string>> {
+  const organizaciones = new Set<string>();
+  const vistos = new Set(raices);
+  let frontera = [...raices];
+  while (frontera.length > 0) {
+    const hijos = await prisma.location.findMany({
+      where: { parentLocationId: { in: frontera } },
+      select: { id: true, organizationId: true },
+    });
+    frontera = [];
+    for (const hijo of hijos) {
+      if (vistos.has(hijo.id)) continue;
+      vistos.add(hijo.id);
+      if (hijo.organizationId) organizaciones.add(hijo.organizationId);
+      frontera.push(hijo.id);
+    }
+  }
+  return organizaciones;
+}
+
+/**
  * `location:edit_beneficio` en ALGÚN lugar de una organización — para lo que es
  * de la organización y no de un lugar, como los tipos de bandeja
  * (`lib/equipos/bandejas.ts`). **Las recetas ya no pasan por aquí** (Parte 2a, V16,

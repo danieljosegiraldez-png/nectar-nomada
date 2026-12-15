@@ -251,6 +251,13 @@ export async function aplicacionesPrevistas(
  * filtra por `organizationType`**: un vecino puede estar registrado como `farm`, `estate` o
  * `producer`, y decidir por él cuál cuenta como «finca» sería inventar una regla que nadie
  * pidió.
+ *
+ * **A quien no puede gestionar el sitio le devuelve `[]`, no le lanza.** La ficha del apiario la
+ * llama al pintarse, para todos, y con la lista vacía no ofrece ni la consulta a vecinos ni la meta
+ * de polinización. Hasta el 2026-12-09 lanzaba `ApiaryAccessError` dentro del `Promise.all` de la
+ * ficha, y quien sólo puede VER el apiario —el aprendiz de «Apiary Colony Event Recorder»— recibía
+ * la página de error en vez de su ficha. Lo prueba `tests/apiary/fichaDelApiarioSoloVer.test.ts`.
+ * Las escrituras siguen autorizando por su cuenta: esto sólo decide qué se ofrece.
  */
 export async function vecinosOfrecidos(userAccountId: string, locationId: string) {
   const sitio = await prisma.location.findUnique({
@@ -258,9 +265,14 @@ export async function vecinosOfrecidos(userAccountId: string, locationId: string
     select: { id: true, locationType: true, hives: { select: { projectId: true }, take: 1 } },
   });
   if (!sitio || !esSitioDeAbejas(sitio.locationType)) return [];
-  await requireApiaryAccess(userAccountId, "manage", [
-    { projectId: sitio.hives[0]?.projectId ?? null, locationId: sitio.id },
-  ]);
+  try {
+    await requireApiaryAccess(userAccountId, "manage", [
+      { projectId: sitio.hives[0]?.projectId ?? null, locationId: sitio.id },
+    ]);
+  } catch (error) {
+    if (error instanceof ApiaryAccessError) return [];
+    throw error;
+  }
   return prisma.organization.findMany({
     where: { status: "approved" },
     select: { id: true, name: true },
