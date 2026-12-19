@@ -89,7 +89,8 @@ describe("startFermentationAction — el tanque elegido", () => {
 
   it.each([...CODIGOS_DE_RECIPIENTE])("%s sale con su frase, no como un 500", async (codigo) => {
     deps.start.mockRejectedValue(new RecipienteError(codigo));
-    await expect(startFermentationAction({}, formulario({}))).resolves.toEqual({ error: `error_${codigo}` });
+    // La FRASE (`toMatchObject`): desde la Tanda 3 el rechazo trae también lo enviado, y eso lo mide `fermentacionConservaLoEscrito.test.ts`.
+    await expect(startFermentationAction({}, formulario({}))).resolves.toMatchObject({ error: `error_${codigo}` });
   });
 
   it("un código de recipiente que no está en la lista no se traduce a una clave que no existe: se relanza", async () => {

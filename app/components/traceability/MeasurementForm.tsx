@@ -8,6 +8,7 @@ import { recordMeasurementAction, type TraceabilityActionState } from "../../act
 import { unidadesAceptadas } from "../../../lib/traceability/units";
 import { TimezoneOffsetField } from "../TimezoneOffsetField";
 import { paraCampoLocal } from "../../../lib/time/localDateTime";
+import { useVueltaDeLaAccion } from "../useVueltaDeLaAccion";
 
 import type { MaterialState } from "../../../generated/prisma/client";
 import type { ModoDeMedicion } from "../../../lib/equipos/modos";
@@ -131,19 +132,49 @@ export function MeasurementForm({
 }) {
   const [state, formAction, pending] = useActionState(recordMeasurementAction, initialState);
   const t = useTranslations("Traceability");
+  // Tanda 2 del arreglo «un formulario rechazado se vacía», como el piloto (`lib/formularios/loEnviado.ts`): un rechazo trae LO ENVIADO —el número, la
+  // nota, la hora corregida, lo elegido—, y el `<form>` se remonta con cada respuesta (`useVueltaDeLaAccion`): sin eso React lo reinicia al terminar, la
+  // hora vuelve a AHORA y los desplegables controlados quedan en su primera opción con el estado diciendo otra cosa.
+  const vuelta = useVueltaDeLaAccion(state);
+  const enviado = state.enviado;
+  // El instrumento, el modo, el material, la inspección, la zona y la variable son estado de React FUERA del `<form>`, así que el remonte no los toca:
+  // se reponen de la respuesta en CADA vuelta (el mismo `setState` durante el render que usa `useVueltaDeLaAccion`). Tras un rechazo, de lo enviado —lo
+  // que no vino iba en blanco: el formulario manda `sinCamposVacios`—; tras un éxito, como al cargar la página. Este formulario no redirige: sigue montado
+  // para la lectura siguiente, y si lo elegido sobreviviera al guardado, la zona de una lectura pasaría a la siguiente sin que nadie la eligiera (la
+  // revisión de la Tanda 1, H1, lo encontró en recibir cereza). Antes del arreglo lo hacía el reinicio del DOM, con el estado desfasado.
+  const inspeccionEnviada = enviado?.samplingEventId;
+  const deLaRespuesta: { instrumentId: string; modoId: string; material: MaterialState | ""; inspeccion: string; zona: string; variable: string } = {
+    instrumentId: enviado ? (enviado.instrumentId ?? "") : instrumentInicial,
+    modoId: enviado ? (enviado.instrumentModeId ?? "") : modoInicial,
+    material: enviado ? (MATERIALES.find((m) => m === enviado.materialState) ?? "") : (materialInicial ?? ""),
+    // Sólo una de las del desplegable: la que abrió el servidor con la lectura anterior no está en él, y viaja por `inspeccionDeLaPasada`, abajo.
+    inspeccion: inspeccionEnviada !== undefined && inspecciones.some((i) => i.id === inspeccionEnviada) ? inspeccionEnviada : "",
+    zona: enviado?.samplingZone ?? "",
+    variable: enviado?.variable ?? variableInicial,
+  };
 
-  const [instrumentId, setInstrumentId] = useState(instrumentInicial);
-  const [modoId, setModoId] = useState(modoInicial);
-  const [material, setMaterial] = useState<MaterialState | "">(materialInicial ?? "");
-  const [inspeccion, setInspeccion] = useState("");
-  const [zona, setZona] = useState("");
+  const [instrumentId, setInstrumentId] = useState(deLaRespuesta.instrumentId);
+  const [modoId, setModoId] = useState(deLaRespuesta.modoId);
+  const [material, setMaterial] = useState<MaterialState | "">(deLaRespuesta.material);
+  const [inspeccion, setInspeccion] = useState(deLaRespuesta.inspeccion);
+  const [zona, setZona] = useState(deLaRespuesta.zona);
   const [otrosMateriales, setOtrosMateriales] = useState(false);
   const equipo = instrumentos.find((e) => e.id === instrumentId);
   const aviso = equipo ? avisoDeModo(material || null, equipo.modos, modoId) : null;
   const secado = enSecado || !!dryingRunId;
   const materiales = MATERIALES.filter((m) => !secado || otrosMateriales || m !== "GREEN" || material === m);
 
-  const [variable, setVariable] = useState<string>(variableInicial);
+  const [variable, setVariable] = useState<string>(deLaRespuesta.variable);
+  const [vueltaElegida, setVueltaElegida] = useState(vuelta);
+  if (vueltaElegida !== vuelta) {
+    setVueltaElegida(vuelta);
+    setInstrumentId(deLaRespuesta.instrumentId);
+    setModoId(deLaRespuesta.modoId);
+    setMaterial(deLaRespuesta.material);
+    setInspeccion(deLaRespuesta.inspeccion);
+    setZona(deLaRespuesta.zona);
+    setVariable(deLaRespuesta.variable);
+  }
   const unidades = unidadesAceptadas(variable);
   const unicaUnidad = unidades.length === 1 ? unidades[0] : null;
 
@@ -159,9 +190,9 @@ export function MeasurementForm({
    * La primera lectura con zona la crea; la acción la devuelve y desde aquí viaja con las
    * siguientes, para que tres zonas de una pasada queden bajo UNA inspección. No hay ninguna
    * ventana de tiempo: «la misma pasada» es esta visita a la pantalla, que es lo que el operario
-   * vivió.
+   * vivió. Tras un rechazo, la respuesta no trae `inspeccionId`, y la que se mandó vuelve en lo enviado (`CAMPOS_DE_REGISTRAR_MEDICION` dice por qué).
    */
-  const inspeccionDeLaPasada = inspeccion || state.inspeccionId || "";
+  const inspeccionDeLaPasada = inspeccion || state.inspeccionId || inspeccionEnviada || "";
 
   // El «ahora» se escribe en el DOM al montar, por la misma razón que el
   // desfase horario: en el servidor este componente también se renderiza, y
@@ -186,6 +217,12 @@ export function MeasurementForm({
     }
   });
 
+  // Abierto o cerrado, el detalle es estado de React FUERA del `<form>`, como lo elegido de arriba. Un `<details>` sin `open` lo lleva en el DOM, y el
+  // remonte de cada vuelta lo creaba plegado: tras un rechazo, la zona, el instrumento y la nota que el operario había abierto para escribir quedaban
+  // escondidos, y el resumen sólo nombra lo que FALTA (revisión de la Tanda 2, M1). `form.reset()` no tocaba `open`, así que esto deja el plegado como
+  // estaba antes del arreglo, también tras un éxito. Cerrado al cargar la página, como siempre.
+  const [detalleAbierto, setDetalleAbierto] = useState(false);
+
   // Lo que el plegado dice de sí mismo. Nombrar lo que falta es lo que lo distingue de un
   // acordeón mudo, que se ignora para siempre.
   const faltantes = [
@@ -194,7 +231,7 @@ export function MeasurementForm({
   ];
 
   return (
-    <form action={(datos) => formAction(sinCamposVacios(datos))} className="nn-form" style={{ maxWidth: 480, marginTop: "1rem" }}>
+    <form key={vuelta} action={(datos) => formAction(sinCamposVacios(datos))} className="nn-form" style={{ maxWidth: 480, marginTop: "1rem" }}>
       <input type="hidden" name="claveDeEnvio" value={claveDeEnvio} />
       <input type="hidden" name="lotId" value={lotId} />
       <TimezoneOffsetField />
@@ -240,7 +277,7 @@ export function MeasurementForm({
         <label htmlFor="value">
           {unicaUnidad ? t("valueLabelWithUnit", { unit: unicaUnidad }) : t("valueLabel")}
         </label>
-        <CampoNumerico id="value" name="value" inputMode="decimal" step="0.01" required />
+        <CampoNumerico id="value" name="value" inputMode="decimal" step="0.01" required defaultValue={enviado?.value} />
       </div>
 
       {unicaUnidad ? (
@@ -248,7 +285,7 @@ export function MeasurementForm({
       ) : (
         <div className="nn-field">
           <label htmlFor="unit">{t("unitLabel")}</label>
-          <select id="unit" name="unit" defaultValue={unidades[0]} key={variable}>
+          <select id="unit" name="unit" defaultValue={unidades.find((u) => u === enviado?.unit) ?? unidades[0]} key={variable}>
             {unidades.map((u) => (
               <option key={u} value={u}>
                 {u}
@@ -260,11 +297,12 @@ export function MeasurementForm({
 
       <div className="nn-field">
         <label htmlFor="occurredAt">{t("measuredAtLabel")}</label>
-        <input ref={cuandoRef} id="occurredAt" name="occurredAt" type="datetime-local" defaultValue="" required />
+        {/* Tras un rechazo nace con la hora que se mandó, que el operario pudo haber corregido; el efecto de arriba sólo rellena un campo vacío. */}
+        <input ref={cuandoRef} id="occurredAt" name="occurredAt" type="datetime-local" defaultValue={enviado?.occurredAt ?? ""} required />
       </div>
 
       {/* El detalle. Cerrado por defecto y guardar sin abrirlo es válido: una lectura ES el número. */}
-      <details className="nn-details">
+      <details className="nn-details" open={detalleAbierto} onToggle={(e) => setDetalleAbierto(e.currentTarget.open)}>
         <summary>
           {t("detalleDeLaMedicion")}
           {faltantes.length > 0 ? <span className="nn-muted"> — {faltantes.join(", ")}</span> : null}
@@ -322,14 +360,14 @@ export function MeasurementForm({
 
         <div className="nn-field">
           <label htmlFor="operatorPersonId">{t("observerLabel")}</label>
-          <select id="operatorPersonId" name="operatorPersonId" defaultValue={selfPersonId ?? ""}>
+          <select id="operatorPersonId" name="operatorPersonId" defaultValue={enviado?.operatorPersonId ?? selfPersonId ?? ""}>
             <OpcionesDePersona personas={observers} selfPersonId={selfPersonId} />
           </select>
         </div>
 
         <div className="nn-field">
           <label htmlFor="notes">{t("notesLabel")}</label>
-          <textarea id="notes" name="notes" rows={2} />
+          <textarea id="notes" name="notes" rows={2} defaultValue={enviado?.notes} />
         </div>
       </details>
 

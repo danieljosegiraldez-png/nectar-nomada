@@ -39,7 +39,7 @@ const RECIPIENTES = [
 ];
 
 const pintar = (recipientes: unknown[] = RECIPIENTES) =>
-  renderToStaticMarkup(createElement(FermentationForm, { lotId: "el-lote", recetaDelProceso: null, recipientes } as never));
+  renderToStaticMarkup(createElement(FermentationForm, { lotId: "el-lote", recetaDelProceso: null, recipientes, pasos: null } as never));
 
 /** El texto de la opción con ese `value`. El primer `<option>` sale con `selected=""` (el `defaultValue` del select). */
 const textoDeLaOpcion = (html: string, id: string) => html.match(new RegExp(`<option value="${id}"[^>]*>([^<]*)</option>`))?.[1];

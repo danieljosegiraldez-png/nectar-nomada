@@ -254,17 +254,23 @@ beforeAll(async () => {
     closingMoistureMeasurementId: medicion.id,
   });
 
-  // El desnudo: un proceso SIN receta y sin nada más colgando.
-  await abrirProceso(gestor, {
-    lotId: loteDesnudo,
-    intent: "sin más datos por ahora",
-    targetMoisturePct: 11,
-    // «Desnudo» es sin receta, sin tueste y sin puntajes. El grado y el estado
-    // de la cereza SÍ van: desde el 2026-09-08 son obligatorios.
-    processGradeValueId: gradoNaturalId,
-    cherryStateValueId: cerezaValorId,
-    startedAt: new Date("2026-03-02T12:00:00Z"),
-    provenanceClass: "original_record",
+  // El desnudo: un proceso VIEJO sin receta y sin nada más colgando. Desde la receta obligatoria (Parte 2a, §5.1)
+  // `abrirProceso` ya no abre uno sin receta; los de antes siguen existiendo (R9), y el reporte tiene que seguir
+  // agrupándolos como «Sin receta». Se inserta crudo, como lo dejó la transición.
+  await prisma.lotProcess.create({
+    data: {
+      lotId: loteDesnudo,
+      sequenceOrder: 1,
+      processRecipeVersionId: null,
+      intent: "sin más datos por ahora",
+      targetMoisturePct: 11,
+      // «Desnudo» es sin receta, sin tueste y sin puntajes. El grado y el estado
+      // de la cereza SÍ van: desde el 2026-09-08 son obligatorios.
+      processGradeValueId: gradoNaturalId,
+      cherryStateValueId: cerezaValorId,
+      startedAt: new Date("2026-03-02T12:00:00Z"),
+      provenanceClass: "original_record",
+    },
   });
 });
 
@@ -301,6 +307,15 @@ afterAll(async () => {
   await prisma.processRecipe.deleteMany({ where: assertDefinedWhere({ id: { in: [recetaId, recetaTuesteId] } }) });
   await prisma.assignment.deleteMany({ where: assertDefinedWhere({ userAccountId: gestor }) });
   await prisma.scope.deleteMany({ where: assertDefinedWhere({ id: scopeId }) });
+  // Lo que escribieron los servicios lo firmó la cuenta de la corrida. Sin esto,
+  // borrar la cuenta deja esas filas con el actor a NULL (`ON DELETE SET NULL`):
+  // medido el 2026-10-13, 3 por corrida. Las cuentas se DESCUBREN por el RUN,
+  // no se heredan del `beforeAll`.
+  const personas = await prisma.person.findMany({ where: { displayName: { contains: RUN } }, select: { id: true } });
+  const cuentas = await prisma.userAccount.findMany({
+    where: { personId: { in: personas.map((p) => p.id) } }, select: { id: true } });
+  await prisma.auditEvent.deleteMany({
+    where: assertDefinedWhere({ actorUserAccountId: { in: cuentas.map((c) => c.id) } }) });
   await prisma.userAccount.deleteMany({ where: assertDefinedWhere({ id: gestor }) });
   await prisma.person.deleteMany({ where: assertDefinedWhere({ displayName: { contains: RUN } }) });
   await prisma.location.deleteMany({ where: assertDefinedWhere({ id: plotId }) });

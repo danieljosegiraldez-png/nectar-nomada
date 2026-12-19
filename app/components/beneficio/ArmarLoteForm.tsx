@@ -4,6 +4,7 @@ import { useActionState, useState } from "react";
 import { useTranslations } from "next-intl";
 import { armarLoteAction, type RecepcionActionState } from "../../actions/recepcionDeCereza";
 import { CampoNumerico } from "../CampoNumerico";
+import { useVueltaDeLaAccion } from "../useVueltaDeLaAccion";
 
 const inicial: RecepcionActionState = {};
 
@@ -24,18 +25,26 @@ export interface RecepcionArmable {
 export function ArmarLoteForm({ beneficioId, recepciones }: { beneficioId: string; recepciones: RecepcionArmable[] }) {
   const t = useTranslations("Recepcion");
   const [state, formAction, pending] = useActionState(armarLoteAction, inicial);
-  const [kilos, setKilos] = useState<Record<string, string>>({});
+  // Un rechazo trae lo ENVIADO y el `<form>` se remonta con cada respuesta para que React no lo reinicie: el piloto del 2026-12-10
+  // (`lib/formularios/loEnviado.ts` y `useVueltaDeLaAccion`, que dicen por qué). Sin rechazo, `enviado` no existe y todo nace como siempre.
+  const vuelta = useVueltaDeLaAccion(state);
+  const enviado = state.enviado;
+  // Los kilos son estado de React porque deciden el aviso y el botón; viven FUERA del `<form>`, así que el remonte no los toca, y nacen de los
+  // `kg.<recepción>` enviados para que un primer render con un rechazo traiga los kilos y, con ellos, el aviso de pedidos distintos.
+  const [kilos, setKilos] = useState<Record<string, string>>(() =>
+    Object.fromEntries(Object.entries(enviado ?? {}).flatMap(([nombre, valor]) => (nombre.startsWith("kg.") ? [[nombre.slice(3), valor]] : []))),
+  );
 
   const elegidas = recepciones.filter((r) => (kilos[r.id] ?? "").trim() !== "");
   const pedidos = new Set(elegidas.map((r) => r.pedidoId));
   const mezcla = elegidas.length > 1 && pedidos.size > 1;
 
   return (
-    <form action={formAction} className="nn-form">
+    <form key={vuelta} action={formAction} className="nn-form">
       <input type="hidden" name="beneficioId" value={beneficioId} />
       <div className="nn-field">
         <label htmlFor="armar-codigo">{t("loteCodigo")}</label>
-        <input id="armar-codigo" name="codigo" type="text" required maxLength={60} />
+        <input id="armar-codigo" name="codigo" type="text" required maxLength={60} defaultValue={enviado?.codigo} />
       </div>
       <fieldset className="nn-field">
         <legend>{t("loteRecepciones")}</legend>

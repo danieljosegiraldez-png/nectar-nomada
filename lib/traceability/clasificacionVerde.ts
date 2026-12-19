@@ -274,13 +274,14 @@ export async function compararClasificacionVerde(
   const visibility = await resolveLotVisibility(userAccountId);
   const where = lotWhereFromVisibility(visibility);
   // `null` es «no puedes ver ninguno», que no es «no hay ninguno». Devolver una lista vacía aquí
-  // le diría a una cuenta recién dada de alta que la finca no tiene café (ver lots.ts:724).
+  // le diría a una cuenta recién dada de alta que la finca no tiene café (ver `sinAmbito` en
+  // `getLotList`).
   //
-  // **Lo que este recorte NO hace, dicho para no prometer de más** (Codex, 2026-09-25):
-  // `lotWhereFromVisibility` filtra por proyecto y ubicación, pero **no** por `classification`,
-  // que `requireLotAccess` sí comprueba al abrir la ficha. Es una divergencia del ayudante
-  // compartido —la tiene igual `getLotList`, o sea `/lots`— y no se corrige aquí: arreglarla en
-  // una pantalla y no en las otras deja dos reglas conviviendo. Anotada para Daniel aparte.
+  // **Y este recorte SÍ acota por clasificación** (ficha 014, #742). Hasta entonces
+  // `lotWhereFromVisibility` filtraba sólo por proyecto y ubicación, y esta lista podía traer un lote
+  // que `requireLotAccess` negaba al abrir la ficha. Se arregló en el ayudante compartido y no aquí:
+  // `resolveLotVisibility` lleva los niveles que la cuenta limpia y el `where` los exige, así que
+  // esta lista, `/lots` y las demás aplican la misma regla que `can()`.
   if (where === null) {
     return { columnas: [], filas: [], sinClasificar: 0, sinAmbito: true, truncado: false, limite: LIST_LIMIT };
   }

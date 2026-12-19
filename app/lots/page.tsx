@@ -73,18 +73,25 @@ export default async function LotsPage({ searchParams }: { searchParams: Promise
         {/* El botón «crear lote» se retiró el 2026-09-19 con la pieza 3: un lote de cereza nace
             de una recepción, en /beneficio/recepcion, y no de un formulario que pedía su
             organización y su ubicación a mano. Ver la cabecera de `recordHarvestEvent`. */}
-        {/* El reporte transversal vive aquí y NO en la barra de navegación, por
-            la misma razón que las recetas (ADR-100): S2 dejó esa barra en ocho
-            entradas para que quepa en un teléfono, y un test lo vigila. Es de
-            lectura, así que no se esconde a quien no puede gestionar. */}
+        {/* El reporte transversal vive aquí y NO en la barra de navegación. Se
+            dejó fuera por el objetivo de S2 de una barra de ocho entradas que
+            quepa en un teléfono, el mismo que ADR-100 dio para las recetas. Ese
+            objetivo sigue sin cumplirse y ningún test lo vigila: el visor más
+            privilegiado ve más de ocho entradas, y `tests/navigation.test.ts`
+            fija cuántas —el número vive allí—, no un techo de ocho. Y las
+            recetas ya no son el ejemplo: desde el 2026-12-10, por decisión de
+            Daniel, tienen entrada en la barra para quien puede escribirlas. Es
+            de lectura, así que no se esconde a quien no puede gestionar. */}
         <Link href="/reports/proceso" className="nn-button nn-button-secondary">
           {t("viewProcessReportButton")}
         </Link>
         {/* ADR-100. Recipes live here rather than in the top navigation: they
             are process configuration used from the batch flow, and S2
             consolidated that bar from ten entries precisely so it would fit a
-            phone. A test asserts it stays at eight or fewer, and it was right
-            to refuse a ninth. */}
+            phone. A test then asserted it stayed at eight or fewer; it no longer
+            does — `tests/navigation.test.ts` fixes how many the most privileged
+            viewer sees, and that is more than eight.
+            Ya no es del todo así: desde el 2026-12-10, por decisión de Daniel, «Recetas» SÍ está en el menú para quien puede escribir recetas (`lib/navigation.ts`); este botón sigue siendo la puerta de quien opera lotes. */}
         {canManageLots ? (
           <Link href="/recipes" className="nn-button-quiet">
             {t("recipesTitle")}
