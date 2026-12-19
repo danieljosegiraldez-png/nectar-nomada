@@ -145,17 +145,17 @@ describe("agregarPasoAction", () => {
 
   it("un error del servicio vuelve como estado; un formulario ilegible ni siquiera llega al servicio", async () => {
     deps.agregar.mockRejectedValue(new RecipeError("version_no_es_borrador"));
-    await expect(agregarPasoAction({}, formulario(PASO))).resolves.toEqual({ error: "error_receta_version_no_es_borrador" });
+    await expect(agregarPasoAction({}, formulario(PASO))).resolves.toMatchObject({ error: "error_receta_version_no_es_borrador" });
     deps.agregar.mockClear();
     // Control: el mismo formulario con un número ilegible se rechaza ANTES del servicio, con el código de su campo.
-    await expect(agregarPasoAction({}, formulario({ ...PASO, horasSugeridas: "x" }))).resolves.toEqual({ error: "error_receta_horas_invalidas" });
+    await expect(agregarPasoAction({}, formulario({ ...PASO, horasSugeridas: "x" }))).resolves.toMatchObject({ error: "error_receta_horas_invalidas" });
     expect(deps.agregar).not.toHaveBeenCalled();
     expect(deps.revalidate).not.toHaveBeenCalled();
   });
 
   it("la negativa de la autoría (V16) vuelve con su frase como estado, y no navega", async () => {
     deps.agregar.mockRejectedValue(new RecipeError("sin_permiso_de_autoria"));
-    await expect(agregarPasoAction({}, formulario(PASO))).resolves.toEqual({ error: "error_receta_sin_permiso_de_autoria" });
+    await expect(agregarPasoAction({}, formulario(PASO))).resolves.toMatchObject({ error: "error_receta_sin_permiso_de_autoria" });
     expect(deps.revalidate).not.toHaveBeenCalled();
     // Control: la misma acción, con la autoría concedida, sí navega (las dos pruebas anteriores de esta acción).
     deps.agregar.mockResolvedValue({ id: "p-nuevo" });

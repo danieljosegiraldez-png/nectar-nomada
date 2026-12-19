@@ -28,7 +28,7 @@
 import { exigirPersonaPermitida } from "../people/quienLoHizo";
 import { prisma } from "../db";
 import { LIST_LIMIT, truncate } from "../listLimit";
-import { requireLotAccess, resolveLotVisibility, lotWhereFromVisibility, TraceabilityAccessError } from "./lots";
+import { puedeVerMuestra, requireLotAccess, requireSampleAccess, resolveLotVisibility, lotWhereFromVisibility, TraceabilityAccessError } from "./lots";
 import { settleMassBalance } from "./balance";
 import { recordAuditEvent } from "../audit";
 import { listarEquipos } from "../equipos/equipos";
@@ -57,7 +57,8 @@ function exigeVersionPublicada(version: { status: string; recipe: { esLibre: boo
  * `"use server"` y de ahí sólo se pueden exportar funciones `async` (ver CLAUDE.md). Y al lado de
  * los `throw` se ve: quien añada un código ve esta lista en la misma pantalla.
  *
- * Son los seis del camino de la muestra (2026-10-04). Los otros siete siguen con el envoltorio.
+ * Son los del camino de la muestra (2026-10-04) y, desde el 2026-10-17, el de la carga que falta al
+ * tostar desde el lote. Los demás siguen con el envoltorio.
  * `tests/traceability/frasesDeTueste.test.ts` exige que cada uno de éstos sea un código que de
  * verdad se lanza y que tenga su frase en los DOS idiomas.
  */
@@ -69,6 +70,8 @@ export const CODIGOS_DE_TUESTE_CON_FRASE = [
   "sample_source_lot_mismatch",
   "sample_source_requires_sample_purpose",
   "sample_roast_series_exhausted",
+  // 2026-10-17: tostar desde el lote sin decir cuánto se cargó (ver `recordRoastSession`).
+  "charge_weight_required",
 ] as const;
 
 export async function listGreenSamplesForRoast(userAccountId: string, lotId: string) {
@@ -82,7 +85,11 @@ export async function listGreenSamplesForRoast(userAccountId: string, lotId: str
     include: { roastSessions: { select: { chargeWeightKg: true } } },
     orderBy: { createdAt: "desc" },
   });
-  return muestras.map((m) => ({
+  // Sólo las que quien mira puede ver: `sample:view` o `sample:manage` (Daniel, 2026-10-12;
+  // PENDING_IMPLEMENTATIONS/005). El permiso del lote no basta para las muestras que cuelgan de él.
+  const visibles: typeof muestras = [];
+  for (const m of muestras) if (await puedeVerMuestra(userAccountId, m)) visibles.push(m);
+  return visibles.map((m) => ({
     id: m.id,
     label: m.sampleCode,
     disponibleKg: m.massUnitAtExtraction === "kg" && m.massAtExtraction != null
@@ -134,6 +141,9 @@ export async function recordRoastSession(userAccountId: string, input: RecordRoa
     : null;
   if (input.sourceSampleId && !sourceSample) throw new RoastSessionValidationError("sample_not_found");
   if (sourceSample) {
+    // Tostar desde una muestra escribe sobre ella: exige `sample:manage` sobre SU ámbito, no sólo el del lote
+    // (Daniel, 2026-10-12; PENDING_IMPLEMENTATIONS/005). Va antes que las demás comprobaciones.
+    await requireSampleAccess(userAccountId, "manage", [sourceSample]);
     if (input.purpose !== "sample") throw new RoastSessionValidationError("sample_source_requires_sample_purpose");
     if (sourceSample.sourceLotId !== sourceLot.id) throw new RoastSessionValidationError("sample_source_lot_mismatch");
     if (sourceSample.materialState !== "GREEN") throw new RoastSessionValidationError("sample_must_be_green");
@@ -142,6 +152,11 @@ export async function recordRoastSession(userAccountId: string, input: RecordRoa
       throw new RoastSessionValidationError("sample_mass_in_kg_required");
     }
 
+  } else if (input.chargeWeightKg == null) {
+    // Desde el LOTE, sin carga no se sabe cuánto café salió de él — decisión de Daniel del
+    // 2026-10-17: se exige, como la trilla exige la masa que entra. Antes pasaba, y el libro de
+    // masa daba el lote verde entero por tostado.
+    throw new RoastSessionValidationError("charge_weight_required");
   }
   if (input.equipmentId) {
     const equipos = await listarEquipos(userAccountId);
@@ -184,13 +199,15 @@ export async function recordRoastSession(userAccountId: string, input: RecordRoa
   const occurredAt = input.endedAt ?? input.startedAt;
 
   const result = await prisma.$transaction(async (tx) => {
+    // Serialize all roasts against their origin before balance and series decisions.
+    // Lock before any writes (including FK links), then keep it through settlement.
+    // This also preserves the lot → sample lock order used by sample extraction.
+    const [lockedLot] = await tx.$queryRaw<{ lotCode: string }[]>`
+      SELECT lot_code AS "lotCode" FROM traceability.lot WHERE id = ${sourceLot.id}::uuid FOR UPDATE`;
+    if (!lockedLot) throw new TraceabilityAccessError("lot_not_found");
     let outputLotCode = input.outputLotCode;
     if (input.purpose === "sample") {
       // One series per origin lot, shared by all its extracted samples.
-      // Hold the parent before the sample lock to keep lock ordering stable.
-      const [lockedLot] = await tx.$queryRaw<{ lotCode: string }[]>`
-        SELECT lot_code AS "lotCode" FROM traceability.lot WHERE id = ${sourceLot.id}::uuid FOR UPDATE`;
-      if (!lockedLot) throw new TraceabilityAccessError("lot_not_found");
       const prefix = `${lockedLot.lotCode}-T`;
       const occupied = await tx.lot.findMany({
         where: { organizationId: sourceLot.organizationId, lotCode: { startsWith: prefix } },
@@ -311,7 +328,13 @@ export async function recordRoastSession(userAccountId: string, input: RecordRoa
 
     // P0 — decrement the green lot by what was actually charged. A roast
     // always has an output, so this always settles.
+    //
+    // **`consumoParcial` es lo que hace cierta la frase de arriba** (2026-10-17). Sin él,
+    // `stage_change` es de consumo total y `settleMassBalance` ignoraba la carga: medido en el
+    // navegador, tostar 0,2 kg de un verde de 8 escribía un `transfer_out` de 8 kg y el verde
+    // quedaba en cero. Lo guarda `tests/traceability/tuesteDescuentaLaCarga.test.ts`.
     const reconciliation = sourceSample ? null : await settleMassBalance(tx, {
+      consumoParcial: true,
       transformationId: transformation.id,
       transformationType: "stage_change",
       organizationId: sourceLot.organizationId,
@@ -403,7 +426,9 @@ export async function listRoastSessions(
       // almost nothing while hundreds of their own rows existed just past the
       // limit. That is not a cap, it is a wrong answer, and it is what let a
       // test lose its own three rows behind 200 leaked ones (ADR-086).
-      ...(visibility.mode === "all"
+      // Sin filtro sólo si el `where` no filtra nada: un ámbito de plataforma que no limpia
+      // `confidential` ya no lo ve todo (ficha 014), así que `mode === "all"` no basta.
+      ...(Object.keys(lotWhere).length === 0
         ? {}
         : { transformations: { some: { inputs: { some: { lot: lotWhere } } } } }),
     },

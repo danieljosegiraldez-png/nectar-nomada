@@ -132,11 +132,12 @@ export async function vistaDeBandejas(userAccountId: string) {
     for (const s of candidatos) if (await puedeConfigurarEn(userAccountId, s.id)) sitiosDisponibles.push(s);
 
     // A1 (revisión final del plan 2a): el selector no puede enseñar id y código
-    // de un lote que esta cuenta no gestiona (`lotWhereFromVisibility` sólo
-    // acota ÁMBITO — proyecto o ubicación —, no clasificación). Se filtra cada
-    // candidato con el mismo guardia que usa `registrarPesaje`
-    // (`puedeGestionarLote`, que llama a `requireLotAccess`). `resolveLotVisibility`
-    // NO se toca: es compartido y está fuera de este alcance.
+    // de un lote que esta cuenta no gestiona. `loteWhere` sale de
+    // `resolveLotVisibility(…, "manage")`, que desde la ficha 014 (#742) acota
+    // también por CLASIFICACIÓN —antes sólo acotaba ÁMBITO: proyecto o
+    // ubicación—. Aun así se sigue filtrando cada candidato con el mismo guardia
+    // que usa `registrarPesaje` (`puedeGestionarLote`, que llama a
+    // `requireLotAccess`): lo que el selector ofrece es lo que el servicio aceptará.
     const { lotes: lotesGestionables, recortados: lotesRecortados } =
       tipos.length && loteWhere
         ? await lotesGestionablesDeOrganizacion(userAccountId, loteWhere, org.id)

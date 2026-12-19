@@ -66,7 +66,9 @@ describe("armar un lote lleva a su ficha, donde sigue la selección", () => {
     deps.armar.mockRejectedValue(new LoteDeBeneficioError("codigo_obligatorio"));
     // Control positivo del caso anterior: si esto también lanzara `redirect:`, el primer test
     // estaría pasando por el mero hecho de que la acción lanza algo.
-    await expect(armarLoteAction({}, form())).resolves.toEqual({ error: "error_codigo_obligatorio" });
+    // `toMatchObject`: desde la Tanda 1 de «un formulario rechazado se vacía» (2026-12-10) el rechazo trae además lo enviado, que fija
+    // `tests/formularios/armarLoteConservaLoEscrito.test.ts`; aquí lo que importa es la frase y que no salte.
+    await expect(armarLoteAction({}, form())).resolves.toMatchObject({ error: "error_codigo_obligatorio" });
     expect(deps.revalidate).not.toHaveBeenCalled();
   });
 

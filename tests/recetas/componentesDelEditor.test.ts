@@ -294,18 +294,21 @@ describe("FormularioDePaso — lo que manda y lo que precarga", () => {
     expect(campos(durante, "metas[0][unit]")[0]).toMatch(/value="pH"/);
   });
 
-  it("la ayuda del ritmo de una meta dice lo que es cierto con sólo el PR-A: se guarda con el paso, y ninguna pantalla del lote avisa con él (F1-3)", () => {
+  it("la ayuda del ritmo de una meta dice lo que lee cada pantalla: una fermentación, Beneficio; un secado, también Secado; los demás pasos, sólo se guarda (T9, que sustituye a F1-3)", () => {
     const meta = { variable: "ph", targetValue: "3.8", minValue: "", maxValue: "", everyHours: "", note: "", unit: "pH" };
     const durante = aTexto(conTipo("fermentation", { metas: [{ ...meta, moment: "during" }] }));
-    expect(durante).toContain("Se guarda con el paso; todavía ninguna pantalla del lote lo usa para avisar de lecturas.");
-    // La promesa vieja —«la lista dice si el lote te debe una lectura»— no vuelve: la cola, el tablero y el objetivo-contra-real leen sólo las metas SIN paso.
-    expect(durante).not.toMatch(/te debe una lectura|no puede decir si/);
+    expect(durante).toContain(
+      "Si el paso se cumple con una fermentación, la pantalla de Beneficio avisa en «Qué pide atención ahora» cuando toca una lectura; si se cumple con un secado, también lo avisa la pantalla de Secado; en los demás pasos sólo se guarda.",
+    );
+    // Desde la tarea 9 la cola, el tablero y el objetivo-contra-real leen las metas DEL PASO de la corrida: la frase del PR-A —«todavía ninguna pantalla del lote lo
+    // usa»— ya es falsa y no vuelve; tampoco la promesa vieja, de antes de los pasos.
+    expect(durante).not.toMatch(/todavía ninguna pantalla|te debe una lectura|no puede decir si|tablero del beneficio/);
     // Control: sin «durante» no hay campo de ritmo y tampoco su ayuda.
-    expect(aTexto(conTipo("fermentation", { metas: [{ ...meta, moment: "final" }] }))).not.toContain("Se guarda con el paso");
+    expect(aTexto(conTipo("fermentation", { metas: [{ ...meta, moment: "final" }] }))).not.toContain("la pantalla de Beneficio avisa");
     // En inglés, lo mismo.
     const ayuda = traductorDePrueba("Traceability", "en")("recetaEditor_metaCadaHorasAyuda");
-    expect(ayuda).toContain("saved with the step");
-    expect(ayuda).not.toMatch(/owes you a reading|cannot say/);
+    expect(ayuda).toContain("the Mill screen warns under “What needs attention now” when a reading is due");
+    expect(ayuda).not.toMatch(/no lot screen|owes you a reading|cannot say|beneficio board/);
   });
 
   it("las variables se rotulan con su texto, también las del panel que hasta esta tarea no lo tenían", () => {
@@ -420,13 +423,14 @@ describe("FormularioDePaso — la recepción lleva una sola meta, la del Brix al
     expect(campos(html, "metas[0][moment]")[0]).toMatch(/value="initial"/);
     expect(campos(html, "metas[0][unit]")[0]).toMatch(/value="Bx"/);
     expect(tieneCampo(html, "metas[0][everyHours]")).toBe(false);
-    // F1-4: el texto dice lo que cabe (una sola meta, la del Brix al llegar) y no promete que algo la compare o la vigile: esa lectura es del PR-B.
+    // El texto dice lo que cabe (una sola meta, la del Brix al llegar) y, desde la tarea 12, lo único que se compara de ella: `avisosDeRecepcion` compara el
+    // Brix de cada recepción del lote con esa meta. La frase entera y su atadura a la fuente del módulo las fija `textosDeLaRecepcion.test.ts`.
     expect(aTexto(html)).toContain("En una recepción la meta es el Brix al llegar, y es una sola.");
-    expect(aTexto(html)).not.toMatch(/vigila|compara/);
+    expect(aTexto(html)).toContain("De la recepción sólo se compara el Brix");
     // En inglés, lo mismo.
     const ayudaEn = traductorDePrueba("Traceability", "en")("recetaEditor_metasDeRecepcionAyuda");
     expect(ayudaEn).toContain("Brix on arrival");
-    expect(ayudaEn).not.toMatch(/watch|compar/i);
+    expect(ayudaEn).toContain("Only the Brix of a reception is compared");
     expect(aTexto(html)).not.toContain("Añadir objetivo");
     // Control: sin ninguna meta sí se ofrece añadir la del Brix.
     expect(aTexto(conTipo("reception"))).toContain("Añadir objetivo");

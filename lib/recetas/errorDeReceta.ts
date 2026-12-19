@@ -53,6 +53,21 @@ export const CODIGOS_DE_RECETA_TRADUCIDOS = [
   "nombre_requerido",
   "nombre_repetido",
   "receta_libre_no_se_versiona",
+  // Tarea 10 (receta Libre, diseño §5.2). Los lanza `abrirProceso` (lotProcess.ts) con la Libre; los dos últimos, `validarPasosPlaneados`
+  // (revisión del 2026-10-05, R6).
+  "libre_sin_pasos",
+  "libre_parecida",
+  "libre_repetida",
+  "libre_con_receta",
+  "libre_demasiados_pasos",
+  "libre_con_lectura_de_cierre",
+  // Tarea 11 (convertir una Libre en receta, diseño §5.3).
+  "proceso_no_encontrado",
+  "proceso_sin_cerrar_por_humedad",
+  "no_es_libre",
+  "ya_convertida",
+  // Ronda de arreglo AUD-1 de la tarea 13 (hallazgo 2): una Libre confidencial o de secreto comercial no se convierte. La lanza `convertirLibre`.
+  "libre_confidencial_no_se_convierte",
 ] as const;
 
 export type CodigoDeRecetaTraducido = (typeof CODIGOS_DE_RECETA_TRADUCIDOS)[number];

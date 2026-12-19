@@ -120,10 +120,50 @@ log "=== $(stamp) scheduled backup starting ==="
 # BEFORE this: a skipped run sends nothing, and its silence is the signal.
 ping_health "/start"
 
-if ! bash scripts/backup/backup-db.sh >>"$LOG" 2>&1; then
-  announce_failure "the dump did not complete"
-  exit 1
-fi
+# Reintenta, y eso vale una semana de respaldos.
+#
+# EL INCIDENTE, del 2026-11-23 al 2026-12-07. Cuatro lunes seguidos sin copia,
+# y el registro dice lo mismo las tres ultimas veces:
+#
+#   psql: error: could not translate host name "ep-...-.neon.tech" to address:
+#         nodename nor servname provided, or not known
+#
+# No era el servidor: ese nombre resolvia sin problema cuando se miro, el
+# 2026-12-13. Era la red de esta maquina en el instante en que el trabajo
+# corre. Y el Mac estaba DESPIERTO al menos el 7 de diciembre —hay actividad
+# suya ocho minutos antes en el registro de energia—, asi que no es "arranco
+# dormido": es que a las nueve en punto del lunes la resolucion de nombres no
+# estaba lista, o una VPN la tenia tomada.
+#
+# Este guion ya tenia una salida silenciosa para "Drive no esta montado"
+# —arriba, y por la razon que explica alli— pero NINGUNA para "la red no
+# esta". Un intento unico convierte un hipo de treinta segundos en una semana
+# perdida, y ese es el coste real: del 9 de noviembre al 13 de diciembre no
+# hubo ni una copia.
+#
+# No hace falta saber la causa para arreglarlo. backup-db.sh borra su conjunto
+# incompleto antes de rendirse —lo dice en su propio mensaje—, asi que
+# reintentar es seguro: no deja restos ni cuenta como respaldo lo que no lo es.
+#
+# Tres intentos con dos minutos de espera. El limite es deliberado: si la red
+# no vuelve en los cuatro minutos que esto espera, el fallo es real y debe anunciarse como hoy, no
+# quedarse colgado hasta que alguien lo mire.
+INTENTOS=3
+ESPERA=120
+intento=1
+while :; do
+  if bash scripts/backup/backup-db.sh >>"$LOG" 2>&1; then
+    [ "$intento" -gt 1 ] && log "    el intento $intento funciono; los anteriores fallaron"
+    break
+  fi
+  if [ "$intento" -ge "$INTENTOS" ]; then
+    announce_failure "the dump did not complete after $INTENTOS attempts"
+    exit 1
+  fi
+  log "    intento $intento de $INTENTOS fallo; esperando ${ESPERA}s antes de reintentar"
+  sleep "$ESPERA"
+  intento=$((intento + 1))
+done
 
 # Worse than a failed dump, and worth different wording: a set exists and
 # cannot be restored, which is the state ADR-055 says must never pass unnoticed.

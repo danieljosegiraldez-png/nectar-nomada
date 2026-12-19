@@ -62,11 +62,14 @@ describe("los tipos de paso", () => {
     expect(definicion("tipo_paso", "fermentation")).toMatch(/dato medido o se publica como perfil buscado/);
   });
 
-  it("la recepción no promete una comparación que todavía no existe: dice que ningún registro del proceso la cumple (diseño §4.5, F1-4)", () => {
-    // El aviso de la recepción (compararla, al leer la ficha, con las recepciones del lote) es del PR-B: la definición sembrada no lo cuenta como hecho.
+  it("la recepción dice que ningún registro del proceso la cumple y lo único que la receta compara de ella (diseño §4.5, tarea 12)", () => {
+    // Con el PR-A nada leía la meta de una recepción y la definición sólo decía que ningún registro la cumple (F1-4). Desde la tarea 12 `avisosDeRecepcion`
+    // compara cada recepción del lote con la banda de Brix del paso, y la definición lo dice y dice lo que NO compara. La frase entera y su atadura a la fuente
+    // del módulo las fija `textosDeLaRecepcion.test.ts`.
     const reception = definicion("tipo_paso", "reception");
     expect(reception).toMatch(/Ningún registro del proceso la cumple\./);
-    expect(reception, "la comparación con las recepciones del lote es del PR-B").not.toMatch(/se compara|recepciones del lote/);
+    expect(reception, "dice qué se compara de la recepción").toMatch(/la receta sólo compara el Brix/);
+    expect(reception, "y lo que no").toMatch(/no se comparan con nada\.$/);
     expect(reception, "la frase vieja («al abrir el proceso») no vuelve").not.toMatch(/al abrir el proceso/);
   });
 });
@@ -241,6 +244,19 @@ describe("los catálogos nuevos y los ampliados (diseño §7)", () => {
     expect(parcial).toMatch(/le queda/);
     expect(parcial, "la escala vieja (ADR-181 #12) no vuelve por esta definición").not.toMatch(/quitado/i);
     expect(definicion("estado_cereza", "despulpada_con_mucilago")).toMatch(/le queda el 100 %/);
+  });
+
+  it("el paquete da cuatro sinónimos a doble_mosto: son alias DENTRO de sustrato_anadido (registro I7)", () => {
+    const valoresDeSustrato = catalogo("sustrato_anadido")?.values ?? [];
+    const alias = valoresDeSustrato.filter((v) => v.aliasOf !== undefined);
+    expect(alias.map((v) => v.value)).toEqual(["mosto", "mossto", "lixiviado", "previous-batch starter"]);
+    expect(alias.every((v) => v.aliasOf === "doble_mosto")).toBe(true);
+    // El canónico existe, en el mismo catálogo, y no es él mismo un alias (la semilla no encadena).
+    const canonico = valoresDeSustrato.find((v) => v.value === "doble_mosto");
+    expect(canonico, "doble_mosto").toBeDefined();
+    expect(canonico?.aliasOf).toBeUndefined();
+    // Van al FINAL: la semilla pone el orden por posición, y los tres de siempre no se mueven.
+    expect(valoresDeSustrato.slice(0, 3).map((v) => v.value)).toEqual(["ninguno", "co_fermentacion", "doble_mosto"]);
   });
 
   it("todo valor nuevo trae definición y ninguno es un alias", () => {

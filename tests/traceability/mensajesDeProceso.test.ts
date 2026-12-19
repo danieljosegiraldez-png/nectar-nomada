@@ -65,6 +65,8 @@ const CODIGOS_QUE_EL_DISENO_NOMBRA = [
   "moisture_above_target",
   "no_closing_moisture",
   "process_already_closed",
+  // Parte 2a, tarea 5b (2026-10-03): la receta obligatoria (diseño 2a, §5.1; «Nombres nuevos para que Daniel los revise», §12). Lo lanza sólo `abrirProceso`.
+  "sin_receta",
   // Parte 2a, tarea 5a (2026-10-03, partida el 2026-10-06): lo que se exige de la versión que se pasa a `abrirProceso` (diseño 2a, §3.3; «Nombres nuevos para
   // que Daniel los revise», §12). Los lanza sólo `abrirProceso`. (`sin_receta`, la obligatoriedad, lo añade la 5b.)
   "version_no_publicada",
@@ -72,6 +74,21 @@ const CODIGOS_QUE_EL_DISENO_NOMBRA = [
   // Ronda de arreglo del 2026-10-04 (C14): los dos que `abrirProceso` ya lanzaba desde la Parte 1 y salían crudos.
   "recipe_archived",
   "recipe_version_not_found",
+  // Parte 2a, tarea 7 (2026-10-03): el guardián de pasos (diseño §4.2 y §4.4).
+  "paso_de_otra_receta",
+  "paso_no_corresponde",
+  "desviacion_sin_motivo",
+  // Parte 2a, tarea 8: la intervención del proceso sin paso, tipo ni valor de catálogo.
+  "intervencion_sin_acto",
+  // Parte 2a, tarea 10 (2026-10-04): una receta Libre no se elige por su id (diseño §5.2).
+  "receta_libre_no_se_elige",
+  // Parte 2a, tarea 11 (2026-10-03/04): las lecturas de cierre y su cadena de correcciones (diseño §5.3, adjudicación I4).
+  "lectura_de_cierre_ajena",
+  "lectura_reemplazada",
+  // Parte 2a, tarea 13 (adjudicación I13): los tres campos obligatorios de abrir un proceso.
+  "intent_required",
+  "process_grade_required",
+  "cherry_state_required",
 ];
 
 /**
@@ -268,6 +285,22 @@ const LO_QUE_EL_TEXTO_TIENE_QUE_DECIR: Record<string, Exigencia> = {
       "describía las dos primeras. No manda a ninguna pantalla.",
     es: { debe: [/divisi/i], noDebe: [SIN_PANTALLA_ES] },
     en: { debe: [/split/i], noDebe: [SIN_PANTALLA_EN] },
+  },
+  receta_libre_no_se_elige: {
+    por:
+      "Una Libre se define al abrir un proceso y no se elige de una lista, pero dividir y devolver a secado COPIAN su versión a otros procesos sin " +
+      "pasar por esta puerta (`dividirProcesoEnTx` y `devolverASecado`; `tests/recetas/libre.test.ts`, «un proceso Libre se divide y se devuelve…»): " +
+      "«sirve sólo a ése» / «serves only that one» prometía una exclusividad que el árbol no cumple (ronda de arreglo del 2026-10-14, hallazgo 5).",
+    es: { debe: [/Libre/, /no se elige de una lista/i], noDebe: [/sirve s[oó]lo/i, /s[oó]lo a [ée]se/i] },
+    en: { debe: [/free-form/i, /not chosen from a list/i], noDebe: [/serves only/i, /only that one/i] },
+  },
+  lectura_de_cierre_ajena: {
+    por:
+      "Lo lanza `marcarLecturasDeCierre` por las cuatro puertas. Las lecturas que un MANEJO del proceso puede marcar son las del lote del proceso " +
+      "O las de un descendiente suyo (`lecturasCandidatasDeCierre`, R5): el texto decía sólo «lecturas del lote del proceso» y callaba que la de un " +
+      "descendiente también vale, así que quien tenía una a la vista no sabía por qué le sirve o no (ronda de arreglo del 2026-10-14, hallazgo 9).",
+    es: { debe: [/lote del proceso/i, /descendiente/i] },
+    en: { debe: [/process's lot/i, /descendant/i] },
   },
 };
 

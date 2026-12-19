@@ -1,5 +1,5 @@
 import { tuesteVisible } from "./tuesteVisible";
-import type { ClassificationLevel } from "../rbac/types";
+import { CLASSIFICATION_LEVELS, permissionKey, type ClassificationLevel } from "../rbac/types";
 /**
  * Phase 1, ticket T1 (docs/implementation/PHASE_1_TECHNICAL_EXECUTION_PLAN.md
  * §8, §34). Canonical Lot + LotTransformation — the mechanism underneath
@@ -22,7 +22,7 @@ import type { ClassificationLevel } from "../rbac/types";
 import { prisma } from "../db";
 import { LIST_LIMIT, truncate } from "../listLimit";
 import { sortByName } from "../naturalOrder";
-import { can } from "../rbac/service";
+import { can, getResolvedAssignments } from "../rbac/service";
 import { recordAuditEvent } from "../audit";
 import type { Prisma, ProvenanceClass } from "../../generated/prisma/client";
 import { settleMassBalance } from "./balance";
@@ -34,8 +34,20 @@ import type { ByproductDestination, ByproductType, HoneyProcessAct } from "../..
 import { leerEnmiendas } from "./enmiendas";
 import { scopeTargetsFor } from "./objetivosDeAmbito";
 import { exigirPersonaPermitida, personasPermitidas, type Ancla } from "../people/quienLoHizo";
+import { UUID } from "../validation/uuid";
 
 export class TraceabilityAccessError extends Error {}
+
+/**
+ * Las dos lecturas que reciben el id de la URL (`/lots/[id]` y sus subrutas) lo
+ * comprueban aquí antes de ir a la base. Sin esto, `/lots/no-es-un-id` llegaba a
+ * Postgres, Prisma lanzaba `P2007` y la página —que sólo atrapa esta clase— daba
+ * un 500 en vez de «no existe» (2026-10-09). No se atrapa el error de Prisma: así
+ * cualquier otro sigue subiendo como lo que es.
+ */
+function exigirFormaDeId(lotId: string) {
+  if (!UUID.test(lotId)) throw new TraceabilityAccessError("lot_not_found");
+}
 
 /**
  * P0 §6 — `lot:override_balance`, held by Platform Admin and deliberately not
@@ -607,6 +619,25 @@ export interface LotVisibility {
   mode: "all" | "none" | "scoped";
   projectIds: string[];
   locationIds: string[];
+  /**
+   * Las clasificaciones que la cuenta puede ver, por objetivo (`PENDING_IMPLEMENTATIONS/014`, decisión
+   * de Daniel del 2026-10-14). `can()` exige, además del permiso, `classification:clear_<nivel>` —salvo
+   * para `public`—, y lo cuenta sumando las asignaciones que cubren ESE objetivo. `todo` vale para
+   * cualquier lote cuando `mode` es "all"; los mapas, por id, con los descendientes de cada ubicación ya
+   * dentro. Un nivel que no aparece no se lista.
+   */
+  niveles: {
+    todo: readonly ClassificationLevel[];
+    porProyecto: ReadonlyMap<string, readonly ClassificationLevel[]>;
+    porUbicacion: ReadonlyMap<string, readonly ClassificationLevel[]>;
+  };
+}
+
+const SIN_NIVELES: LotVisibility["niveles"] = { todo: [], porProyecto: new Map(), porUbicacion: new Map() };
+
+/** Lo que `can()` deja pasar con este conjunto de permisos: `public` siempre, el resto con su autorización. */
+function nivelesQueLimpia(permisos: ReadonlySet<string>): ClassificationLevel[] {
+  return CLASSIFICATION_LEVELS.filter((n) => n === "public" || permisos.has(permissionKey("classification", `clear_${n}`)));
 }
 
 /**
@@ -640,42 +671,42 @@ export async function resolveLotVisibility(
   // as "which may they view", asked of a different permission.
   action: "view" | "manage" | "export" = "view",
 ): Promise<LotVisibility> {
-  const now = new Date();
-  const assignments = await prisma.assignment.findMany({
-    where: {
-      userAccountId,
-      status: "active",
-      validFrom: { lte: now },
-      OR: [{ validTo: null }, { validTo: { gt: now } }],
-    },
-    include: { scope: true, roleProfile: { include: { permissions: { include: { permission: true } } } } },
-  });
+  // **Los permisos EFECTIVOS, los mismos de `can()`.** Esto leía `roleProfile.permissions` por su
+  // cuenta y se saltaba los ajustes por asignación (#357): quitarle a alguien `lot:view` le impedía
+  // abrir un lote y la lista, el tablero y el CSV se lo seguían enseñando. Decisión de Daniel,
+  // 2026-10-14.
+  const asignaciones = await getResolvedAssignments(userAccountId);
+  const permiso = permissionKey("lot", action);
+  const sumar = (destino: Set<string>, permisos: ResolvedAssignmentPermissions) => {
+    for (const [recurso, accion] of permisos) destino.add(permissionKey(recurso, accion));
+  };
 
-  const viewGranting = assignments.filter((a) =>
-    a.roleProfile.permissions.some((rp) => rp.permission.resourceType === "lot" && rp.permission.action === action),
-  );
+  // **Por OBJETIVO, como `can()`.** Para un objetivo, `can()` suma las asignaciones de plataforma y las
+  // de ESE objetivo exacto —no las de sus ancestros—, y exige ahí el permiso y la autorización de la
+  // clasificación. Así que el permiso de una asignación y la autorización de otra se juntan sólo si
+  // cubren lo mismo.
+  const dePlataforma = new Set<string>();
+  const exactos = { project: new Map<string, Set<string>>(), location: new Map<string, Set<string>>() };
+  for (const a of asignaciones) {
+    if (a.scope.scopeType === "platform") sumar(dePlataforma, a.permissions);
+    else if ((a.scope.scopeType === "project" || a.scope.scopeType === "location") && a.scope.scopeRefId) {
+      const mapa = exactos[a.scope.scopeType];
+      const permisos = mapa.get(a.scope.scopeRefId) ?? new Set<string>();
+      sumar(permisos, a.permissions);
+      mapa.set(a.scope.scopeRefId, permisos);
+    }
+  }
+  const conPlataforma = (permisos: ReadonlySet<string>) => new Set([...dePlataforma, ...permisos]);
 
-  if (viewGranting.some((a) => a.scope.scopeType === "platform")) {
-    return { mode: "all", projectIds: [], locationIds: [] };
+  const todo = dePlataforma.has(permiso) ? nivelesQueLimpia(dePlataforma) : [];
+
+  const porProyecto = new Map<string, ClassificationLevel[]>();
+  for (const [id, propios] of exactos.project) {
+    const permisos = conPlataforma(propios);
+    if (permisos.has(permiso)) porProyecto.set(id, nivelesQueLimpia(permisos));
   }
 
-  const projectIds = [
-    ...new Set(
-      viewGranting
-        .filter((a) => a.scope.scopeType === "project")
-        .map((a) => a.scope.scopeRefId)
-        .filter((id): id is string => id != null),
-    ),
-  ];
-  const asignadas = [
-    ...new Set(
-      viewGranting
-        .filter((a) => a.scope.scopeType === "location")
-        .map((a) => a.scope.scopeRefId)
-        .filter((id): id is string => id != null),
-    ),
-  ];
-  // **Y todo lo que cuelga de ellas.** `can()` sube por los ancestros del recurso desde ADR-144
+  // **Y todo lo que cuelga de cada ubicación.** `can()` sube por los ancestros del recurso desde ADR-144
   // —quien manda en la finca manda en lo que hay dentro—, pero esta LISTA miraba sólo el id exacto.
   // Las dos mitades discrepaban: la ficha de una parcela autorizaba y la lista no la enseñaba.
   //
@@ -683,32 +714,90 @@ export async function resolveLotVisibility(
   // parcelas y `getManageableContext` devolvía CERO, así que /plots salía vacío y parecía que las
   // parcelas hubieran desaparecido. No es ensanchar permisos: es reconocer la misma contención que
   // la comprobación por recurso ya aplica. Un HERMANO sigue fuera.
-  const locationIds = await conDescendientes(asignadas);
-
-  if (projectIds.length === 0 && locationIds.length === 0) {
-    return { mode: "none", projectIds: [], locationIds: [] };
+  //
+  // Una ubicación que cuelga de dos raíces ve la UNIÓN de lo que limpia cada una: `can()` contesta que
+  // sí en cuanto un ancestro reúne permiso y autorización. Las raíces se agrupan por niveles para bajar
+  // una vez por grupo, no una por raíz.
+  const raicesPorNiveles = new Map<string, { niveles: ClassificationLevel[]; ids: string[] }>();
+  for (const [id, propios] of exactos.location) {
+    const permisos = conPlataforma(propios);
+    if (!permisos.has(permiso)) continue;
+    const niveles = nivelesQueLimpia(permisos);
+    const grupo = raicesPorNiveles.get(niveles.join()) ?? { niveles, ids: [] };
+    grupo.ids.push(id);
+    raicesPorNiveles.set(niveles.join(), grupo);
   }
-  return { mode: "scoped", projectIds, locationIds };
+  const porUbicacion = new Map<string, ClassificationLevel[]>();
+  for (const { niveles, ids } of raicesPorNiveles.values()) {
+    for (const id of await conDescendientes(ids)) {
+      const ya = porUbicacion.get(id) ?? [];
+      porUbicacion.set(id, CLASSIFICATION_LEVELS.filter((n) => ya.includes(n) || niveles.includes(n)));
+    }
+  }
+
+  const niveles = { todo, porProyecto, porUbicacion };
+  if (todo.length > 0) return { mode: "all", projectIds: [], locationIds: [], niveles };
+  if (porProyecto.size === 0 && porUbicacion.size === 0) {
+    return { mode: "none", projectIds: [], locationIds: [], niveles: SIN_NIVELES };
+  }
+  return { mode: "scoped", projectIds: [...porProyecto.keys()], locationIds: [...porUbicacion.keys()], niveles };
 }
 
-function scopeOrClauses(visibility: LotVisibility): Array<{ projectId: { in: string[] } } | { locationId: { in: string[] } }> {
-  const clauses: Array<{ projectId: { in: string[] } } | { locationId: { in: string[] } }> = [];
-  if (visibility.projectIds.length) clauses.push({ projectId: { in: visibility.projectIds } });
-  if (visibility.locationIds.length) clauses.push({ locationId: { in: visibility.locationIds } });
-  return clauses;
+type ResolvedAssignmentPermissions = Awaited<ReturnType<typeof getResolvedAssignments>>[number]["permissions"];
+
+type ClausulaDeVisibilidad = {
+  projectId?: { in: string[] };
+  locationId?: { in: string[] };
+  classification?: { in: ClassificationLevel[] };
+};
+
+/** Sin condición de nivel cuando se limpian todos: no se le pide a la base un filtro que no filtra. */
+function filtroDeNiveles(niveles: readonly ClassificationLevel[]): Pick<ClausulaDeVisibilidad, "classification"> {
+  return niveles.length === CLASSIFICATION_LEVELS.length ? {} : { classification: { in: [...niveles] } };
 }
 
-/** Null return means "matches nothing" — the caller should short-circuit rather than query with an empty OR (which Prisma/Postgres would read as "matches everything"). */
+/**
+ * Las cláusulas de la lista, una por grupo de ids con los mismos niveles —la consulta crece con los
+ * conjuntos distintos de niveles, no con los ids—. Sirven igual para lotes que para muestras: las dos
+ * tablas tienen `projectId`, `locationId` y `classification`.
+ */
+function clausulasDeVisibilidad(visibility: LotVisibility): ClausulaDeVisibilidad[] {
+  const { todo, porProyecto, porUbicacion } = visibility.niveles;
+  const clausulas: ClausulaDeVisibilidad[] = [];
+  if (visibility.mode === "all") clausulas.push(filtroDeNiveles(todo));
+  for (const [campo, mapa] of [["projectId", porProyecto], ["locationId", porUbicacion]] as const) {
+    const grupos = new Map<string, { niveles: readonly ClassificationLevel[]; ids: string[] }>();
+    for (const [id, niveles] of mapa) {
+      // Con ámbito de plataforma, un id sólo añade algo si limpia un nivel que `todo` no limpia.
+      if (visibility.mode === "all" && niveles.every((n) => todo.includes(n))) continue;
+      const grupo = grupos.get(niveles.join()) ?? { niveles, ids: [] };
+      grupo.ids.push(id);
+      grupos.set(niveles.join(), grupo);
+    }
+    for (const { niveles, ids } of grupos.values()) clausulas.push({ [campo]: { in: ids }, ...filtroDeNiveles(niveles) });
+  }
+  return clausulas;
+}
+
+/**
+ * Null return means "matches nothing" — the caller should short-circuit rather than query with an empty OR (which Prisma/Postgres would read as "matches everything").
+ * `{}` sólo cuando la cuenta lo ve todo a todos los niveles: un ámbito de plataforma sin la autorización
+ * de `confidential` ya no es «sin filtro» (ficha 014).
+ */
 export function lotWhereFromVisibility(visibility: LotVisibility): Prisma.LotWhereInput | null {
-  if (visibility.mode === "all") return {};
-  if (visibility.mode === "none") return null;
-  return { OR: scopeOrClauses(visibility) };
+  return whereDeVisibilidad(visibility);
 }
 
 export function sampleWhereFromVisibility(visibility: LotVisibility): Prisma.SampleWhereInput | null {
-  if (visibility.mode === "all") return {};
+  return whereDeVisibilidad(visibility);
+}
+
+function whereDeVisibilidad(visibility: LotVisibility): { OR: ClausulaDeVisibilidad[] } | ClausulaDeVisibilidad | null {
   if (visibility.mode === "none") return null;
-  return { OR: scopeOrClauses(visibility) };
+  const clausulas = clausulasDeVisibilidad(visibility);
+  // Una cláusula vacía casa con todo, así que las demás sobran.
+  if (clausulas.some((c) => Object.keys(c).length === 0)) return {};
+  return clausulas.length === 1 ? clausulas[0]! : { OR: clausulas };
 }
 
 /**
@@ -725,6 +814,63 @@ export function sampleWhereFromVisibility(visibility: LotVisibility): Prisma.Sam
  * sube, porque un fallo de base leído como «no puedes» es un permiso denegado
  * en silencio.
  */
+/**
+ * El guardia de las MUESTRAS. Vivía privado en `samples.ts`; está aquí desde el 2026-10-12 para que la
+ * ficha del lote, el tueste y las mediciones pregunten al MISMO guardia (`PENDING_IMPLEMENTATIONS/005`,
+ * dominio `sample`, decisión de Daniel de ese día). `samples.ts` ya importa de este archivo, así que no hay
+ * ciclo. Como `requireLotAccess`, aprueba en cuanto UN candidato pasa.
+ */
+export async function requireSampleAccess(
+  userAccountId: string,
+  action: "manage" | "view",
+  candidates: ReadonlyArray<{ projectId?: string | null; locationId?: string | null; classification: ClassificationLevel }>,
+) {
+  for (const candidate of candidates) {
+    for (const target of scopeTargetsFor(candidate)) {
+      if (await can(userAccountId, action, "sample", target, candidate.classification)) return;
+    }
+  }
+  throw new TraceabilityAccessError("no_sample_access");
+}
+
+/**
+ * ¿Puede VER esta muestra? `sample:view` **o** `sample:manage` (Daniel, 2026-10-12). Aquí `manage` no
+ * implica `view` (`lib/rbac/catalog.ts`), y Farm Manager y Farm Operator sólo tienen `sample:manage`:
+ * exigir `view` les quitaría ver las muestras que toman ellos mismos. Sólo se traga la negativa.
+ */
+export async function puedeVerMuestra(
+  userAccountId: string,
+  ambito: { projectId?: string | null; locationId?: string | null; classification: ClassificationLevel },
+): Promise<boolean> {
+  for (const accion of ["view", "manage"] as const) {
+    try {
+      await requireSampleAccess(userAccountId, accion, [ambito]);
+      return true;
+    } catch (error) {
+      if (!(error instanceof TraceabilityAccessError)) throw error;
+    }
+  }
+  return false;
+}
+
+/**
+ * `donde`, acotado a las muestras que esta cuenta puede VER, o `null` si no puede ver ninguna. Es para
+ * las LISTAS con tope (`getActiveOperations`): el permiso se decide por ámbito —proyecto, ubicación y
+ * clasificación, que es todo lo que mira el predicado de arriba—, así que se pregunta una vez por cada
+ * ámbito que aparece y los permitidos vuelven a la consulta en el `where`. Filtrar la lista ya cortada
+ * dejaría a quien ve un proyecto como visor y otro como gestor sin las del segundo, tapadas por las más
+ * nuevas del primero. La regla de permisos es de Daniel (2026-10-12; `PENDING_IMPLEMENTATIONS/005`); que
+ * entre en la consulta, antes del tope, es de este arreglo.
+ */
+async function dondeVeLasMuestras(userAccountId: string, donde: Prisma.SampleWhereInput): Promise<Prisma.SampleWhereInput | null> {
+  const ambitos = await prisma.sample.groupBy({ by: ["projectId", "locationId", "classification"], where: donde });
+  const visibles: Prisma.SampleWhereInput[] = [];
+  for (const { projectId, locationId, classification } of ambitos) {
+    if (await puedeVerMuestra(userAccountId, { projectId, locationId, classification })) visibles.push({ projectId, locationId, classification });
+  }
+  return visibles.length === 0 ? null : { AND: [donde, { OR: visibles }] };
+}
+
 export async function puedeGestionarLote(
   userAccountId: string,
   lot: { projectId?: string | null; locationId?: string | null; classification: ClassificationLevel },
@@ -738,12 +884,18 @@ export async function puedeGestionarLote(
   }
 }
 
-export function lotMatchesVisibility(lot: { projectId: string | null; locationId: string | null }, visibility: LotVisibility): boolean {
-  if (visibility.mode === "all") return true;
+/** La misma regla que `lotWhereFromVisibility`, sobre un lote ya leído. Necesita su clasificación (ficha 014). */
+export function lotMatchesVisibility(
+  lot: { projectId: string | null; locationId: string | null; classification: ClassificationLevel },
+  visibility: LotVisibility,
+): boolean {
   if (visibility.mode === "none") return false;
+  const { todo, porProyecto, porUbicacion } = visibility.niveles;
+  const limpia = (niveles: readonly ClassificationLevel[] | undefined) => niveles?.includes(lot.classification) ?? false;
   return (
-    (lot.projectId != null && visibility.projectIds.includes(lot.projectId)) ||
-    (lot.locationId != null && visibility.locationIds.includes(lot.locationId))
+    (visibility.mode === "all" && limpia(todo)) ||
+    (lot.projectId != null && limpia(porProyecto.get(lot.projectId))) ||
+    (lot.locationId != null && limpia(porUbicacion.get(lot.locationId)))
   );
 }
 
@@ -851,8 +1003,8 @@ export async function getActiveOperations(userAccountId: string) {
       .map((run) => ({ run, lot: run.transformations[0]?.inputs[0]?.lot ?? null }))
       .filter((entry): entry is { run: T; lot: NonNullable<(typeof entry)["lot"]> } => entry.lot != null);
 
-  const activeFermentationRuns = withSourceLot(fermentationRunRows).filter((e) => lotMatchesVisibility(e.lot as { projectId: string | null; locationId: string | null }, visibility));
-  const activeDryingRuns = withSourceLot(dryingRunRows).filter((e) => lotMatchesVisibility(e.lot as { projectId: string | null; locationId: string | null }, visibility));
+  const activeFermentationRuns = withSourceLot(fermentationRunRows).filter((e) => lotMatchesVisibility(e.lot as Parameters<typeof lotMatchesVisibility>[0], visibility));
+  const activeDryingRuns = withSourceLot(dryingRunRows).filter((e) => lotMatchesVisibility(e.lot as Parameters<typeof lotMatchesVisibility>[0], visibility));
 
   const staleThreshold = new Date(Date.now() - ATTENTION_MEASUREMENT_STALENESS_HOURS * 60 * 60 * 1000);
   const activeLotIds = [
@@ -874,15 +1026,16 @@ export async function getActiveOperations(userAccountId: string) {
     .map((e) => e.lot as { id: string; lotCode: string })
     .filter((lot) => !recentlyMeasuredLotIds.has(lot.id));
 
+  // Las muestras pendientes de cata llevan su código en la pantalla: se enseñan sólo a quien puede verlas
+  // (`sample:view` o `sample:manage`), no a quien sólo ve el lote (Daniel, 2026-10-12;
+  // `PENDING_IMPLEMENTATIONS/005`). El permiso entra en la consulta, antes del tope de 50.
   const sampleWhere = sampleWhereFromVisibility(visibility);
-  const samplesAwaitingSensory =
+  const pendientesDeCata =
     sampleWhere === null
-      ? []
-      : await prisma.sample.findMany({
-          where: { ...sampleWhere, sourceLotId: { not: null }, blindMappings: { none: {} } },
-          orderBy: { createdAt: "desc" },
-          take: 50,
-        });
+      ? null
+      : await dondeVeLasMuestras(userAccountId, { ...sampleWhere, sourceLotId: { not: null }, blindMappings: { none: {} } });
+  const samplesAwaitingSensory =
+    pendientesDeCata === null ? [] : await prisma.sample.findMany({ where: pendientesDeCata, orderBy: { createdAt: "desc" }, take: 50 });
 
   return { activeFermentationRuns, activeDryingRuns, lotsNeedingMeasurement, samplesAwaitingSensory, sinAmbito: false };
 }
@@ -1007,6 +1160,7 @@ async function sujetosDeEnsayosYProceso(
  * cuenta lo que devuelve para un lote real.
  */
 export async function getLotDetail(userAccountId: string, lotId: string) {
+  exigirFormaDeId(lotId);
   const lot = await prisma.lot.findUnique({
     where: { id: lotId },
     // P3 §3 — the batch header marks a rejection stream; without the category
@@ -1023,7 +1177,7 @@ export async function getLotDetail(userAccountId: string, lotId: string) {
     transformations,
     quantityEvents,
     measurements,
-    samples,
+    todasLasMuestras,
     storageAssignments,
     tasks,
     perfilDeTueste,
@@ -1075,6 +1229,21 @@ export async function getLotDetail(userAccountId: string, lotId: string) {
     // whether to ask.
     prisma.apiaryHarvestEvent.findUnique({ where: { resultingLotId: lotId } }),
   ]);
+
+  // Las muestras se enseñan sólo a quien puede verlas: `sample:view` o `sample:manage` (Daniel, 2026-10-12;
+  // PENDING_IMPLEMENTATIONS/005). Quien sólo tiene `lot:view` —el Project Viewer— ve el lote SIN muestras, y
+  // con ellas desaparece lo que cuelga de esta lista: sus adjuntos, su vínculo sensorial y su auditoría.
+  // Una a una: cada muestra lleva su propio ámbito.
+  const samples: typeof todasLasMuestras = [];
+  for (const muestra of todasLasMuestras) {
+    if (await puedeVerMuestra(userAccountId, muestra)) samples.push(muestra);
+  }
+  // ¿Puede la ficha hablar de las muestras? Una lista vacía no lo dice: para el visor vacía es «no puedes
+  // verlas», no «no hay», y «Aún no se han tomado muestras» sería falso. Con muestras en el lote, puede si
+  // alguna le llega —la clasificación de una muestra no se copia del lote, y quien ve el lote puede no ver
+  // la muestra—; sin ninguna, si tiene el permiso sobre el lote. Así la presencia de la sección no le dice
+  // a quien no puede verlas qué lotes las tienen.
+  const puedeVerMuestras = todasLasMuestras.length > 0 ? samples.length > 0 : await puedeVerMuestra(userAccountId, lot);
 
   const fermentationRunIds = [...new Set(transformations.map((t) => t.fermentationRunId).filter((id): id is string => id != null))];
   const dryingRunIds = [...new Set(transformations.map((t) => t.dryingRunId).filter((id): id is string => id != null))];
@@ -1201,6 +1370,7 @@ export async function getLotDetail(userAccountId: string, lotId: string) {
     quantityEvents,
     measurements,
     samples,
+    puedeVerMuestras,
     fermentationRuns,
     dryingRuns,
     storageAssignments,
@@ -1438,6 +1608,7 @@ export async function getObserverCandidates(userAccountId: string, anclas: reado
 
 /** Lightweight lot fetch + view-access check for the simpler "record X" form pages, which don't need getLotDetail's full aggregation. */
 export async function getLotSummary(userAccountId: string, lotId: string) {
+  exigirFormaDeId(lotId);
   const lot = await prisma.lot.findUnique({ where: { id: lotId } });
   if (!lot) throw new TraceabilityAccessError("lot_not_found");
   await requireLotAccess(userAccountId, "view", [{ projectId: lot.projectId, locationId: lot.locationId, classification: lot.classification }]);

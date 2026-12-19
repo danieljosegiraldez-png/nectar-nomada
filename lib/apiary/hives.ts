@@ -14,11 +14,12 @@
 import { prisma } from "../db";
 import { TIPOS_DE_SITIO_DE_ABEJAS, esSitioDeAbejas, exigeTipoDeSitioDeAbejas, type TipoDeSitioDeAbejas } from "./sitioDeAbejas";
 import { LIST_LIMIT, truncate } from "../listLimit";
-import { can } from "../rbac/service";
+import { can, getResolvedAssignments } from "../rbac/service";
 import { classificationForTarget, loadScopeClassifications } from "../rbac/scopeClassification";
 import { recordAuditEvent } from "../audit";
 import { DEFAULT_NEW_RECORD_CLASSIFICATION } from "../traceability/lots";
 import type { ScopeTarget } from "../rbac/types";
+import { UUID } from "../validation/uuid";
 import type { ClassificationLevel, ColonyOriginType, ColonyStatus, DataQuality, Prisma, ProvenanceClass } from "../../generated/prisma/client";
 import { CATALOGO_DE_CAUSA_DE_PERDIDA, esClaseDeCausa, type ClaseDeCausa } from "./causaDePerdida";
 
@@ -487,6 +488,9 @@ export async function registrarFinDeColonia(userAccountId: string, input: Regist
 }
 
 export async function getHive(userAccountId: string, hiveId: string) {
+  // El id llega de la URL. Sin forma de UUID, Postgres rechazaba la conversión y Prisma lanzaba
+  // `P2007`, un 500 (PENDING_IMPLEMENTATIONS/026). Es una colmena que no existe.
+  if (!UUID.test(hiveId)) throw new ApiaryAccessError("hive_not_found");
   const hive = await prisma.hive.findUnique({
     where: { id: hiveId },
     include: {
@@ -518,20 +522,13 @@ interface ApiaryVisibility {
 }
 
 async function resolveApiaryVisibility(userAccountId: string, action: "view" | "manage" = "view"): Promise<ApiaryVisibility> {
-  const now = new Date();
-  const assignments = await prisma.assignment.findMany({
-    where: {
-      userAccountId,
-      status: "active",
-      validFrom: { lte: now },
-      OR: [{ validTo: null }, { validTo: { gt: now } }],
-    },
-    include: { scope: true, roleProfile: { include: { permissions: { include: { permission: true } } } } },
-  });
+  // Los permisos EFECTIVOS, los de `can()`: esto leía `roleProfile.permissions` y se saltaba los ajustes
+  // por asignación (#357) — quitado `apiary:view`, el apiario seguía en la lista; añadido, no salía.
+  // Decisión de Daniel, 2026-10-14. Para UN permiso, mirarlo asignación por asignación da lo mismo que
+  // sumarlas por objetivo como hace `can()`: la suma lo tiene si alguna lo tiene.
+  const assignments = await getResolvedAssignments(userAccountId);
 
-  const granting = assignments.filter((a) =>
-    a.roleProfile.permissions.some((rp) => rp.permission.resourceType === "apiary" && rp.permission.action === action),
-  );
+  const granting = assignments.filter((a) => a.permissions.some(([recurso, accion]) => recurso === "apiary" && accion === action));
 
   if (granting.some((a) => a.scope.scopeType === "platform")) {
     return { mode: "all", projectIds: [], locationIds: [] };
@@ -616,6 +613,8 @@ export async function getApiaryList(userAccountId: string) {
 }
 
 export async function getApiaryDetail(userAccountId: string, locationId: string) {
+  // Lo mismo que `getHive`: un id sin forma de UUID es un apiario que no existe, no un `P2007`.
+  if (!UUID.test(locationId)) throw new ApiaryAccessError("apiary_not_found");
   const location = await prisma.location.findUnique({
     where: { id: locationId },
     include: { hives: { include: { colonies: true }, orderBy: { identifier: "asc" } } },

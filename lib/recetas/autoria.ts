@@ -33,6 +33,7 @@
  * Los predicados de pantalla de `app/recipes/**` siguen preguntando por `edit_beneficio` hasta que ese editor los cambie por la misma
  * gemela. Esta tarea sólo la usa en `pasosDeLaVersion`.
  */
+import { cache } from "react";
 import { can } from "../rbac/service";
 import { CLASSIFICATION_NOT_APPLICABLE } from "../rbac/resolve";
 import { lugaresDeOrganizacion } from "../traceability/locations";
@@ -60,6 +61,25 @@ export async function exigeAutoriaDeReceta(userAccountId: string, organizationId
  * puede», es un id malo.
  */
 export async function puedeAutoriaDeReceta(userAccountId: string, organizationId: string | null): Promise<boolean> {
+  return autoriaEnLaPeticion(userAccountId, organizationId);
+}
+
+/**
+ * La pregunta de verdad, memorizada POR PETICIÓN con `cache` de React (2026-12-10).
+ *
+ * **Por qué: la cabecera y `/recipes` la hacen con los mismos argumentos.** Desde la entrada «Recetas» del menú la cabecera la pregunta en
+ * cada página (`escribeRecetasEnAlguna`), y `/recipes` la vuelve a preguntar por la misma organización. Medido con un espía sobre el
+ * render de la cabecera y de `/recipes` en la misma cuenta: la llamada de la cabecera se repite en la página para el Coffee Process Manager
+ * de finca, el de plataforma y el Platform Admin, y la página sola la hace 12 veces con 5 pares distintos para el de finca. Cada una son
+ * del orden de diez consultas (`can()` resuelve las asignaciones cada vez).
+ *
+ * **Por qué es seguro.** `cache` sólo memoriza dentro de un render de servidor (en el paquete `react-server`, la caché cuelga de la
+ * petición de Flight en curso; fuera de ella crea un `Map` nuevo en cada llamada —`getCacheForType` de
+ * `react-server-dom-webpack`—). Una acción de servidor corre fuera de ese render, y en las pruebas (vitest carga el paquete de cliente,
+ * donde `cache` es `fn.apply`) no memoriza nada: lo que se mide allí es el coste sin memorizar. Dentro de un render nadie cambia
+ * asignaciones ni ubicaciones, así que la respuesta no puede envejecer entre dos llamadas.
+ */
+const autoriaEnLaPeticion = cache(async (userAccountId: string, organizationId: string | null): Promise<boolean> => {
   try {
     await exigeAutoriaDeReceta(userAccountId, organizationId);
     return true;
@@ -67,4 +87,4 @@ export async function puedeAutoriaDeReceta(userAccountId: string, organizationId
     if (error instanceof RecipeError && error.message === "sin_permiso_de_autoria") return false;
     throw error;
   }
-}
+});

@@ -10,7 +10,8 @@
  * **Y al medirlo apareció uno de verdad**, en un archivo que nadie estaba tocando: ver la excepción.
  *
  * **Qué comprueba y qué no.** Sólo claves **literales** en archivos con **un solo** espacio de
- * nombres — con dos, `t(...)` no se puede atribuir sin interpretar el código. Las claves armadas
+ * nombres —varias llamadas a `useTranslations` del mismo cuentan como uno— porque con dos
+ * distintos, `t(...)` no se puede atribuir sin interpretar el código. Las claves armadas
  * con plantilla (`t(`estadoDelDato_${x}`)`) quedan fuera por construcción, y son 190: para ésas el
  * guardia es el tipo de la unión, no esto. La prueba imprime cuántas miró, porque un cero aquí se
  * leería como «todo bien».
@@ -48,13 +49,21 @@ describe("las claves de traducción que piden las pantallas existen", () => {
     const faltan: string[] = [];
     let miradas = 0;
     let archivosConUnEspacio = 0;
+    let archivosConVariasLlamadas = 0;
 
     for (const archivo of archivosDeApp()) {
       const src = readFileSync(archivo, "utf8");
       const espacios = [...src.matchAll(/(?:useTranslations|getTranslations)\(\s*["']([^"']+)["']\s*\)/g)].map((m) => m[1]);
-      if (espacios.length !== 1) continue;
+      // **Un espacio DISTINTO, no una llamada.** Hasta el 2026-12-15 esto decía `espacios.length !== 1`,
+      // y un archivo con seis `useTranslations("Traceability")` —uno por componente, que es lo normal—
+      // se saltaba entero: `ReporteDeVisitaForms.tsx` pedía `t("saving")`, que no existe, y el guardia
+      // pasó en verde porque nunca lo miró. Treinta archivos quedaban fuera así. El criterio que el
+      // encabezado ya prometía es «un solo espacio de nombres», y varias llamadas al mismo son uno.
+      const distintos = new Set(espacios);
+      if (distintos.size !== 1) continue;
       archivosConUnEspacio += 1;
-      const espacio = espacios[0]!;
+      if (espacios.length > 1) archivosConVariasLlamadas += 1;
+      const espacio = [...distintos][0]!;
       for (const m of src.matchAll(/\bt\(\s*(["'`])([^"'`$]*?)\1/g)) {
         const clave = m[2];
         if (!clave) continue;
@@ -73,6 +82,16 @@ describe("las claves de traducción que piden las pantallas existen", () => {
     // archivos. El umbral va holgado para que no salte por un refactor honesto, pero no en cero.
     expect(miradas, `sólo se miraron ${miradas} claves en ${archivosConUnEspacio} archivos: la prueba no está midiendo nada`)
       .toBeGreaterThan(1500);
+
+    // **El control que faltaba, y es el que habría cazado el hueco.** Más de 1.500 claves se miraban
+    // también cuando el guardia se saltaba los archivos con varias llamadas al mismo espacio: el
+    // umbral de arriba no distingue una versión de otra. Éste sí — con `espacios.length !== 1` da 0.
+    // Medido el 2026-12-15: 248 archivos y 3.325 claves (antes 218 y 2.848); 30 archivos con varias
+    // llamadas al mismo espacio, 477 claves, de las que sólo `Traceability.saving` faltaba.
+    expect(
+      archivosConVariasLlamadas,
+      "ningún archivo con varias llamadas a useTranslations del mismo espacio se miró: el guardia vuelve a contar llamadas en vez de espacios",
+    ).toBeGreaterThan(10);
 
     expect(faltan, "estas pantallas piden claves que no existen; saldría el nombre crudo de la clave").toEqual([]);
   });
