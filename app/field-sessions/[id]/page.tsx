@@ -19,7 +19,14 @@ import { ubicacionesEmparentadas } from "../../../lib/traceability/ubicacionesEm
 import { intervencionesVigentes } from "../../../lib/traceability/intervenciones";
 import { reentradaDeIntervencion } from "../../../lib/traceability/carenciaDeIntervencion";
 import { textoDeTipoDeManejo as textoDeTipoDeManejoDe } from "../../components/traceability/etiquetasDeManejo";
+import { randomUUID } from "node:crypto";
+import { GastoDeVisitaForm } from "../../components/traceability/GastoDeVisitaForm";
+import { consumosDeLaVisita } from "../../../lib/traceability/operations";
+import { DEFAULT_NEW_RECORD_CLASSIFICATION, puedeGestionarLote } from "../../../lib/traceability/lots";
 import { cajaDelRegistro, queSeHizo } from "../../../lib/apiary/queSeHizo";
+import { ValoracionDeInspeccionForm } from "../../components/apiary/ValoracionDeInspeccionForm";
+import { ventanaDeValoracion } from "../../../lib/apiary/valoracionDeInspeccion";
+import { ApiaryAccessError, requireApiaryAccess } from "../../../lib/apiary/hives";
 
 export const dynamic = "force-dynamic";
 
@@ -95,6 +102,49 @@ export default async function FieldSessionPage({ params }: { params: Promise<{ i
     ((pendiente.porProposito ? propositosConFaltas.length > 0 : pendiente.sinTocar.length > 0) || pendiente.retiros.length > 0);
 
   const enCurso = session.endedAt == null;
+
+  // Lo gastado en la visita (ADR-200, defectos sin decisión). La lista se ve abierta y cerrada; el
+  // formulario, sólo con la visita abierta y sólo a quien el servicio va a dejar escribir: el mismo
+  // guardia, `lot:manage` en el sitio de la jornada.
+  const gastos = await consumosDeLaVisita(id);
+  const puedeAnotarGasto =
+    enCurso &&
+    (await puedeGestionarLote(user.userAccountId, {
+      locationId: session.locationId,
+      classification: DEFAULT_NEW_RECORD_CLASSIFICATION,
+    }));
+  // La valoración del técnico, una por inspección de la visita (Anexo E: el campo de cierre;
+  // ADR-154). Se escribe con la visita ya cerrada. La sección sólo la ve quien tiene `apiary:manage`
+  // en el sitio de la visita —el guardia del servicio—, y el formulario sólo se ofrece mientras el
+  // servicio lo va a aceptar: la regla de plazo es la misma función, `ventanaDeValoracion`. La
+  // autorización de verdad sigue en el servicio, por la colmena de cada colonia.
+  const inspecciones = events.flatMap((e) => (e.inspection ? [e.inspection] : []));
+  const puedeValorar =
+    !enCurso &&
+    inspecciones.length > 0 &&
+    (await requireApiaryAccess(user.userAccountId, "manage", [{ locationId: session.locationId }]).then(
+      () => true,
+      (error: unknown) => {
+        if (error instanceof ApiaryAccessError) return false;
+        throw error;
+      },
+    ));
+  const valoracionAbierta = ventanaDeValoracion([session], new Date()) === null;
+
+  const listaDeGastos =
+    gastos.length === 0 ? (
+      <p className="nn-muted">{t("gastoNada")}</p>
+    ) : (
+      <ul>
+        {gastos.map((g) => (
+          <li key={g.id}>
+            {[g.materialName, g.quantity != null ? `${g.quantity.toString()} ${g.unit ?? ""}`.trim() : null, g.batchLabel, g.notes]
+              .filter(Boolean)
+              .join(" · ")}
+          </li>
+        ))}
+      </ul>
+    );
 
   // Spec §3.5 — avisa, no impide: sólo mientras la jornada sigue abierta, y para
   // las intervenciones emparentadas con el sitio de la jornada (misma regla que
@@ -297,6 +347,12 @@ export default async function FieldSessionPage({ params }: { params: Promise<{ i
           </section>
 
           <section className="nn-section">
+            <h2>{t("gastoHeading")}</h2>
+            {listaDeGastos}
+            {puedeAnotarGasto ? <GastoDeVisitaForm fieldSessionId={session.id} claveDeEnvio={randomUUID()} /> : null}
+          </section>
+
+          <section className="nn-section">
             <h2>{t("fieldSessionEndHeading")}</h2>
             <FieldSessionEndForm fieldSessionId={session.id} />
           </section>
@@ -327,6 +383,35 @@ export default async function FieldSessionPage({ params }: { params: Promise<{ i
               </p>
             </section>
           ) : null}
+          {puedeValorar ? (
+            <section className="nn-section">
+              <h2>{ta("valoracionHeading")}</h2>
+              <p className="nn-detail-meta">{ta("valoracionAyuda")}</p>
+              {reporteEmitido ? <p className="nn-detail-meta">{ta("valoracionTrasEmitir")}</p> : null}
+              {valoracionAbierta ? (
+                inspecciones.map((i) => (
+                  <ValoracionDeInspeccionForm
+                    key={i.id}
+                    fieldSessionId={session.id}
+                    inspectionId={i.id}
+                    guardada={i.assessment}
+                    caja={i.colony.hive.identifier}
+                  />
+                ))
+              ) : (
+                <>
+                  <p className="nn-muted">{ta("valoracionCerrada")}</p>
+                  <ul>
+                    {inspecciones.map((i) => (
+                      <li key={i.id}>
+                        <strong>{i.colony.hive.identifier}</strong>: {i.assessment ?? ta("reportNotRecorded")}
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
+            </section>
+          ) : null}
           {/* **El paso que faltaba, y el orden que importa.** `endedAt` dice
               cuándo se salió del sitio; `completedAt`, cuándo se terminó de
               escribir (A9.1 D4). Emitir el informe exige lo segundo, y nada lo
@@ -335,7 +420,17 @@ export default async function FieldSessionPage({ params }: { params: Promise<{ i
           {session.status === "draft" ? (
             <section className="nn-section">
               <h2>{t("visitCompleteHeading")}</h2>
-              <CompletarVisitaForm fieldSessionId={session.id} />
+              {/* Lo ya anotado viaja al formulario para que se vea al lado de su campo: dejar el
+                  campo vacío lo conserva (revisión de Apiario del 2026-10-08, V-1). */}
+              <CompletarVisitaForm
+                fieldSessionId={session.id}
+                anotado={{
+                  coloniesAliveCount: session.coloniesAliveCount,
+                  hivesPresentCount: session.hivesPresentCount,
+                  weatherObserved: session.weatherObserved,
+                  notes: session.notes,
+                }}
+              />
             </section>
           ) : (
             <section className="nn-section">
@@ -348,6 +443,12 @@ export default async function FieldSessionPage({ params }: { params: Promise<{ i
               <EmitirReporteForm fieldSessionId={session.id} />
             </section>
           )}
+          {gastos.length > 0 ? (
+            <section className="nn-section">
+              <h2>{t("gastoHeading")}</h2>
+              {listaDeGastos}
+            </section>
+          ) : null}
         </>
       )}
     </div>

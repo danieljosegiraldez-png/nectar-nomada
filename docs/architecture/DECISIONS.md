@@ -4483,6 +4483,31 @@ guardia que la despertaría es una prueba que afirme que **todo perfil con
 un camino que clasifique un lote más arriba— la fuga se vuelve alcanzable y esa
 prueba es la que tiene que caer.
 
+**Corregido el 2026-10-14: las listas ya filtran por clasificación (decisión de
+Daniel, `PENDING_IMPLEMENTATIONS/014`).** Seguía dormida —de las 17 escrituras de
+lotes y muestras que había ese día, ninguna clasifica por encima de `internal`—,
+pero el guardia de arriba **no habría caído** si alguien abría ese camino: vigila
+los perfiles, no las escrituras. Se cierra en el resolvedor, no en cada pantalla:
+`resolveLotVisibility` calcula por OBJETIVO qué niveles limpia la cuenta
+—sumando, como `can()`, las asignaciones de plataforma y las de ese objetivo
+exacto, no las de sus ancestros— y `lotWhereFromVisibility`,
+`sampleWhereFromVisibility` y `lotMatchesVisibility` filtran con eso. Las ocho
+superficies y la gemela de muestras lo heredan sin tocar una línea; el tueste,
+que con ámbito de plataforma se saltaba el filtro, ahora se fía del `where`. Un
+ámbito de plataforma sin `clear_confidential` ya no es «sin filtro».
+
+En el mismo cambio la lista lee los permisos **efectivos**
+(`getResolvedAssignments`, de `lib/rbac/service.ts`). Leía
+`roleProfile.permissions` y se saltaba los ajustes por asignación de #357:
+quitarle a alguien `lot:view` le impedía abrir un lote y la lista, el tablero y
+el CSV se lo seguían enseñando. Lo mismo en la lista de apiarios.
+
+La prueba es `tests/traceability/laListaVeLoQueVeCan.test.ts`: para once
+cuentas, primero que `can()` contesta lo que dice su tabla, y después que la
+lista trae exactamente eso. El guardia de arriba se queda, con otro porqué: un
+perfil que lista lotes sin limpiar `internal` ya no ve una fuga, ve una lista
+vacía de todo lo que se crea.
+
 **Decision 2 — Partner Field Collector is deliberately unchanged.** ADR-029
 decision 1 is not overturned. `partner.task` still holds one `internal` row and
 one `partner` row, and a partner seeing only the second is the property ADR-029
@@ -13147,6 +13172,25 @@ Entre paréntesis, la pregunta del registro de la que sale cada punto.
   - **La procedencia la fija el servicio a partir del dato** (ADR-038): `recommendation` cuando el
     compromiso no trae referencia de contrato, como Kiva hoy, y `original_record` cuando la trae. Así Kiva
     queda como la meta que es, y un pacto futuro quedará como pacto sin tocar nada.
+- **Nota del 2026-11-14 (paso 12, la pantalla para abrir la meta).** La pantalla pide lo que el Anexo E §9
+  pide al abrir **menos «colmenas comprometidas» y «referencia al contrato»**, así que hoy sólo puede guardar
+  `recommendation`. Las dos están fuera por dos motivos:
+  - la ficha rotula toda meta «meta de trabajo propuesta, no pactada», y con contrato diría algo falso;
+  - un número comprometido pasa por delante del cociente en el aviso de floración
+    (`lib/apiary/emplazamiento.ts`) y haría pasar un pacto por meta de trabajo.
+
+  El servicio ya aplica 12b, así que el día que haya un pacto sólo falta la pantalla. **Lo que faltaba decidir,
+  y es de Daniel:** qué rótulo y qué texto de alerta lleva una meta con contrato. Es la opción C de la
+  pregunta 23, que no se eligió.
+- **Decidido el 2026-11-28 por Daniel: se deja para cuando exista un contrato real.** Le llegaron tres
+  opciones:
+  - A, dejarlo hasta que exista un contrato real;
+  - B, «Meta pactada: N colmenas/ha», con el aviso de floración diciendo «faltan colmenas para lo pactado»;
+  - C, el rótulo de hoy más la referencia del contrato al lado.
+
+  Contestó «a». Hoy nadie tiene contrato, y Kiva tampoco. Así que la pantalla sigue sin ofrecer «colmenas
+  comprometidas» ni «referencia al contrato», y **esta pregunta no se vuelve a hacer** mientras no llegue un
+  contrato. Cuando llegue, se le pregunta el rótulo con el contrato delante.
 
 **§7 · Recomendaciones**
 

@@ -48,7 +48,7 @@ export default async function LotReportPage({ params }: { params: Promise<{ id: 
     report.assets.map(async (asset) => ({ asset, viewUrl: await getSignedUrlForAsset(asset.storageKey) })),
   );
 
-  const { lot, origins, ancestorLots, descendantLots, measurements, samples, sensoryLinkage, fermentationRuns, dryingRuns, storageAssignments } = report;
+  const { lot, origins, ancestorLots, descendantLots, measurements, samples, puedeVerMuestras, sensoryLinkage, fermentationRuns, dryingRuns, storageAssignments } = report;
 
   /**
    * En la zona del SITIO del lote, no en UTC. Un informe que dice que la
@@ -221,20 +221,23 @@ export default async function LotReportPage({ params }: { params: Promise<{ id: 
         )}
       </section>
 
-      <section className="nn-section">
-        <h2>{t("samplesHeading")}</h2>
-        {samples.length === 0 ? (
-          <p className="nn-muted">{t("noSamples")}</p>
-        ) : (
-          <ul>
-            {samples.map((s) => (
-              <li key={s.id}>
-                {s.sampleCode} ({s.sampleType})
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+      {/* Sin permiso de muestras la sección no se pinta: la lista llega vacía y «no hay muestras» sería falso. */}
+      {puedeVerMuestras ? (
+        <section className="nn-section">
+          <h2>{t("samplesHeading")}</h2>
+          {samples.length === 0 ? (
+            <p className="nn-muted">{t("noSamples")}</p>
+          ) : (
+            <ul>
+              {samples.map((s) => (
+                <li key={s.id}>
+                  {s.sampleCode} ({s.sampleType})
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      ) : null}
 
       {samples.some((s) => sensoryLinkage[s.id]?.length) ? (
         <section className="nn-section">

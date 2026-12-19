@@ -70,6 +70,15 @@ afterAll(async () => {
   await prisma.processRecipe.deleteMany({ where: assertDefinedWhere({ createdBy: cuenta }) });
   await prisma.assignment.deleteMany({ where: assertDefinedWhere({ userAccountId: cuenta }) });
   await prisma.scope.deleteMany({ where: assertDefinedWhere({ id: scopeId }) });
+  // Lo que escribieron los servicios lo firmó la cuenta de la corrida. Sin esto,
+  // borrar la cuenta deja esas filas con el actor a NULL (`ON DELETE SET NULL`):
+  // medido el 2026-10-13, 6 por corrida. Las cuentas se DESCUBREN por el RUN,
+  // no se heredan del `beforeAll`.
+  const personas = await prisma.person.findMany({ where: { displayName: { contains: RUN } }, select: { id: true } });
+  const cuentas = await prisma.userAccount.findMany({
+    where: { personId: { in: personas.map((p) => p.id) } }, select: { id: true } });
+  await prisma.auditEvent.deleteMany({
+    where: assertDefinedWhere({ actorUserAccountId: { in: cuentas.map((c) => c.id) } }) });
   await prisma.userAccount.deleteMany({ where: assertDefinedWhere({ id: cuenta }) });
   await prisma.person.deleteMany({ where: assertDefinedWhere({ displayName: { contains: RUN } }) });
   await prisma.location.deleteMany({ where: assertDefinedWhere({ id: plotId }) });
@@ -85,6 +94,9 @@ const tueste = (purpose: RoastPurpose, extra: { recipeVersionId?: string } = {})
   startedAt: new Date("2026-09-01T10:00:00Z"),
   provenanceClass: "direct_observation" as const,
   purpose,
+  // Desde el 2026-10-17 tostar desde el lote exige la carga (`charge_weight_required`); el lote de esta
+  // prueba no lleva libro de masa, así que la carga no descuenta nada y lo medido aquí no cambia.
+  chargeWeightKg: 0.2,
   ...extra,
 });
 

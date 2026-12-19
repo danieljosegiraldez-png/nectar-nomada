@@ -11,11 +11,17 @@ describe("cierre de secado — opciones honestas y consistentes", () => {
     expect(servicio).toContain('DRYING_OUTPUT_LOT_TYPES = ["parchment", "dry_cherry"]');
   });
 
+  // Lo que nace elegido en cada formulario. En la ficha, nada. En la última bandeja, nada salvo tras un RECHAZO, que repinta lo que el operario eligió
+  // (Tanda 3 del arreglo «un formulario rechazado se vacía»: `bajar.enviado`, y vacío sin él; que sin rechazo no se mande ninguno lo mide pintando
+  // `tests/formularios/secadoConservaLoEscrito.test.ts`).
+  const RUTAS = ["app/lots/[id]/page.tsx", "app/components/traceability/BandejasDelSecado.tsx"];
+  const sinElegir = (ruta: string, campo: string) => (ruta.endsWith("BandejasDelSecado.tsx") ? `{bajar.enviado?.${campo} ?? ""}` : '""');
+
   it("ninguno de los dos formularios preselecciona café verde", () => {
-    for (const ruta of ["app/lots/[id]/page.tsx", "app/components/traceability/BandejasDelSecado.tsx"]) {
+    for (const ruta of RUTAS) {
       const fuente = leer(ruta);
       expect(fuente).not.toContain('name="outputLotType" defaultValue="green"');
-      expect(fuente).toContain('name="outputLotType" defaultValue="" required');
+      expect(fuente).toContain(`name="outputLotType" defaultValue=${sinElegir(ruta, "outputLotType")} required`);
     }
   });
 
@@ -23,11 +29,11 @@ describe("cierre de secado — opciones honestas y consistentes", () => {
   // secado, y sin `target_reached` el reposo no arranca. Que lo pidan, sin valor preseleccionado,
   // lo vigila esta prueba; que la acción lo entregue al servicio, `desenlaceDelSecado.test.ts`.
   it("los dos formularios piden el desenlace, sin preseleccionar ninguno", () => {
-    for (const ruta of ["app/lots/[id]/page.tsx", "app/components/traceability/BandejasDelSecado.tsx"]) {
+    for (const ruta of RUTAS) {
       // Sin comentarios: un bloque JSX comentado conserva sus cadenas y dejaría esta prueba verde
       // con el campo quitado (revisión de Codex, 2026-10-04).
       const fuente = leer(ruta).replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
-      expect(fuente).toContain('name="endedOutcome" defaultValue="" required');
+      expect(fuente).toContain(`name="endedOutcome" defaultValue=${sinElegir(ruta, "endedOutcome")} required`);
       expect(fuente).toContain("DESENLACES_DEL_SECADO.map(");
     }
   });

@@ -354,7 +354,12 @@ export function veredictoDelLote(entrada: EntradaDelLote): VeredictoDeFase | Sin
   if (![...zonasPorEvento.values()].some((zonas) => zonas.length >= 2)) {
     limitaciones.push("UN_SOLO_PUNTO_DE_CAMA");
   }
-  if (!lecturas.some((m) => m.waterActivity != null)) {
+  const secado = evaluarSecado({ readings: lecturas, dryingStartedAt: entrada.fase.iniciadaEn, now: entrada.ahora });
+  // **La marca sale de la MISMA lectura que decide el estado, no de «alguna lectura».** El motor
+  // toma la aw sólo de su última lectura usable; con `lecturas.some(...)` una inspección anterior
+  // que sí la midió callaba el aviso mientras la última, sin aw, llegaba al objetivo por humedad
+  // (ADR-181 #18). `secado.waterActivity` es justo la aw que el motor usó (nula si no usó ninguna).
+  if (secado.waterActivity == null) {
     limitaciones.push("SIN_ACTIVIDAD_DE_AGUA");
   }
 
@@ -363,7 +368,7 @@ export function veredictoDelLote(entrada: EntradaDelLote): VeredictoDeFase | Sin
     perfil,
     ph: null,
     brix: null,
-    secado: evaluarSecado({ readings: lecturas, dryingStartedAt: entrada.fase.iniciadaEn, now: entrada.ahora }),
+    secado,
     reposo: null,
     limitaciones,
   };
