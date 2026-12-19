@@ -5,13 +5,23 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
 /**
- * **Las pantallas de carga y de error existen, y lo que dicen se puede leer** — R1 del plan
- * farm-to-green (ADR-197), decidido por Daniel el 2026-10-08.
+ * **Las pantallas de error existen, y lo que dicen se puede leer** — R1 del plan farm-to-green
+ * (ADR-197), decidido por Daniel el 2026-10-08.
  *
- * Hasta entonces el repositorio no tenía NINGÚN `loading.tsx`, `error.tsx` ni `global-error.tsx`:
- * una página del beneficio que fallaba enseñaba la pantalla técnica de Next, sin una frase en
- * español ni una salida. Esto exige los cinco archivos y renderiza la pantalla de error con los
- * textos reales, que es lo que el operario ve.
+ * Hasta entonces el repositorio no tenía NINGÚN `error.tsx` ni `global-error.tsx`: una página del
+ * beneficio que fallaba enseñaba la pantalla técnica de Next, sin una frase en español ni una
+ * salida. Esto exige los tres archivos y renderiza la pantalla de error con los textos reales, que
+ * es lo que el operario ve.
+ *
+ * **Sin `loading.tsx`, a propósito (medido el 2026-12-19, PR 691).** Un `loading.tsx` hace que Next
+ * transmita la página por partes, y al transmitir la respuesta sale con 200 aunque la página llame
+ * a `notFound()` o a `redirect()`: el estado ya no se puede cambiar. Aquí esas dos llamadas viven
+ * DENTRO de las páginas de `/lots` y `/beneficio` (el `proxy` sólo protege `/my-nectar`), así que con
+ * `loading.tsx` un visitante sin sesión recibía 200 donde hoy recibe 307 a `/login`. Medido con el
+ * build de producción: `/lots` y `/beneficio` daban 200 con él y 307 sin él, y `/plots` y
+ * `/apiaries`, que no lo tienen, 307 en el mismo build. Además `public/sw.js` guarda como copia
+ * buena toda navegación con `response.ok` bajo esos prefijos. Antes de volver a añadirlo hay que
+ * resolver las dos cosas.
  *
  * **Lo que NO comprueba:** que Next acepte los archivos. Eso lo dice `npm run build`, que falla si un
  * `error.tsx` no es componente de cliente; aquí sólo se adelanta esa exigencia leyendo la directiva.
@@ -21,9 +31,7 @@ const RAIZ = new URL("../..", import.meta.url).pathname;
 const ARCHIVOS = {
   errorGlobal: "app/global-error.tsx",
   errorDelBeneficio: "app/beneficio/error.tsx",
-  cargaDelBeneficio: "app/beneficio/loading.tsx",
   errorDeLotes: "app/lots/error.tsx",
-  cargaDeLotes: "app/lots/loading.tsx",
 } as const;
 
 const fuente = (ruta: string) => readFileSync(join(RAIZ, ruta), "utf8");
@@ -40,8 +48,8 @@ vi.mock("next-intl", async () => {
   };
 });
 
-describe("las pantallas de carga y de error", () => {
-  it("existen las cinco", () => {
+describe("las pantallas de error", () => {
+  it("existen las tres", () => {
     const faltan = Object.values(ARCHIVOS).filter((ruta) => !existsSync(join(RAIZ, ruta)));
     expect(faltan, `faltan: ${faltan.join(", ")}`).toEqual([]);
   });

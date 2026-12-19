@@ -4631,7 +4631,6 @@
     "equipoNectarNomada": "Equipo Néctar Nómada"
   },
   "Estados": {
-    "cargando": "Cargando…",
     "errorTitulo": "Algo falló al abrir esta pantalla.",
     "errorCuerpo": "Puedes reintentar, o volver al inicio.",
     "reintentar": "Reintentar",
