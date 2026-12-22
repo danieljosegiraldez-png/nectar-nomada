@@ -144,10 +144,17 @@ ticket); el diseño interno de cada ticket; las horas de CryoBloom B (provisiona
 
 ### Empiezan ya — no tocan archivos de la 2a
 
-**R1 — Pantallas de carga y de error.** `loading.tsx` y `error.tsx` en `/beneficio` y `/lots`, y un
+**R1 — Pantallas de error.** `error.tsx` en `/beneficio` y `/lots`, y un
 `global-error.tsx` (hoy **0** en el repositorio). **Aceptación:** si una página del beneficio falla, sale
 un mensaje en español con la vuelta al inicio. **Pruebas:** un guardia que exige esos archivos y cae si se
 borran. **Retroceso:** borrarlos. **Referencias:** `09` §12 «States».
+
+> **Corregido el 2026-12-19, por decisión de Daniel (PR 691): sin `loading.tsx`.** Este punto pedía
+> también pantallas de carga. Con un `loading.tsx` Next transmite la página por partes y responde 200
+> aunque la página llame a `redirect()` o `notFound()`: medido con el build de producción, sin sesión,
+> `/lots` y `/beneficio` daban 200 con ellas y 307 a `/login` sin ellas. Antes de volver a
+> proponerlas hay que resolver eso, y también que `public/sw.js` guarda como copia buena toda respuesta
+> correcta (`response.ok`). El comentario de `tests/arquitectura/pantallas-de-estado.test.ts` lo explica.
 
 **R2 — `/beneficio` se lee sin conexión.** Se añade a `OPERATOR_ROUTE_PREFIXES` de `public/sw.js` y se pone
 al día `tests/arquitectura/rutas-de-operador.test.ts`. **La cola de envíos de sus formularios va después
