@@ -26,9 +26,17 @@ al ver que la F1 ya estaba en `main`; lo único que aquel PR traía y la F1 no, 
   los `bloquesElegidos`, y su cabecera ya avisa de una limitación del lado contrario: una
   intervención dirigida sólo a PLANTAS llega con los bloques vacíos y se lee como «la parcela
   entera», así que avisa de más, nunca de menos.
+- **Ya hay dónde guardar la floración de una planta, sin pantalla** (añadido el 2026-12-22, medido
+  sobre `origin/main` `2c5346fb`): `SpecimenObservation` tiene los tipos `bloom_start`, `bloom_peak`
+  y `bloom_end`, y `recordSpecimenObservation` (`lib/traceability/specimens.ts`) las guarda. Nada en
+  `app/` ni en `lib/` la llama; sólo las pruebas. El aviso de floración no las lee: sale de
+  `PlotBloom` (`lib/traceability/floracion.ts`).
 
 ## Qué haría falta
 
+0. **Antes de nada, elegir dónde vive el dato:** reutilizar `SpecimenObservation` o añadir la columna
+   a `PlotBloom`. Las dos a la vez serían dos sitios para lo mismo. Si se reutiliza
+   `SpecimenObservation`, los pasos 1 y 2 cambian.
 1. **La columna `specimenId` en `PlotBloom`**, anulable, con su migración y `onDelete: Restrict`,
    como `plotBlockId`.
 2. **En `registrarFloracion`, comprobar que la planta sea de esa parcela** —`Specimen.locationId`— y,
