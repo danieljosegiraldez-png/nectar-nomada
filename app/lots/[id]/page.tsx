@@ -1605,11 +1605,6 @@ export default async function LotDetailPage({
             <ul>
               {auditEvents.map((ev) => (
                 <li key={ev.id}>
-                  {/* Un ensayo se marca como tal (Daniel, 2026-10-12): es historia de investigación dentro de la del lote.
-                      Sólo llega aquí si quien mira puede ver investigación; ver `sujetosDeEnsayosYProceso`. */}
-                  {ev.entityType === "treatment_batch" || ev.entityType === "processing_stage" ? (
-                    <span className="nn-badge">{t("historialEnsayo")}</span>
-                  ) : null}{" "}
                   {ev.operation} — {cuando(ev.occurredAt)}
                 </li>
               ))}

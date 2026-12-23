@@ -1,35 +1,35 @@
 /**
- * El «Historial» del lote incluye sus ENSAYOS y el PROCESO QUE LO CUBRE.
- * Decisiones de Daniel del 2026-10-12, `PENDING_IMPLEMENTATIONS/023`.
+ * El «Historial» del lote incluye el PROCESO QUE LO CUBRE, y NO incluye sus ENSAYOS.
+ * `PENDING_IMPLEMENTATIONS/023`.
  *
- * Hasta ese día `getLotDetail` dejaba fuera, con su cifra, dos familias de auditoría:
- * - `treatment_batch` (y sus etapas, `processing_stage`): la historia de un ensayo sobre el lote.
- *   Decisión: entra, **sólo para quien puede ver investigación** sobre ese ensayo. El Farm Operator
- *   no tiene `research:view`, y la ficha del lote no puede ser una puerta trasera a esos datos.
- * - `lot_process` (y `lot_process_intervention`, `lot_process_return`): el proceso se abre sobre la
- *   cereza y CUBRE a los lotes que salen de ella. Decisión: entra **toda la cadena** que devuelve
- *   `procesoQueCubre`, aunque se abriera en un lote de origen. Preguntarlo por `lotId` perdería la
+ * - `lot_process` (y `lot_process_intervention`, `lot_process_return`): el proceso se abre sobre la cereza y
+ *   CUBRE a los lotes que salen de ella. Decisión de Daniel del 2026-10-12: entra **toda la cadena** que
+ *   devuelve `procesoQueCubre`, aunque se abriera en un lote de origen. Preguntarlo por `lotId` perdería la
  *   primera generación, que es lo que `tests/arquitectura/proceso-por-el-resolvedor.test.ts` prohíbe.
+ * - `treatment_batch` (y sus etapas, `processing_stage`): la historia de un ensayo sobre el lote. Decisión de
+ *   Daniel del 2026-10-14: **no va aquí** («No, en su pantalla»), tampoco para quien puede ver investigación.
  *
  * **El montaje imita `bodegaConProceso.test.ts`:** el proceso se abre sobre la cereza A con una fecha
  * anterior a la transformación que saca B, así que lo que se pide es la ficha de B y el proceso es de A.
  *
  * **Las filas, y ninguna sobra:**
- * - el gerente (`research:view`) ve en B el proceso de A, su intervención, el ensayo y su etapa;
- * - el operario (sin `research:view`) ve el proceso y la intervención, y NO el ensayo ni su etapa;
+ * - el gerente y el operario ven en B el proceso de A y su intervención;
+ * - el ensayo de B y su etapa **no** aparecen ni para el gerente, que sí puede ver investigación: así la
+ *   ausencia no es un permiso que falta. En el mismo caso, el proceso SÍ aparece;
  * - *control negativo*: un proceso de un lote ajeno, sin parentesco, no aparece en B;
  * - *control positivo*: las filas existen en la tabla, para que un «no aparece» no se lea como «no se escribió».
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { prisma } from "../../lib/db";
+import { requireResearchAccess } from "../../lib/research/access";
 import { createLot, getLotDetail, recordTransformation } from "../../lib/traceability/lots";
 import { registrarIntervencion } from "../../lib/traceability/lotProcess";
 import { assertDefinedWhere } from "../helpers/assertDefinedWhere";
 import { abrirProcesoDePrueba, borrarProcesosDeLotesDonde } from "../helpers/procesoDePrueba";
 import { createTestOrganization, deleteTestOrganizations } from "../helpers/testOrganization";
 
-const RUN_ID = `histep-${Date.now()}`;
+const RUN_ID = `histpr-${Date.now()}`;
 const MARCA = `TEST ${RUN_ID}`;
 
 let projectId: string;
@@ -141,7 +141,7 @@ afterAll(async () => {
   await deleteTestOrganizations(RUN_ID);
 }, 60000);
 
-describe("el historial del lote incluye sus ensayos y el proceso que lo cubre", () => {
+describe("el historial del lote incluye el proceso que lo cubre, y no sus ensayos", () => {
   it("control positivo: las filas existen en la tabla", async () => {
     const filas = await prisma.auditEvent.findMany({
       where: { entityId: { in: [procesoDeA, intervencion, ensayo, etapa, procesoAjeno] } },
@@ -153,16 +153,20 @@ describe("el historial del lote incluye sus ensayos y el proceso que lo cubre", 
     }
   });
 
-  it("el gerente ve en B el proceso de A, su intervención, el ensayo y su etapa", async () => {
-    const vistos = await tipos(gerente);
-    expect(vistos).toContain(`lot_process:${procesoDeA}`);
-    expect(vistos).toContain(`lot_process_intervention:${intervencion}`);
-    expect(vistos).toContain(`treatment_batch:${ensayo}`);
-    expect(vistos).toContain(`processing_stage:${etapa}`);
+  it("el gerente y el operario ven en B el proceso de A y su intervención", async () => {
+    for (const quien of [gerente, operario]) {
+      const vistos = await tipos(quien);
+      expect(vistos).toContain(`lot_process:${procesoDeA}`);
+      expect(vistos).toContain(`lot_process_intervention:${intervencion}`);
+    }
   });
 
-  it("el operario, sin permiso de investigación, ve el proceso y NO el ensayo", async () => {
-    const vistos = await tipos(operario);
+  it("un ensayo no aparece en el historial del lote, ni para quien puede ver investigación", async () => {
+    // Sin este control, «no aparece» podría ser sólo que a quien mira le falta el permiso.
+    await expect(requireResearchAccess(gerente, "view", [{ projectId }])).resolves.toBeUndefined();
+
+    const vistos = await tipos(gerente);
+    // Y éste: la lectura sí trae historial, así que la ausencia de abajo no es un historial vacío.
     expect(vistos).toContain(`lot_process:${procesoDeA}`);
     expect(vistos).toContain(`lot_process_intervention:${intervencion}`);
     expect(vistos).not.toContain(`treatment_batch:${ensayo}`);

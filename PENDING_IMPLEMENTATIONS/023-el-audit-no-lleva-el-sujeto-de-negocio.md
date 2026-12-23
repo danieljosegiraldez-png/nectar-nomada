@@ -1,17 +1,26 @@
 # 023 · Una fila de `core.audit_event` no dice de qué LOTE habla
 
-**Estado: CERRADA el 2026-10-12.** Daniel contestó ese día las tres preguntas de esta ficha:
+**Estado: CERRADA.** Daniel contestó las tres preguntas de esta ficha el 2026-10-12, y el 2026-10-14
+cambió la de los ensayos. Sobre esa, manda la del 14.
 
 | pregunta | respuesta | qué se hizo |
 |---|---|---|
-| ¿Una fila de auditoría debe decir a qué lote pertenece sin consultar su entidad? | **No**: se sigue resolviendo al leer | Nada que construir, y ninguna fila histórica tocada. El punto ciego de los hechos borrados se queda, dicho. |
-| ¿La historia de un ensayo pertenece al historial del lote? | **Sí**, marcada como «Ensayo», y **sólo para quien puede ver investigación** sobre ese ensayo | `sujetosDeEnsayosYProceso` en `lib/traceability/lots.ts`: `treatment_batch` y `processing_stage`, con `research:view` pedido ensayo a ensayo. El Farm Operator no lo tiene, y no los ve. |
-| ¿El historial incluye el del proceso que cubre al lote, aunque se abriera en un ancestro? | **Sí, toda la cadena**: el vigente y los de arriba, o todos los de una mezcla | `lot_process`, `lot_process_intervention` y `lot_process_return`, por `procesoQueCubre`. Si el linaje es demasiado hondo, la página lo dice. |
+| ¿Una fila de auditoría debe decir a qué lote pertenece sin consultar su entidad? | **No**: se sigue resolviendo al leer (2026-10-12) | Nada que construir, y ninguna fila histórica tocada. El punto ciego de los hechos borrados se queda, dicho. |
+| ¿La historia de un ensayo pertenece al historial del lote? | **«No, en su pantalla»** (2026-10-14). El 12 había dicho que sí, marcada como «Ensayo». | `treatment_batch` y `processing_stage` **no** entran en el historial del lote, para nadie. |
+| ¿El historial incluye el del proceso que cubre al lote, aunque se abriera en un ancestro? | **Sí, toda la cadena**: el vigente y los de arriba, o todos los de una mezcla (2026-10-12) | `lot_process`, `lot_process_intervention` y `lot_process_return`, por `procesoQueCubre` (`sujetosDelProcesoQueCubre` en `lib/traceability/lots.ts`). Si el linaje es demasiado hondo, la página lo dice. |
 
-Lo guarda `tests/traceability/historialEnsayosYProceso.test.ts`, que caía con el código anterior en sus
-dos filas de «ve». Flip: quitar el filtro de investigación tumba la fila del operario; dejar fuera el proceso,
-o sus intervenciones, tumba las dos de «ve». Lo que sigue fuera del historial —`asset`, `store_allocation` y
-`drying_tray_weighing`— no era una pregunta: está nombrado con su razón en el propio bloque de sujetos.
+El PR #726 llegó a traer los ensayos marcados. Preguntado expresamente por ese PR, Daniel eligió «Que #726
+quite los ensayos», y el 2026-12-23 aprobó que se aplicara. Así que lo que ese PR hace es **sólo** lo del
+proceso.
+
+**Lo que NO está construido:** «en su pantalla» no es hoy una lista de cambios. La pantalla del ensayo
+(`/research/treatments/[id]`) no lee la auditoría, y este cambio no se la añade.
+
+Lo guarda `tests/traceability/historialDelProceso.test.ts`. Flip: dejar fuera los sujetos del proceso tumba
+los dos casos que lo esperan; volver a meter los ensayos tumba el de «un ensayo no aparece en el historial
+del lote», que comprueba en el mismo caso que el proceso sí aparece. Lo que sigue fuera del historial
+—`asset`, `store_allocation` y `drying_tray_weighing`— no era una pregunta: está nombrado con su razón en el
+propio bloque de sujetos.
 
 Lo que sigue es la ficha como se escribió el 2026-10-05.
 
