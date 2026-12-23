@@ -184,6 +184,14 @@ bandejas y retirar un equipo); el resto del diseño no tiene PR. Y sigue sin med
 `{ timeout: 60_000, maxWait: 10_000 }`, hoy en **7** archivos de `lib/` (eran 6; el séptimo es
 `lib/recetas/convertir.ts`), sin contrastar con Neon ni con el máximo de Vercel.
 
+#### Abierto tras el PR 1 «tanques» (#717; medido el 2026-12-22, detalle en su descripción)
+
+- **Tuyo:** tanques sin ubicar; candidatos por organización, no por beneficio; rótulo «Recipiente»; índice en
+  `vessel_equipment_id`; texto «conflicto de datos»; rutinas vencidas de equipos retirados; aviso «No ves ningún
+  equipo de medición», falso si todos están retirados; retirados sin fecha en Neon.
+- **Sin construir:** fin de tueste obligatorio (D8); releer el equipo en la transacción de `cargarBandeja` y
+  `recordRoastSession` (PR 2); guarda al archivar una cama con secado abierto.
+
 #### Guiones de datos que todavía dicen «Lote N» (rescatado de la entrada de Kiva Estate, medido el 2026-12-09)
 
 La entrada archivada del 2026-10-06 decía que siete guiones de datos llevan `Lote N` donde el renombrado dirá
