@@ -556,6 +556,7 @@
     "resumenTope": "{count} o más",
     "noHistory": "Aún no hay historial de auditoría registrado.",
     "historialSinProceso": "Este historial no incluye el proceso que cubre al lote: su linaje es demasiado hondo para leerlo.",
+    "historialConProcesoOculto": "Este historial no incluye todo el proceso que cubre al lote: una parte vive en un lote que no puedes ver.",
     "currentStageLabel": "Etapa: {stage}",
     "currentQuantityLabel": "Cantidad: {quantity} {unit}",
     "unitUnknown": "unidad desconocida",

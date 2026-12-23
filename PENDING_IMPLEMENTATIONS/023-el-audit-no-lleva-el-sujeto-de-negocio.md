@@ -9,6 +9,17 @@ cambió la de los ensayos. Sobre esa, manda la del 14.
 | ¿La historia de un ensayo pertenece al historial del lote? | **«No, en su pantalla»** (2026-10-14). El 12 había dicho que sí, marcada como «Ensayo». | `treatment_batch` y `processing_stage` **no** entran en el historial del lote, para nadie. |
 | ¿El historial incluye el del proceso que cubre al lote, aunque se abriera en un ancestro? | **Sí, toda la cadena**: el vigente y los de arriba, o todos los de una mezcla (2026-10-12) | `lot_process`, `lot_process_intervention` y `lot_process_return`, por `procesoQueCubre` (`sujetosDelProcesoQueCubre` en `lib/traceability/lots.ts`). Si el linaje es demasiado hondo, la página lo dice. |
 
+**Lo que entra del proceso, con sus límites:**
+
+- En una **mezcla** —también la que junta una rama con proceso y otra sin él— entra el **último proceso de cada
+  rama**, no su cadena completa: `procesoQueCubre` sube por cada rama hasta el primer lote que tenga proceso, toma
+  el más reciente y no sigue.
+- **Permisos:** sólo entran los procesos de los lotes que quien mira puede ver, con la misma regla que
+  `coberturaDelLote` (`lotesDuenosVisibles`). De uno oculto no entra nada —ni él, ni sus intervenciones, ni la
+  devolución a secado que lo abrió— y el «Historial» lo avisa (`historialConProcesoOculto`).
+- De las **devoluciones a secado** entran las que abrieron un proceso que cubre a este lote. Las de sus hermanas,
+  aunque partan del mismo proceso cerrado, no.
+
 El PR #726 llegó a traer los ensayos marcados. Preguntado expresamente por ese PR, Daniel eligió «Que #726
 quite los ensayos», y el 2026-12-23 aprobó que se aplicara. Así que lo que ese PR hace es **sólo** lo del
 proceso.
@@ -18,9 +29,14 @@ proceso.
 
 Lo guarda `tests/traceability/historialDelProceso.test.ts`. Flip: dejar fuera los sujetos del proceso tumba
 los dos casos que lo esperan; volver a meter los ensayos tumba el de «un ensayo no aparece en el historial
-del lote», que comprueba en el mismo caso que el proceso sí aparece. Lo que sigue fuera del historial
-—`asset`, `store_allocation` y `drying_tray_weighing`— no era una pregunta: está nombrado con su razón en el
-propio bloque de sujetos.
+del lote», que comprueba en el mismo caso que el proceso sí aparece; quitar el filtro de permisos tumba el de
+«quien ve la parte y no el lote de origen», y volver a buscar las devoluciones también por el proceso cerrado
+tumba el de «la devolución a secado de una parte».
+
+Lo que sigue fuera del historial son, entre otros, `asset`, `store_allocation` y `drying_tray_weighing`,
+nombrados con su razón en el propio bloque de sujetos, y `fermentation_run`, `fermentation_intervention`,
+`drying_run`, `labour_entry`, `material_consumption_entry` y `byproduct_batch`, que el bloque no nombra. Todos
+tienen escritor de auditoría en `lib/`, y ninguno era una de las tres preguntas.
 
 Lo que sigue es la ficha como se escribió el 2026-10-05.
 

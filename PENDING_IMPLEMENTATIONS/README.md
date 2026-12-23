@@ -46,8 +46,8 @@ de la rama PASS**, después de que el `diff` ya hubiera probado la copia idénti
 puede hacer una alarma es gritar sobre algo que acaba de salir bien.
 Y **023 · una fila de auditoría no dice de qué lote habla**, cerrada con las respuestas de Daniel del
 2026-10-12 y del 2026-10-14: el lote se sigue resolviendo al leer, y el historial del lote incluye el
-proceso que lo cubre, con toda su cadena. Los ensayos **no** entran: van en su pantalla, donde esa lista
-de cambios no está construida.
+proceso que lo cubre, con su cadena —en una mezcla, el último de cada rama—, sólo de los lotes que quien
+mira puede ver. Los ensayos **no** entran: van en su pantalla, donde esa lista de cambios no está construida.
 Y **009 · el único lector de `AuditEvent` no puede acertar**, cerrada el 2026-10-05 — **y su
 cierre anterior, del 2026-10-03, era falso con las tres comprobaciones en verde**: las tres
 miraban artefactos (existe el lector, no existe el comentario, existe el guardia) y ninguna

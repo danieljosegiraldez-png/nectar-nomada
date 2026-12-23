@@ -12,6 +12,12 @@
  * **El montaje imita `bodegaConProceso.test.ts`:** el proceso se abre sobre la cereza A con una fecha
  * anterior a la transformación que saca B, así que lo que se pide es la ficha de B y el proceso es de A.
  *
+ * **Dos límites de «toda la cadena»**, cada uno con su caso al final:
+ * - de un proceso que vive en un lote que quien mira no puede ver no entra nada, y la ficha avisa: la regla de
+ *   `coberturaDelLote`;
+ * - de las devoluciones a secado entran las que abrieron un proceso que cubre a ESTE lote, no las de sus
+ *   hermanas, aunque partieran del mismo proceso cerrado.
+ *
  * **Las filas, y ninguna sobra:**
  * - el gerente y el operario ven en B el proceso de A y su intervención;
  * - el ensayo de B y su etapa **no** aparecen ni para el gerente, que sí puede ver investigación: así la
@@ -23,8 +29,9 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { prisma } from "../../lib/db";
 import { requireResearchAccess } from "../../lib/research/access";
-import { createLot, getLotDetail, recordTransformation } from "../../lib/traceability/lots";
-import { registrarIntervencion } from "../../lib/traceability/lotProcess";
+import { createLot, getLotDetail, recordTransformation, TraceabilityAccessError } from "../../lib/traceability/lots";
+import { cerrarProceso, devolverASecado, registrarIntervencion, CATALOGO_MOTIVO_DEVOLUCION } from "../../lib/traceability/lotProcess";
+import { recordMeasurement } from "../../lib/traceability/measurements";
 import { assertDefinedWhere } from "../helpers/assertDefinedWhere";
 import { abrirProcesoDePrueba, borrarProcesosDeLotesDonde } from "../helpers/procesoDePrueba";
 import { createTestOrganization, deleteTestOrganizations } from "../helpers/testOrganization";
@@ -32,6 +39,7 @@ import { createTestOrganization, deleteTestOrganizations } from "../helpers/test
 const RUN_ID = `histpr-${Date.now()}`;
 const MARCA = `TEST ${RUN_ID}`;
 
+let organizationId: string;
 let projectId: string;
 let gerente: string;
 let operario: string;
@@ -54,8 +62,40 @@ async function cuenta(nombre: string, perfil: string, scopeId: string) {
 
 const tipos = async (quien: string) => new Set((await getLotDetail(quien, loteB)).auditEvents.map((e) => `${e.entityType}:${e.entityId}`));
 
+/** La ficha de `lote` como la ve `quien`: los sujetos de su historial y si avisa de que falta un proceso. */
+async function historial(quien: string, lote: string) {
+  const detalle = await getLotDetail(quien, lote);
+  return {
+    vistos: new Set(detalle.auditEvents.map((e) => `${e.entityType}:${e.entityId}`)),
+    conProcesoOculto: detalle.historialConProcesoOculto,
+  };
+}
+
+/** Una cereza con su propio proceso, abierto el 1 de marzo. Los dos casos del final parten de una. */
+async function cerezaConProceso(codigo: string) {
+  const id = (await createLot(gerente, { lotCode: `${RUN_ID}-${codigo}`, lotType: "cherry", organizationId, projectId })).id;
+  const proceso = (await abrirProcesoDePrueba(gerente, id, { startedAt: new Date("2026-03-01T12:00:00Z") })).id;
+  return { id, proceso };
+}
+
+/** Cierra por humedad en el objetivo: el único cierre desde el que se puede devolver a secado. */
+async function cerrarPorHumedad(lotId: string, lotProcessId: string) {
+  const medicion = await recordMeasurement(gerente, {
+    lotId, variable: "moisture", value: 11, unit: "%", occurredAt: new Date("2026-03-09T12:00:00Z"), provenanceClass: "measured_fact",
+  });
+  await cerrarProceso(gerente, { lotProcessId, endedAt: new Date("2026-03-10T12:00:00Z"), closingMoistureMeasurementId: medicion.id });
+}
+
+async function devolver(lotId: string) {
+  const motivo = await prisma.variableCatalogValue.findFirstOrThrow({
+    where: { value: "error_de_medicion", catalog: { key: CATALOGO_MOTIVO_DEVOLUCION } },
+    select: { id: true },
+  });
+  return devolverASecado(gerente, { lotId, motivoValueId: motivo.id, ocurrioEn: new Date("2026-03-12T12:00:00Z") });
+}
+
 beforeAll(async () => {
-  const organizationId = await createTestOrganization(RUN_ID);
+  organizationId = await createTestOrganization(RUN_ID);
   projectId = (await prisma.project.create({ data: { name: `${MARCA} proyecto`, status: "approved", classification: "internal" } })).id;
   const scope = await prisma.scope.create({ data: { scopeType: "project", scopeRefId: projectId } });
   gerente = await cuenta("Gerente", "Farm Manager", scope.id);
@@ -112,6 +152,8 @@ afterAll(async () => {
   }
   await prisma.protocol.deleteMany({ where: assertDefinedWhere({ name: `${MARCA} protocolo` }) });
   if (loteIds.length) await borrarProcesosDeLotesDonde({ id: { in: loteIds } });
+  // Después de los procesos: la medición que cierra uno está referenciada con RESTRICT.
+  if (loteIds.length) await prisma.measurement.deleteMany({ where: assertDefinedWhere({ lotId: { in: loteIds } }) });
   const transformaciones = loteIds.length
     ? await prisma.lotTransformation.findMany({ where: { OR: [{ inputs: { some: { lotId: { in: loteIds } } } }, { outputs: { some: { lotId: { in: loteIds } } } }] }, select: { id: true } })
     : [];
@@ -131,9 +173,16 @@ afterAll(async () => {
   const cuentas = personas.flatMap((p) => (p.userAccount ? [p.userAccount.id] : []));
   if (cuentas.length) {
     await prisma.assignment.deleteMany({ where: assertDefinedWhere({ userAccountId: { in: cuentas } }) });
+    // Lo demás que firmaron (mediciones, cierres): borrar la cuenta antes lo dejaría sin actor.
+    await prisma.auditEvent.deleteMany({ where: assertDefinedWhere({ actorUserAccountId: { in: cuentas } }) });
     await prisma.userAccount.deleteMany({ where: assertDefinedWhere({ id: { in: cuentas } }) });
   }
   await prisma.person.deleteMany({ where: assertDefinedWhere({ displayName: { startsWith: MARCA } }) });
+  const parcelas = (await prisma.location.findMany({ where: { name: { startsWith: MARCA } }, select: { id: true } })).map((p) => p.id);
+  if (parcelas.length) {
+    await prisma.scope.deleteMany({ where: assertDefinedWhere({ scopeType: "location" as const, scopeRefId: { in: parcelas } }) });
+    await prisma.location.deleteMany({ where: assertDefinedWhere({ id: { in: parcelas } }) });
+  }
   if (projectId) {
     await prisma.scope.deleteMany({ where: assertDefinedWhere({ scopeType: "project" as const, scopeRefId: projectId }) });
     await prisma.project.deleteMany({ where: assertDefinedWhere({ id: projectId }) });
@@ -176,4 +225,66 @@ describe("el historial del lote incluye el proceso que lo cubre, y no sus ensayo
   it("control negativo: el proceso de un lote sin parentesco no aparece", async () => {
     expect(await tipos(gerente)).not.toContain(`lot_process:${procesoAjeno}`);
   });
+
+  it("quien ve la parte y no el lote de origen no recibe nada del proceso de origen, sí lo suyo, y la ficha avisa", async () => {
+    const origen = await cerezaConProceso("D");
+    const valor = await prisma.variableCatalogValue.findFirstOrThrow({ where: { catalog: { key: "condicion_oxigeno" } }, select: { id: true } });
+    const delOrigen = (await registrarIntervencion(gerente, { lotProcessId: origen.proceso, catalogValueId: valor.id, occurredAt: new Date("2026-03-01T18:00:00Z") })).id;
+    const paso = await recordTransformation(gerente, {
+      transformationType: "stage_change", occurredAt: new Date("2026-03-02T12:00:00Z"), provenanceClass: "original_record",
+      inputs: [{ lotId: origen.id, quantity: null, unit: null }],
+      outputs: [{ lotCode: `${RUN_ID}-E`, lotType: "processing", quantity: null, unit: null }],
+    });
+    const parte = paso.outputLots[0]!.id;
+    await cerrarPorHumedad(origen.id, origen.proceso);
+
+    // La única escritura cruda: la salida hereda el proyecto y la parcela de su entrada, y ningún servicio mueve un
+    // lote de parcela. `soloParte` se asigna a esa parcela y a nada más.
+    const parcela = (await prisma.location.create({
+      data: { locationType: "plot", name: `${MARCA} parcela`, organizationId, status: "approved", classification: "internal" },
+    })).id;
+    await prisma.lot.update({ where: { id: parte }, data: { locationId: parcela } });
+    const scope = await prisma.scope.create({ data: { scopeType: "location", scopeRefId: parcela } });
+    const soloParte = await cuenta("SoloParte", "Farm Operator", scope.id);
+    // La continuación vive en la parte: ése es el proceso que `soloParte` sí puede ver.
+    const { continuacion, devolucion } = await devolver(parte);
+
+    // Control de los permisos: sin éste, «no recibe» podría ser que ve los dos lotes, o ninguno.
+    await expect(getLotDetail(soloParte, origen.id)).rejects.toThrow(TraceabilityAccessError);
+    const recortado = await historial(soloParte, parte);
+    expect(recortado.vistos).toContain(`lot_process:${continuacion.id}`);
+    expect(recortado.vistos).toContain(`lot_process_return:${devolucion.id}`);
+    expect(recortado.vistos).not.toContain(`lot_process:${origen.proceso}`);
+    expect(recortado.vistos).not.toContain(`lot_process_intervention:${delOrigen}`);
+    expect(recortado.conProcesoOculto).toBe(true);
+
+    // Control: quien ve los dos lotes recibe las cuatro, y sin aviso.
+    const entero = await historial(gerente, parte);
+    for (const k of [`lot_process:${origen.proceso}`, `lot_process_intervention:${delOrigen}`, `lot_process:${continuacion.id}`, `lot_process_return:${devolucion.id}`]) {
+      expect(entero.vistos, k).toContain(k);
+    }
+    expect(entero.conProcesoOculto).toBe(false);
+  }, 30000);
+
+  it("la devolución a secado de una parte sale en ella y no en su hermana", async () => {
+    const origen = await cerezaConProceso("F");
+    await cerrarPorHumedad(origen.id, origen.proceso);
+    const division = await recordTransformation(gerente, {
+      transformationType: "split", occurredAt: new Date("2026-03-11T12:00:00Z"), provenanceClass: "original_record",
+      inputs: [{ lotId: origen.id, quantity: null, unit: null }],
+      outputs: ["G1", "G2"].map((s) => ({ lotCode: `${RUN_ID}-${s}`, lotType: "processing" as const, quantity: null, unit: null })),
+    });
+    const [devuelta, hermana] = division.outputLots.map((l) => l.id);
+    const { continuacion, devolucion } = await devolver(devuelta!);
+
+    const enLaDevuelta = await historial(gerente, devuelta!);
+    expect(enLaDevuelta.vistos).toContain(`lot_process_return:${devolucion.id}`);
+    expect(enLaDevuelta.vistos).toContain(`lot_process:${continuacion.id}`);
+
+    const enLaHermana = await historial(gerente, hermana!);
+    // Control: la hermana sí lee el proceso de origen, así que la ausencia de abajo no es un historial sin proceso.
+    expect(enLaHermana.vistos).toContain(`lot_process:${origen.proceso}`);
+    expect(enLaHermana.vistos).not.toContain(`lot_process_return:${devolucion.id}`);
+    expect(enLaHermana.vistos).not.toContain(`lot_process:${continuacion.id}`);
+  }, 30000);
 });
