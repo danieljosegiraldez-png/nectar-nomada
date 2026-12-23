@@ -10,6 +10,7 @@ idea se pierda cuando la respuesta es «ahora no».
 |---|------|---------------|
 | [002](002-reconciliacion-de-medios-r2.md) | Reconciliar `core.asset` con el bucket R2 | Todavía no hay fotos reales |
 | [005](005-enumerar-rutas-privilegiadas.md) | Probar la frontera de RBAC, no sólo el router | Nada — trabajo pendiente |
+| [028](028-la-floracion-de-un-especimen.md) | La floración se anota por parcela, microparcela o bloque, **no por planta** | Un caso real · decisión de Daniel, 2026-10-16 |
 
 Hecho y retirado de esta lista: **004 · apuntar `nectarnomada.com` al sitio
 público**, resuelto el 2026-08-28, y **008 · un test hermético nuevo no corre en
