@@ -100,11 +100,22 @@ export async function recalcularVeredicto(tx: Prisma.TransactionClient, lotId: s
 }
 
 /**
- * El veredicto guardado de un lote, para pintarlo. **Sin principal**: lo llaman la ficha del lote y
- * la pantalla de pedidos, que ya autorizaron lo que enseñan.
+ * El veredicto guardado de un lote, para pintarlo. **Sin principal**: lo llama la ficha del lote, que
+ * ya autorizó el lote y trae en `lotesVisibles` los relacionados que quien mira puede ver.
+ *
+ * Las masas y el motivo resumen las salidas de sus selecciones: si alguna no está ahí, sale sólo el juicio.
  */
-export async function veredictoDeCalidadDelLote(lotId: string) {
-  return prisma.veredictoDeCalidadDePedido.findUnique({ where: { lotId } });
+export async function veredictoDeCalidadDelLote(lotId: string, lotesVisibles: ReadonlySet<string>) {
+  const veredicto = await prisma.veredictoDeCalidadDePedido.findUnique({ where: { lotId } });
+  if (!veredicto) return null;
+  const salidas = await prisma.lotTransformationOutput.findMany({
+    where: { transformation: { transformationType: "selection", inputs: { some: { lotId } } } },
+    select: { lotId: true },
+  });
+  const { juicio, motivo, insumoKg, aceptadoKg, verdeKg, flotesKg, selecciones } = veredicto;
+  return salidas.every((s) => lotesVisibles.has(s.lotId))
+    ? { juicio, motivo, masas: { insumoKg, aceptadoKg, verdeKg, flotesKg, selecciones } }
+    : { juicio, motivo: null, masas: null };
 }
 
 /**

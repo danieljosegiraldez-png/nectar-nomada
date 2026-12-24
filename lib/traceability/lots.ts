@@ -611,8 +611,13 @@ export async function getLotLineage(userAccountId: string, lotId: string) {
     SELECT DISTINCT output_lot_id AS lot_id, depth FROM descent ORDER BY depth ASC;
   `;
 
-  const ancestorLotIds = ancestors.map((r) => r.lot_id);
-  const descendantLotIds = descendants.map((r) => r.lot_id);
+  // Cada lote de la genealogía se autoriza por separado. De los que no se ven sólo sale cuántos son.
+  const todosLosAncestros = ancestors.map((r) => r.lot_id);
+  const todosLosDerivados = descendants.map((r) => r.lot_id);
+  const visibles = await lotesDuenosVisibles(userAccountId, lotId, [...todosLosAncestros, ...todosLosDerivados]);
+  const ancestorLotIds = todosLosAncestros.filter((id) => visibles.has(id));
+  const descendantLotIds = todosLosDerivados.filter((id) => visibles.has(id));
+  const contarOcultos = (ids: string[]) => new Set(ids.filter((id) => !visibles.has(id))).size;
 
   // Resolve the ids to lot codes here rather than leaving the page to render
   // "32311e6d" (ADR-080). A batch's parent means something as "PE-98" and
@@ -632,6 +637,9 @@ export async function getLotLineage(userAccountId: string, lotId: string) {
     descendantLotIds,
     /** id → lotCode for everything in `ancestorLotIds` and `descendantLotIds`. */
     lotCodesById: new Map(related.map((l) => [l.id, l.lotCode])),
+    /** Cuántos lotes de origen y derivados hay que quien mira no puede ver. */
+    ancestrosOcultos: contarOcultos(todosLosAncestros),
+    derivadosOcultos: contarOcultos(todosLosDerivados),
   };
 }
 
@@ -1130,6 +1138,60 @@ async function sujetosDelProcesoQueCubre(
   };
 }
 
+type TransformacionConLotes = Prisma.LotTransformationGetPayload<{ include: { inputs: true; outputs: true } }>;
+
+/**
+ * Una operación vista por quien no puede ver alguno de sus lotes: se queda lo que es de los que sí ve, y
+ * `lotesOcultos` dice cuántos faltan. Las notas y las cifras de la operación entera no salen.
+ *
+ * **Se enumera campo por campo, sin `...t`**: el tipo obliga a decidir cada columna nueva.
+ */
+function recortarTransformacion(
+  t: TransformacionConLotes,
+  visibles: ReadonlySet<string>,
+): TransformacionConLotes & { lotesOcultos: number } {
+  const inputs = t.inputs.filter((i) => visibles.has(i.lotId));
+  const outputs = t.outputs.filter((o) => visibles.has(o.lotId));
+  const entradasOcultas = t.inputs.length - inputs.length;
+  const salidasOcultas = t.outputs.length - outputs.length;
+  if (entradasOcultas + salidasOcultas === 0) return { ...t, lotesOcultos: 0 };
+
+  return {
+    id: t.id,
+    transformationType: t.transformationType,
+    occurredAt: t.occurredAt,
+    createdAt: t.createdAt,
+    provenanceClass: t.provenanceClass,
+    selectionMethodValueId: t.selectionMethodValueId,
+    roastSessionId: t.roastSessionId,
+    honeyProcessActs: t.honeyProcessActs,
+    // Los envases describen las salidas; una corrida, la entrada que la corrió.
+    packageCount: salidasOcultas ? null : t.packageCount,
+    packageNetMassG: salidasOcultas ? null : t.packageNetMassG,
+    fermentationRunId: entradasOcultas ? null : t.fermentationRunId,
+    dryingRunId: entradasOcultas ? null : t.dryingRunId,
+    notes: null,
+    sourceReference: null,
+    equipmentNote: null,
+    equipmentId: null,
+    honeyProcessOtherNote: null,
+    declaredLossQuantity: null,
+    declaredLossUnit: null,
+    declaredLossReason: null,
+    unexplainedQuantity: null,
+    condicionDePesaje: null,
+    custodyOut: null,
+    custodyIn: null,
+    operatorPersonId: null,
+    createdBy: null,
+    performedByOrganizationId: null,
+    performedAtLocationId: null,
+    inputs,
+    outputs,
+    lotesOcultos: entradasOcultas + salidasOcultas,
+  };
+}
+
 /**
  * Full Lot Detail aggregation (§23) — everything the page needs in one
  * call except current quantity (lib/traceability/quantity.ts's
@@ -1271,8 +1333,21 @@ export async function getLotDetail(userAccountId: string, lotId: string) {
   // a quien no puede verlas qué lotes las tienen.
   const puedeVerMuestras = todasLasMuestras.length > 0 ? samples.length > 0 : await puedeVerMuestra(userAccountId, lot);
 
-  const fermentationRunIds = [...new Set(transformations.map((t) => t.fermentationRunId).filter((id): id is string => id != null))];
-  const dryingRunIds = [...new Set(transformations.map((t) => t.dryingRunId).filter((id): id is string => id != null))];
+  // Los lotes relacionados que quien mira puede ver: su genealogía (ya filtrada) y los que comparten una
+  // operación con él, que pueden no estar en ella (una hermana). **Todo lo que viene de otro lote sale de este
+  // conjunto**, aquí, en el informe y en la página.
+  const lotesVisibles = new Set([
+    ...(await lotesDuenosVisibles(userAccountId, lotId, transformations.flatMap((t) => [...t.inputs, ...t.outputs].map((x) => x.lotId)))),
+    ...lineage.ancestorLotIds,
+    ...lineage.descendantLotIds,
+  ]);
+  const operaciones = transformations.map((t) => recortarTransformacion(t, lotesVisibles));
+  const operacionesRecortadas = new Set(operaciones.filter((t) => t.lotesOcultos > 0).map((t) => t.id));
+  const hayLotesOcultos = lineage.ancestrosOcultos + lineage.derivadosOcultos > 0 || operacionesRecortadas.size > 0;
+
+  // De las operaciones YA recortadas: la corrida de un lote que no se ve no se consulta, ni lo que cuelga de ella.
+  const fermentationRunIds = [...new Set(operaciones.map((t) => t.fermentationRunId).filter((id): id is string => id != null))];
+  const dryingRunIds = [...new Set(operaciones.map((t) => t.dryingRunId).filter((id): id is string => id != null))];
 
   // El proceso que cubre al lote: sus propias consultas, antes del lote que lee el historial.
   const delProceso = await sujetosDelProcesoQueCubre(userAccountId, lot.id);
@@ -1395,8 +1470,10 @@ export async function getLotDetail(userAccountId: string, lotId: string) {
   return {
     lot,
     lineage,
+    lotesVisibles,
+    hayLotesOcultos,
     origenApicola,
-    transformations,
+    transformations: operaciones,
     quantityEvents,
     measurements,
     samples,
@@ -1405,7 +1482,10 @@ export async function getLotDetail(userAccountId: string, lotId: string) {
     dryingRuns,
     storageAssignments,
     tasks,
-    auditEvents,
+    // Del registro de una operación recortada queda qué se hizo y cuándo, no lo que decía.
+    auditEvents: auditEvents.map((e) =>
+      e.entityType === "lot_transformation" && operacionesRecortadas.has(e.entityId) ? { ...e, reason: null, before: null, after: null } : e,
+    ),
     /** El historial no pudo leer el proceso que cubre al lote: linaje demasiado hondo. La página lo dice. */
     historialSinProceso: delProceso.procesoIlegible,
     /** Algún proceso que cubre al lote vive en un lote que quien mira no ve, y no entró. La página lo dice. */

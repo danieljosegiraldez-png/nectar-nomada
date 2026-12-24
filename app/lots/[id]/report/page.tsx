@@ -48,7 +48,7 @@ export default async function LotReportPage({ params }: { params: Promise<{ id: 
     report.assets.map(async (asset) => ({ asset, viewUrl: await getSignedUrlForAsset(asset.storageKey) })),
   );
 
-  const { lot, origins, ancestorLots, descendantLots, measurements, samples, puedeVerMuestras, sensoryLinkage, fermentationRuns, dryingRuns, storageAssignments } = report;
+  const { lot, lineage, hayLotesOcultos, origins, ancestorLots, descendantLots, measurements, samples, puedeVerMuestras, sensoryLinkage, fermentationRuns, dryingRuns, storageAssignments } = report;
 
   /**
    * En la zona del SITIO del lote, no en UTC. Un informe que dice que la
@@ -59,6 +59,9 @@ export default async function LotReportPage({ params }: { params: Promise<{ id: 
   const supersededMeasurementIds = new Set(measurements.map((m) => m.correctsId).filter((id): id is string => id != null));
 
   const formatDate = (date: Date) => mostrarInstante(date, lot.location?.timezone ?? null);
+
+  // Lo que no está porque vive en un lote que quien mira no puede ver no se presenta como «no hay».
+  const origenOculto = lineage.ancestrosOcultos > 0;
 
   return (
     <div>
@@ -79,11 +82,13 @@ export default async function LotReportPage({ params }: { params: Promise<{ id: 
         {lot.location ? <span>{lot.location.name}</span> : null}
         {lot.organization ? <span>{lot.organization.name}</span> : null}
       </p>
+      {hayLotesOcultos ? <p className="nn-muted">{t("lotesOcultosAviso")}</p> : null}
 
       <section className="nn-section">
         <h2>{t("originHeading")}</h2>
+        {origenOculto ? <p className="nn-muted">{t("origenEnLotesOcultos")}</p> : null}
         {origins.harvestEvents.length === 0 && origins.receivingEvents.length === 0 && origins.apiaryHarvestEvents.length === 0 ? (
-          <p className="nn-muted">{t("originUnknown")}</p>
+          origenOculto ? null : <p className="nn-muted">{t("originUnknown")}</p>
         ) : (
           <ul>
             {origins.harvestEvents.map((h) => (
@@ -155,8 +160,10 @@ export default async function LotReportPage({ params }: { params: Promise<{ id: 
 
       <section className="nn-section">
         <h2>{t("lineageHeading")}</h2>
+        {lineage.ancestrosOcultos > 0 ? <p className="nn-muted">{t("origenesOcultos", { count: lineage.ancestrosOcultos })}</p> : null}
+        {lineage.derivadosOcultos > 0 ? <p className="nn-muted">{t("derivadosOcultos", { count: lineage.derivadosOcultos })}</p> : null}
         {ancestorLots.length === 0 && descendantLots.length === 0 ? (
-          <p className="nn-muted">{t("lineageNone")}</p>
+          lineage.ancestrosOcultos + lineage.derivadosOcultos > 0 ? null : <p className="nn-muted">{t("lineageNone")}</p>
         ) : (
           <>
             {ancestorLots.length > 0 ? (
@@ -176,7 +183,7 @@ export default async function LotReportPage({ params }: { params: Promise<{ id: 
       <section className="nn-section">
         <h2>{t("processingHeading")}</h2>
         {fermentationRuns.length === 0 && dryingRuns.length === 0 && storageAssignments.length === 0 ? (
-          <p className="nn-muted">{t("noProcessing")}</p>
+          <p className="nn-muted">{origenOculto ? t("sinDatosALaVista") : t("noProcessing")}</p>
         ) : (
           <ul>
             {fermentationRuns.map((run) => (
@@ -207,7 +214,7 @@ export default async function LotReportPage({ params }: { params: Promise<{ id: 
       <section className="nn-section">
         <h2>{t("measurementsHeading")}</h2>
         {measurements.length === 0 ? (
-          <p className="nn-muted">{t("noMeasurements")}</p>
+          <p className="nn-muted">{origenOculto ? t("sinDatosALaVista") : t("noMeasurements")}</p>
         ) : (
           <ul>
             {measurements.map((m) => (

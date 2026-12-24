@@ -528,6 +528,12 @@ describe("lot:override_balance", () => {
 });
 
 describe("outturn", () => {
+  /** Todos los lotes de una operación: el caso de quien los puede ver todos. */
+  const todosSusLotes = async (id: string) => {
+    const t = await prisma.lotTransformation.findUniqueOrThrow({ where: { id }, include: { inputs: true, outputs: true } });
+    return new Set([...t.inputs, ...t.outputs].map((x) => x.lotId));
+  };
+
   it("reports each stream's share of the input, computed not stored", async () => {
     const source = await cherryLot("outturn", 200);
     const { transformation } = await recordSelection(operatorUserAccountId, {
@@ -545,7 +551,7 @@ describe("outturn", () => {
       rejected: [{ lotCode: `${RUN_ID}-outturn-flot`, lotType: "cherry", quantity: 20, rejectionCategoryValueId: flotadoresId }],
     });
 
-    const outturn = await getSelectionOutturn(transformation.id);
+    const outturn = await getSelectionOutturn(transformation.id, await todosSusLotes(transformation.id));
     expect(outturn.method).toBe("flotacion");
     expect(outturn.equipmentNote).toBe("Tanque de flotación 2");
     expect(outturn.inputTotal).toBe(200);
@@ -564,7 +570,7 @@ describe("outturn", () => {
       inputs: [{ lotId: source.id }],
       outputs: [{ lotCode: `${RUN_ID}-notsel-out`, lotType: "processing", quantity: 9, unit: "kg" }],
     });
-    await expect(getSelectionOutturn(transformation.id)).rejects.toThrow(SelectionValidationError);
+    await expect(getSelectionOutturn(transformation.id, await todosSusLotes(transformation.id))).rejects.toThrow(SelectionValidationError);
   });
 });
 

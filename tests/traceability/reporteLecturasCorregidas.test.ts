@@ -8,7 +8,7 @@ vi.mock("../../lib/auth/session",()=>({getCurrentUser:async()=>({userAccountId:"
 vi.mock("next-intl/server",()=>({getTranslations:async()=>(key:string)=>key}));
 vi.mock("../../lib/traceability/reports",()=>({getLotReport:async()=>({
  lot:{id:"lot",lotCode:"L-1",lotType:"green",location:null,project:null,organization:null},
- origins:{harvestEvents:[],receivingEvents:[],apiaryHarvestEvents:[]},ancestorLots:[],descendantLots:[],
+ origins:{harvestEvents:[],receivingEvents:[],apiaryHarvestEvents:[]},ancestorLots:[],descendantLots:[],lineage:{ancestrosOcultos:0,derivadosOcultos:0},hayLotesOcultos:false,
  measurements:data.measurements,
  samples:data.withRoasts ? [{id:"sample",sampleCode:"S-1",sampleType:"green_coffee"}] : [],
  sensoryLinkage:data.withRoasts ? {sample:[

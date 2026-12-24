@@ -175,8 +175,12 @@ export async function recordSelection(userAccountId: string, input: RecordSelect
  *
  * Percentages are computed, never stored — storing both a quantity and its
  * percentage invites the two to disagree, and the quantities are the facts.
+ *
+ * `lotesVisibles` son los lotes que quien mira puede ver (`getLotDetail`). De una salida que no está ahí sólo
+ * sale que existe (`otrosLotes`), y las cifras de la operación entera no salen. Sin la entrada a la vista
+ * tampoco sale el porcentaje, que diría cuánto pesaba.
  */
-export async function getSelectionOutturn(transformationId: string) {
+export async function getSelectionOutturn(transformationId: string, lotesVisibles: ReadonlySet<string>) {
   const transformation = await prisma.lotTransformation.findUnique({
     where: { id: transformationId },
     include: {
@@ -190,10 +194,15 @@ export async function getSelectionOutturn(transformationId: string) {
     throw new SelectionValidationError("not_a_selection");
   }
 
-  const inputTotal = transformation.inputs.reduce((sum, i) => sum + Number(i.quantity ?? 0), 0);
-  const share = (quantity: number) => (inputTotal > 0 ? Number(((quantity / inputTotal) * 100).toFixed(2)) : null);
+  const entradaALaVista = transformation.inputs.every((i) => lotesVisibles.has(i.lotId));
+  const salidas = transformation.outputs.filter((o) => lotesVisibles.has(o.lotId));
+  const otrosLotes = transformation.outputs.length - salidas.length;
+  const completa = entradaALaVista && otrosLotes === 0;
 
-  const streams = transformation.outputs.map((output) => {
+  const inputTotal = transformation.inputs.reduce((sum, i) => sum + Number(i.quantity ?? 0), 0);
+  const share = (quantity: number) => (entradaALaVista && inputTotal > 0 ? Number(((quantity / inputTotal) * 100).toFixed(2)) : null);
+
+  const streams = salidas.map((output) => {
     const quantity = Number(output.quantity ?? 0);
     return {
       lotId: output.lotId,
@@ -208,14 +217,16 @@ export async function getSelectionOutturn(transformationId: string) {
 
   return {
     method: transformation.selectionMethodValue?.value ?? null,
-    equipmentNote: transformation.equipmentNote,
-    inputTotal,
+    equipmentNote: completa ? transformation.equipmentNote : null,
+    inputTotal: entradaALaVista ? inputTotal : null,
     accepted: streams.filter((s) => !s.isRejected),
     rejected: streams.filter((s) => s.isRejected),
-    declaredLossQuantity: transformation.declaredLossQuantity != null ? Number(transformation.declaredLossQuantity) : null,
+    /** Salidas de esta operación que quien mira no puede ver. */
+    otrosLotes,
+    declaredLossQuantity: completa && transformation.declaredLossQuantity != null ? Number(transformation.declaredLossQuantity) : null,
     // Stored at write time by settleMassBalance — the figure an audit asks
     // about later, not a recomputation against since-corrected history.
-    unexplainedQuantity: transformation.unexplainedQuantity != null ? Number(transformation.unexplainedQuantity) : null,
+    unexplainedQuantity: completa && transformation.unexplainedQuantity != null ? Number(transformation.unexplainedQuantity) : null,
   };
 }
 
@@ -272,5 +283,7 @@ export async function codigosYaDerivadosDe(lotId: string): Promise<string[]> {
     },
     select: { lotCode: true },
   });
-  return hermanos.map((h) => h.lotCode);
+  // Sólo los que pueden chocar con una sugerencia (`<código>-<una o dos letras>`, `codigosDerivados`): uno
+  // escrito a mano no choca con ninguna, y no tiene por qué llegar al navegador de quien quizá no ve ese lote.
+  return hermanos.map((h) => h.lotCode).filter((c) => /^-[a-z]{1,2}$/i.test(c.slice(lote.lotCode.length)));
 }

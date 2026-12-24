@@ -12,6 +12,7 @@ import type { GreenScreenDataStatus, Prisma } from "../../generated/prisma/clien
 import { prisma } from "../db";
 import { LIST_LIMIT, truncate } from "../listLimit";
 import {
+  lotesDuenosVisibles,
   lotWhereFromVisibility,
   requireLotAccess,
   resolveLotVisibility,
@@ -50,6 +51,8 @@ export interface ClasificacionDeLote {
   mermaDeclaradaKg: number | null;
   noExplicadoKg: number | null;
   estadoDelDato: GreenScreenDataStatus | null;
+  /** Salidas que quien mira no puede ver: no están en `mallas` ni en `defectos`. */
+  salidasOcultas: number;
 }
 
 export interface ColumnaDeMalla {
@@ -238,6 +241,7 @@ function armarClasificacion(tr: TransformacionClasificada): ClasificacionDeLote 
     // pregunta una auditoría, no una cuenta contra un historial ya corregido.
     noExplicadoKg: tr.unexplainedQuantity != null ? Number(tr.unexplainedQuantity) : null,
     estadoDelDato: peorEstado(mallas.map((m) => m.estado)),
+    salidasOcultas: 0,
   };
 }
 
@@ -265,7 +269,18 @@ export async function clasificacionDeLote(
     include: { inputs: true, outputs: SALIDAS_CON_MALLA },
   });
   if (!tr) return null;
-  return armarClasificacion(tr);
+
+  // Cada lote de salida se autoriza por separado: ver el clasificado no abre los que salieron de él.
+  const visibles = await lotesDuenosVisibles(userAccountId, lotId, tr.outputs.map((o) => o.lotId));
+  const salidas = tr.outputs.filter((o) => visibles.has(o.lotId));
+  const salidasOcultas = tr.outputs.length - salidas.length;
+  if (salidasOcultas === 0) return armarClasificacion(tr);
+  return {
+    ...armarClasificacion({ ...tr, outputs: salidas }),
+    mermaDeclaradaKg: null,
+    noExplicadoKg: null,
+    salidasOcultas,
+  };
 }
 
 export async function compararClasificacionVerde(
