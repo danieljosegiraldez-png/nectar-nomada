@@ -51,6 +51,7 @@ import { tuesteVisible } from "./tuesteVisible";
 export async function getLotReport(userAccountId: string, lotId: string) {
   const detail = await getLotDetail(userAccountId, lotId);
 
+  // La genealogía llega ya filtrada por lo que quien mira puede ver: de ella salen orígenes, mediciones y bodega.
   const ancestorIds = detail.lineage.ancestorLotIds;
   const descendantIds = detail.lineage.descendantLotIds;
   const originCandidateIds = [lotId, ...ancestorIds];
@@ -90,9 +91,12 @@ export async function getLotReport(userAccountId: string, lotId: string) {
   const lineageLotIds = [lotId, ...ancestorIds];
   const lineageTransformations = await prisma.lotTransformation.findMany({
     where: { OR: [{ inputs: { some: { lotId: { in: lineageLotIds } } } }, { outputs: { some: { lotId: { in: lineageLotIds } } } }] },
+    include: { inputs: { select: { lotId: true } } },
   });
-  const lineageFermentationRunIds = [...new Set(lineageTransformations.map((t) => t.fermentationRunId).filter((id): id is string => id != null))];
-  const lineageDryingRunIds = [...new Set(lineageTransformations.map((t) => t.dryingRunId).filter((id): id is string => id != null))];
+  // Una corrida es del lote que entró en ella: sólo entra la de un lote que quien mira puede ver.
+  const deLotesVisibles = lineageTransformations.filter((t) => t.inputs.every((i) => detail.lotesVisibles.has(i.lotId)));
+  const lineageFermentationRunIds = [...new Set(deLotesVisibles.map((t) => t.fermentationRunId).filter((id): id is string => id != null))];
+  const lineageDryingRunIds = [...new Set(deLotesVisibles.map((t) => t.dryingRunId).filter((id): id is string => id != null))];
 
   // Same backward-looking reasoning as Processing above, applied to
   // Measurements: most readings (fermentation temperature, drying

@@ -35,6 +35,8 @@ vi.mock("../../lib/traceability/reports", () => ({
     origins: { harvestEvents: [], receivingEvents: [], apiaryHarvestEvents: [] },
     ancestorLots: [],
     descendantLots: [],
+    lineage: { ancestrosOcultos: 0, derivadosOcultos: 0 },
+    hayLotesOcultos: false,
     measurements: [],
     samples: data.samples,
     puedeVerMuestras: data.puedeVerMuestras,

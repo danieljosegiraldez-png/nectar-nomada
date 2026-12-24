@@ -41,7 +41,7 @@ import { VeredictoDeBeneficio } from "../../components/traceability/VeredictoDeB
 import { compareRunToTargets } from "../../../lib/traceability/processTargets";
 import { TargetComparisonTable } from "../../components/traceability/TargetComparisonTable";
 import { getSignedUrlForAsset } from "../../../lib/traceability/media";
-import { detalleDeRecepciones, origenDelLote } from "../../../lib/traceability/lotesDeBeneficio";
+import { recepcionesALaVista } from "../../../lib/traceability/lotesDeBeneficio";
 import { veredictoDeCalidadDelLote } from "../../../lib/traceability/veredictoDelLote";
 import { bandejasDeCorrida, bandejasDisponibles, posicionesParaMover } from "../../../lib/traceability/bandejasDelSecado";
 import { BandejasDelSecado } from "../../components/traceability/BandejasDelSecado";
@@ -153,6 +153,8 @@ export default async function LotDetailPage({
   const {
     lot,
     lineage,
+    lotesVisibles,
+    hayLotesOcultos,
     transformations,
     quantityEvents,
     measurements,
@@ -190,10 +192,9 @@ export default async function LotDetailPage({
   // sube por la genealogía hasta los lotes que tienen vínculo con una recepción, así que también
   // responde en un lote de tres transformaciones más abajo. Vacío en todo lo que no nació de una
   // recepción, que es la mayoría de lo que ya existe.
-  const origenDeRecepciones = await origenDelLote(lot.id);
-  const [detalleDeOrigen, veredictoDeCalidad] = await Promise.all([
-    detalleDeRecepciones(origenDeRecepciones.map((o) => o.recepcionId)),
-    veredictoDeCalidadDelLote(lot.id),
+  const [{ origenes: origenDeRecepciones, detalle: detalleDeOrigen, hayOcultas: recepcionesOcultas }, veredictoDeCalidad] = await Promise.all([
+    recepcionesALaVista(lot.id, lotesVisibles),
+    veredictoDeCalidadDelLote(lot.id, lotesVisibles),
   ]);
 
   // Una clave por formulario y por render. El servidor las genera —no el
@@ -463,7 +464,7 @@ export default async function LotDetailPage({
   // because it is done, the second because sorting the accepted stream again is
   // a different decision an operator would make deliberately, not a next step.
   const alreadySelected = selectionTransformation != null;
-  const outturn = selectionTransformation ? await getSelectionOutturn(selectionTransformation.id) : null;
+  const outturn = selectionTransformation ? await getSelectionOutturn(selectionTransformation.id, lotesVisibles) : null;
 
   // Las tres lecturas de la clasificación de verde (spec 2026-09-25). En un lote verde clasificado
   // este bloque SUSTITUYE a la tabla genérica de cuajado: las dos pintan las mismas cifras, y la
@@ -607,6 +608,7 @@ export default async function LotDetailPage({
         {lot.location ? <span>{lot.location.name}</span> : null}
         {lot.organization ? <span>{lot.organization.name}</span> : null}
       </p>
+      {hayLotesOcultos ? <p className="nn-muted">{t("lotesOcultosAviso")}</p> : null}
       {lot.lotType === "green" && lot.greenScreenStatus ? (
         <section className="nn-section">
           <h2>{t("greenGradingResultHeading")}</h2>
@@ -1051,8 +1053,9 @@ export default async function LotDetailPage({
       {esMiel ? (
         <section className="nn-section">
           <h2>{tMiel("mielOrigenTitulo")}</h2>
+          {origenApicola.length > 0 && lineage.ancestrosOcultos > 0 ? <p className="nn-muted">{t("origenEnLotesOcultos")}</p> : null}
           {origenApicola.length === 0 ? (
-            <p className="nn-vital-sin-registro">{tMiel("mielOrigenNinguno")}</p>
+            <p className="nn-vital-sin-registro">{lineage.ancestrosOcultos > 0 ? t("origenEnLotesOcultos") : tMiel("mielOrigenNinguno")}</p>
           ) : (
             <ul>
               {origenApicola.map((o) => (
@@ -1087,7 +1090,9 @@ export default async function LotDetailPage({
                   <li key={tr.id}>
                     {tr.occurredAt.toISOString().slice(0, 10)} ·{" "}
                     {t(`transformationType_${tr.transformationType}` as "transformationType_split")}
-                    {tr.transformationType === "honey_processing"
+                    {tr.transformationType === "packaging" && tr.packageCount == null
+                      ? ""
+                      : tr.transformationType === "honey_processing"
                       ? `: ${tr.honeyProcessActs
                           .map((a) => (a === "otro" ? tr.honeyProcessOtherNote ?? tMiel("mielActo_otro") : tMiel(`mielActo_${a}`)))
                           .join(", ")}`
@@ -1343,6 +1348,7 @@ export default async function LotDetailPage({
           )}
         </details>
       </section>
+      {recepcionesOcultas && origenDeRecepciones.length === 0 ? <p className="nn-muted">{t("recepcionesOcultas")}</p> : null}
       {origenDeRecepciones.length > 0 ? (
         <section className="nn-section">
           <details>
@@ -1369,19 +1375,22 @@ export default async function LotDetailPage({
                 );
               })}
             </ul>
+            {recepcionesOcultas ? <p className="nn-muted">{t("recepcionesOcultas")}</p> : null}
             {veredictoDeCalidad ? (
               <p>
                 {t(`juicio_${veredictoDeCalidad.juicio}`)}
                 {veredictoDeCalidad.motivo ? <span className="nn-muted">{` — ${veredictoDeCalidad.motivo}`}</span> : null}
                 <br />
                 <span className="nn-muted">
-                  {t("veredictoMasas", {
-                    insumo: Number(veredictoDeCalidad.insumoKg).toFixed(1),
-                    aceptado: Number(veredictoDeCalidad.aceptadoKg).toFixed(1),
-                    verde: Number(veredictoDeCalidad.verdeKg).toFixed(1),
-                    flotes: Number(veredictoDeCalidad.flotesKg).toFixed(1),
-                    n: veredictoDeCalidad.selecciones,
-                  })}
+                  {veredictoDeCalidad.masas
+                    ? t("veredictoMasas", {
+                        insumo: Number(veredictoDeCalidad.masas.insumoKg).toFixed(1),
+                        aceptado: Number(veredictoDeCalidad.masas.aceptadoKg).toFixed(1),
+                        verde: Number(veredictoDeCalidad.masas.verdeKg).toFixed(1),
+                        flotes: Number(veredictoDeCalidad.masas.flotesKg).toFixed(1),
+                        n: veredictoDeCalidad.masas.selecciones,
+                      })
+                    : t("veredictoSinMasas")}
                 </span>
               </p>
             ) : null}
@@ -1392,12 +1401,16 @@ export default async function LotDetailPage({
         <details>
           <summary>
             <h2>{t("lineageHeading")}</h2>
-            <span className="nn-resumen-cifra">{t("resumenGenealogia", { ancestros: lineage.ancestorLotIds.length, derivados: lineage.descendantLotIds.length })}</span>
+            <span className="nn-resumen-cifra">
+              {t("resumenGenealogia", { ancestros: lineage.ancestorLotIds.length + lineage.ancestrosOcultos, derivados: lineage.descendantLotIds.length + lineage.derivadosOcultos })}
+            </span>
           </summary>
           <p className="nn-detail-meta">
-            <span>{t("ancestorsLabel", { count: lineage.ancestorLotIds.length })}</span>
-            <span>{t("descendantsLabel", { count: lineage.descendantLotIds.length })}</span>
+            <span>{t("ancestorsLabel", { count: lineage.ancestorLotIds.length + lineage.ancestrosOcultos })}</span>
+            <span>{t("descendantsLabel", { count: lineage.descendantLotIds.length + lineage.derivadosOcultos })}</span>
           </p>
+          {lineage.ancestrosOcultos > 0 ? <p className="nn-muted">{t("origenesOcultos", { count: lineage.ancestrosOcultos })}</p> : null}
+          {lineage.derivadosOcultos > 0 ? <p className="nn-muted">{t("derivadosOcultos", { count: lineage.derivadosOcultos })}</p> : null}
           {lineage.ancestorLotIds.length > 0 ? (
             <p>
               {t("ancestorsHeading")}:{" "}
@@ -1428,7 +1441,7 @@ export default async function LotDetailPage({
           <details>
             <summary>
               <h2>{t("selectionOutturnHeading")}</h2>
-              <span className="nn-resumen-cifra">{t("resumenCuajado", { count: outturn.accepted.length + outturn.rejected.length })}</span>
+              <span className="nn-resumen-cifra">{t("resumenCuajado", { count: outturn.accepted.length + outturn.rejected.length + outturn.otrosLotes })}</span>
             </summary>
             {outturn.method ? <p className="nn-muted">{t("selectionOutturnMethod", { method: outturn.method })}</p> : null}
             <table className="nn-table" style={{ fontVariantNumeric: "tabular-nums" }}>
@@ -1449,6 +1462,11 @@ export default async function LotDetailPage({
                     <td>{stream.sharePct != null ? t("selectionOutturnShare", { share: stream.sharePct }) : t("selectionOutturnUnknown")}</td>
                   </tr>
                 ))}
+                {outturn.otrosLotes > 0 ? (
+                  <tr>
+                    <td colSpan={4} className="nn-muted">{t("otrosLotesOcultos", { count: outturn.otrosLotes })}</td>
+                  </tr>
+                ) : null}
                 {outturn.declaredLossQuantity != null ? (
                   <tr>
                     <td>{t("selectionOutturnDeclaredLoss")}</td>

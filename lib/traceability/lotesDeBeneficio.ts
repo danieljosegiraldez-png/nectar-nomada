@@ -212,3 +212,19 @@ export async function origenDelLote(lotId: string): Promise<Array<{ recepcionId:
   }
   return origen;
 }
+
+/**
+ * Lo que la ficha pinta en «de dónde viene»: sólo las recepciones de lotes que quien mira puede ver
+ * (`getLotDetail().lotesVisibles`), con su detalle. De las demás sólo sale que las hay.
+ *
+ * **Sin principal**, como las dos de arriba: el conjunto de lotes visibles lo trae su llamador.
+ */
+export async function recepcionesALaVista(lotId: string, lotesVisibles: ReadonlySet<string>) {
+  const todas = await origenDelLote(lotId);
+  const origenes = todas.filter((o) => lotesVisibles.has(o.nivel1LotId));
+  return {
+    origenes,
+    detalle: await detalleDeRecepciones(origenes.map((o) => o.recepcionId)),
+    hayOcultas: origenes.length < todas.length,
+  };
+}

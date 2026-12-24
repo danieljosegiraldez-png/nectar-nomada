@@ -68,9 +68,13 @@ export async function ClasificacionPorMalla({
         </tbody>
       </table>
 
+      {clasificacion.salidasOcultas > 0 ? (
+        <p className="nn-muted">{t("otrosLotesOcultos", { count: clasificacion.salidasOcultas })}</p>
+      ) : null}
+
       <h3>{t("clasificacionMallaDefectosHeading")}</h3>
       {clasificacion.defectos.length === 0 ? (
-        <p className="nn-muted">{t("clasificacionMallaSinDefectos")}</p>
+        <p className="nn-muted">{clasificacion.salidasOcultas > 0 ? t("sinDatosALaVista") : t("clasificacionMallaSinDefectos")}</p>
       ) : (
         <table className="nn-table" style={{ fontVariantNumeric: "tabular-nums" }}>
           <thead>
