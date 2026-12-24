@@ -78,20 +78,34 @@ async function cerezaConProceso(codigo: string) {
   return { id, proceso };
 }
 
-/** Cierra por humedad en el objetivo: el único cierre desde el que se puede devolver a secado. */
-async function cerrarPorHumedad(lotId: string, lotProcessId: string) {
+/** Cierra por humedad en el objetivo: el único cierre desde el que se puede devolver a secado. La lectura es del día antes. */
+async function cerrarPorHumedad(lotId: string, lotProcessId: string, cierre = new Date("2026-03-10T12:00:00Z")) {
   const medicion = await recordMeasurement(gerente, {
-    lotId, variable: "moisture", value: 11, unit: "%", occurredAt: new Date("2026-03-09T12:00:00Z"), provenanceClass: "measured_fact",
+    lotId, variable: "moisture", value: 11, unit: "%", occurredAt: new Date(cierre.getTime() - 24 * 60 * 60 * 1000), provenanceClass: "measured_fact",
   });
-  await cerrarProceso(gerente, { lotProcessId, endedAt: new Date("2026-03-10T12:00:00Z"), closingMoistureMeasurementId: medicion.id });
+  await cerrarProceso(gerente, { lotProcessId, endedAt: cierre, closingMoistureMeasurementId: medicion.id });
 }
 
-async function devolver(lotId: string) {
+async function devolver(lotId: string, ocurrioEn = new Date("2026-03-12T12:00:00Z")) {
   const motivo = await prisma.variableCatalogValue.findFirstOrThrow({
     where: { value: "error_de_medicion", catalog: { key: CATALOGO_MOTIVO_DEVOLUCION } },
     select: { id: true },
   });
-  return devolverASecado(gerente, { lotId, motivoValueId: motivo.id, ocurrioEn: new Date("2026-03-12T12:00:00Z") });
+  return devolverASecado(gerente, { lotId, motivoValueId: motivo.id, ocurrioEn });
+}
+
+/**
+ * Mueve `lote` a una parcela nueva y devuelve una cuenta asignada a esa parcela y a nada más: ve ese lote y ninguno de
+ * sus orígenes. La única escritura cruda del archivo sobre un lote: la salida hereda el proyecto y la parcela de su
+ * entrada, y ningún servicio mueve un lote de parcela.
+ */
+async function quienSoloVe(lote: string, nombre: string) {
+  const parcela = (await prisma.location.create({
+    data: { locationType: "plot", name: `${MARCA} parcela ${nombre}`, organizationId, status: "approved", classification: "internal" },
+  })).id;
+  await prisma.lot.update({ where: { id: lote }, data: { locationId: parcela } });
+  const scope = await prisma.scope.create({ data: { scopeType: "location", scopeRefId: parcela } });
+  return cuenta(nombre, "Farm Operator", scope.id);
 }
 
 beforeAll(async () => {
@@ -238,14 +252,7 @@ describe("el historial del lote incluye el proceso que lo cubre, y no sus ensayo
     const parte = paso.outputLots[0]!.id;
     await cerrarPorHumedad(origen.id, origen.proceso);
 
-    // La única escritura cruda: la salida hereda el proyecto y la parcela de su entrada, y ningún servicio mueve un
-    // lote de parcela. `soloParte` se asigna a esa parcela y a nada más.
-    const parcela = (await prisma.location.create({
-      data: { locationType: "plot", name: `${MARCA} parcela`, organizationId, status: "approved", classification: "internal" },
-    })).id;
-    await prisma.lot.update({ where: { id: parte }, data: { locationId: parcela } });
-    const scope = await prisma.scope.create({ data: { scopeType: "location", scopeRefId: parcela } });
-    const soloParte = await cuenta("SoloParte", "Farm Operator", scope.id);
+    const soloParte = await quienSoloVe(parte, "SoloParte");
     // La continuación vive en la parte: ése es el proceso que `soloParte` sí puede ver.
     const { continuacion, devolucion } = await devolver(parte);
 
@@ -264,6 +271,36 @@ describe("el historial del lote incluye el proceso que lo cubre, y no sus ensayo
       expect(entero.vistos, k).toContain(k);
     }
     expect(entero.conProcesoOculto).toBe(false);
+  }, 30000);
+
+  it("de una devolución hecha en un lote que no se ve no sale nada, tampoco cuando la parte tiene la suya", async () => {
+    // El origen se devuelve a secado y se vuelve a cerrar; la parte que sale de él se devuelve por su cuenta. Sin la
+    // segunda devolución no habría proceso visible y la consulta de devoluciones ni se haría.
+    const origen = await cerezaConProceso("H");
+    await cerrarPorHumedad(origen.id, origen.proceso);
+    const enElOrigen = await devolver(origen.id);
+    await cerrarPorHumedad(origen.id, enElOrigen.continuacion.id, new Date("2026-03-14T12:00:00Z"));
+    const paso = await recordTransformation(gerente, {
+      transformationType: "stage_change", occurredAt: new Date("2026-03-15T12:00:00Z"), provenanceClass: "original_record",
+      inputs: [{ lotId: origen.id, quantity: null, unit: null }],
+      outputs: [{ lotCode: `${RUN_ID}-I`, lotType: "processing", quantity: null, unit: null }],
+    });
+    const parte = paso.outputLots[0]!.id;
+    const soloParte = await quienSoloVe(parte, "SoloParteDevuelta");
+    const enLaParte = await devolver(parte, new Date("2026-03-16T12:00:00Z"));
+
+    await expect(getLotDetail(soloParte, origen.id)).rejects.toThrow(TraceabilityAccessError);
+    const recortado = await historial(soloParte, parte);
+    // Control: la suya sí sale, así que la consulta de devoluciones se hizo.
+    expect(recortado.vistos).toContain(`lot_process_return:${enLaParte.devolucion.id}`);
+    expect(recortado.vistos).not.toContain(`lot_process_return:${enElOrigen.devolucion.id}`);
+    expect(recortado.vistos).not.toContain(`lot_process:${enElOrigen.continuacion.id}`);
+    expect(recortado.conProcesoOculto).toBe(true);
+
+    // Control: quien ve los dos lotes recibe las dos devoluciones.
+    const entero = await historial(gerente, parte);
+    expect(entero.vistos).toContain(`lot_process_return:${enElOrigen.devolucion.id}`);
+    expect(entero.vistos).toContain(`lot_process_return:${enLaParte.devolucion.id}`);
   }, 30000);
 
   it("la devolución a secado de una parte sale en ella y no en su hermana", async () => {

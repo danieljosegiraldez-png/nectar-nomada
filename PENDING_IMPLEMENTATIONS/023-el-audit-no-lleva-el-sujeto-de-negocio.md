@@ -28,10 +28,11 @@ proceso.
 (`/research/treatments/[id]`) no lee la auditoría, y este cambio no se la añade.
 
 Lo guarda `tests/traceability/historialDelProceso.test.ts`. Flip: dejar fuera los sujetos del proceso tumba
-los dos casos que lo esperan; volver a meter los ensayos tumba el de «un ensayo no aparece en el historial
+los casos que esperan verlo; volver a meter los ensayos tumba el de «un ensayo no aparece en el historial
 del lote», que comprueba en el mismo caso que el proceso sí aparece; quitar el filtro de permisos tumba el de
 «quien ve la parte y no el lote de origen», y volver a buscar las devoluciones también por el proceso cerrado
-tumba el de «la devolución a secado de una parte».
+tumba el de «la devolución a secado de una parte»; buscarlas entre todos los procesos de la cadena, también los
+ocultos, tumba el de «de una devolución hecha en un lote que no se ve».
 
 Lo que sigue fuera del historial son, entre otros, `asset`, `store_allocation` y `drying_tray_weighing`,
 nombrados con su razón en el propio bloque de sujetos, y `fermentation_run`, `fermentation_intervention`,
