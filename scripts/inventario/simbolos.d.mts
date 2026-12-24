@@ -2,6 +2,8 @@
 export declare const SERVICIO: string;
 /** Las tres puertas del servicio por las que pasa toda autorización. */
 export declare const RAICES: readonly string[];
+/** Las acciones que sólo miran: `view` y `export`. */
+export declare const ACCIONES_DE_LECTURA: readonly string[];
 /** `archivo:nombre`, la clave con que se identifica una unidad. */
 export declare function clave(archivo: string, nombre: string): string;
 
@@ -17,6 +19,13 @@ export interface Autorizacion {
    * unidad, propios o heredados del envoltorio que llama.
    */
   readonly recursos: Map<string, Set<string>>;
+  /**
+   * Lo mismo emparejado con su acción, `"recurso:acción"`, siguiéndola por los
+   * parámetros hasta quien la pone. `?` es lo que no se pudo leer.
+   */
+  readonly permisos: Map<string, Set<string>>;
+  /** Unidades que el navegador puede invocar: exports de `"use server"` y de un `route.ts`. */
+  readonly entradas: Set<string>;
   readonly archivos: number;
   readonly llamadas: number;
   readonly resueltas: number;
@@ -32,3 +41,15 @@ export declare function autorizacionPorSimbolo(opciones?: {
   servicio?: string;
   raices?: readonly string[];
 }): Autorizacion;
+
+/**
+ * Las operaciones que escriben en un modelo de `gobierna` sin que un permiso de
+ * escritura las cubra, ni propio ni de todos sus llamadores (ficha 005). `camino`
+ * sube desde la operación hasta la unidad que nadie cubre.
+ */
+export declare function escriturasSinPermisoDeEscritura(opciones: {
+  filas: readonly import("./analizar.mjs").Fila[];
+  S: Autorizacion;
+  permiso: string;
+  gobierna: readonly string[];
+}): { operacion: string; camino: string[] }[];

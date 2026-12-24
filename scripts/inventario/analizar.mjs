@@ -66,6 +66,18 @@ const METODOS = new Set([
   "update", "upsert", "deleteMany", "delete", "count", "aggregate", "groupBy",
 ]);
 
+/**
+ * Los de `METODOS` que cambian filas. Es lo que distingue «escribe en este
+ * modelo» de «lo lee», y es lo que pide la compuerta por acción de la ficha 005.
+ * **Límite medido el 2026-12-23:** una escritura anidada —`data: { muestras: {
+ * create } }`— no se atribuye al modelo hijo. Había 8 hacia modelos de un dominio
+ * y las 8 iban dentro de una escritura directa del mismo dominio.
+ */
+const ESCRITURAS = new Set([
+  "createManyAndReturn", "createMany", "create", "updateManyAndReturn", "updateMany",
+  "update", "upsert", "deleteMany", "delete",
+]);
+
 /** El SQL crudo no tiene modelo que capturar, y es el que más importa ver. */
 const CRUDO = /^\$(?:query|execute)Raw(?:Unsafe)?$/;
 
@@ -208,7 +220,7 @@ function unidades(sf) {
  * o sea comete el descarte silencioso que este archivo existe para cerrar. Por
  * eso se mira también `n.tag`.
  */
-function accesos(nodo, modelos) {
+function accesos(nodo, modelos, escritos = new Set()) {
   const vistos = new Set();
   let crudo = false;
   const mirar = (crudoCallee) => {
@@ -218,7 +230,10 @@ function accesos(nodo, modelos) {
     if (CRUDO.test(metodo)) { crudo = true; return; }
     if (!METODOS.has(metodo)) return;
     const recv = pelar(callee.expression);
-    if (ts.isPropertyAccessExpression(recv) && modelos.has(recv.name.text)) vistos.add(recv.name.text);
+    if (ts.isPropertyAccessExpression(recv) && modelos.has(recv.name.text)) {
+      vistos.add(recv.name.text);
+      if (ESCRITURAS.has(metodo)) escritos.add(recv.name.text);
+    }
   };
   (function walk(n) {
     if (ts.isCallExpression(n)) mirar(n.expression);
@@ -347,6 +362,7 @@ function resolver(fuentes, archivoOrigen, especificador) {
  */
 function absorber(h, privadas) {
   const acc = new Set(h.accesos);
+  const esc = new Set(h.escribe);
   const lla = new Set(h.llamadas);
   let usaPrincipal = h.usaPrincipal;
   let acotado = h.acotado;
@@ -358,6 +374,7 @@ function absorber(h, privadas) {
       if (alcanza.has(nombre)) continue;
       if (!lla.has(nombre)) continue;
       for (const a of p.accesos) acc.add(a);
+      for (const e of p.escribe) esc.add(e);
       for (const l of p.llamadas) lla.add(l);
       usaPrincipal = usaPrincipal || p.usaPrincipal;
       acotado = acotado || p.acotado;
@@ -369,7 +386,7 @@ function absorber(h, privadas) {
   // `SQL-crudo` al final, como en la versión de texto.
   const modelos = [...acc].filter((m) => m !== "SQL-crudo");
   if (acc.has("SQL-crudo")) modelos.push("SQL-crudo");
-  return { ...h, accesos: modelos, llamadas: lla, usaPrincipal, acotado, resolutor, alcanza };
+  return { ...h, accesos: modelos, escribe: [...esc], llamadas: lla, usaPrincipal, acotado, resolutor, alcanza };
 }
 
 /**
@@ -448,11 +465,12 @@ export function analizar(fuentes, modelos) {
       // así que los hechos se UNEN sobre la lista en vez de leerse de uno.
       const lla = new Set();
       const acc = new Set();
+      const esc = new Set();
       let usaPrincipal = false;
       let acotado = false;
       for (const n of u.nodos) {
         for (const x of llamadas(n)) lla.add(x);
-        for (const x of accesos(n, modelos)) acc.add(x);
+        for (const x of accesos(n, modelos, esc)) acc.add(x);
         usaPrincipal = usaPrincipal || usa(n, "userAccountId");
         acotado = acotado || acotadoPorElPrincipal(n);
       }
@@ -463,6 +481,7 @@ export function analizar(fuentes, modelos) {
         nombre: u.nombre,
         exportada: u.exportada,
         accesos: modelosVistos,
+        escribe: [...esc],
         llamadas: lla,
         usaPrincipal,
         acotado,
@@ -564,6 +583,7 @@ export function analizar(fuentes, modelos) {
         nombre: o.nombre,
         cuerpo: undefined,
         modelos: o.accesos,
+        escribe: o.escribe,
         guardias,
         principal,
         transitivo,
