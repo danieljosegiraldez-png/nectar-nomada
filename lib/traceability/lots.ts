@@ -27,7 +27,8 @@ import { recordAuditEvent } from "../audit";
 import type { ScopeTarget } from "../rbac/types";
 import type { Prisma, ProvenanceClass } from "../../generated/prisma/client";
 import { settleMassBalance } from "./balance";
-import { antesDeTransformar, dividirProcesoEnTx, TRANSACCION_DEL_LINAJE, type TipoConReglaDeProceso } from "./procesoDelLinaje";
+import { antesDeTransformar, dividirProcesoEnTx, procesoQueCubre, TRANSACCION_DEL_LINAJE, type ProcesoEnCadena, type TipoConReglaDeProceso } from "./procesoDelLinaje";
+import { LotProcessError } from "./errorDeProceso";
 import { validarMasaDeSubproducto } from "./subproductos";
 import type { ByproductDestination, ByproductType, HoneyProcessAct } from "../../generated/prisma/client";
 import { leerEnmiendas } from "./enmiendas";
@@ -112,6 +113,34 @@ export async function requireLotAccess(
     }
   }
   throw new TraceabilityAccessError("no_lot_access");
+}
+
+/**
+ * De los lotes DUEÑOS de unos procesos, los que quien mira puede VER. **La regla de quién ve un proceso que vive en
+ * otro lote, en un solo sitio**: la usan `coberturaDelLote` y el historial de la ficha (`sujetosDelProcesoQueCubre`).
+ *
+ * `view` sobre el lote mirado no autoriza los procesos de otros lotes (revisión final de la Parte 1, 2026-10-03), así
+ * que cada dueño se pregunta por SEPARADO: `requireLotAccess` con varios candidatos autoriza si pasa cualquiera.
+ * `loteMirado` entra sin preguntar: quien llama ya lo autorizó.
+ *
+ * Vive aquí y no en `procesoDelLinaje.ts`, que no autoriza ni importa este archivo.
+ */
+export async function lotesDuenosVisibles(userAccountId: string, loteMirado: string, duenos: readonly string[]): Promise<Set<string>> {
+  const filas = await prisma.lot.findMany({
+    where: { id: { in: [...new Set(duenos)] } },
+    select: { id: true, projectId: true, locationId: true, classification: true },
+  });
+  const visibles = new Set<string>([loteMirado]);
+  for (const dueno of filas) {
+    if (dueno.id === loteMirado) continue;
+    try {
+      await requireLotAccess(userAccountId, "view", [dueno]);
+      visibles.add(dueno.id);
+    } catch (error) {
+      if (!(error instanceof TraceabilityAccessError)) throw error;
+    }
+  }
+  return visibles;
 }
 
 /**
@@ -1047,6 +1076,61 @@ export async function getActiveOperations(userAccountId: string) {
 }
 
 /**
+ * Los sujetos del historial que vienen del PROCESO que cubre al lote: `lot_process`, `lot_process_intervention`
+ * y `lot_process_return`. Decisión de Daniel del 2026-10-12 (`PENDING_IMPLEMENTATIONS/023`).
+ *
+ * El proceso entra con **su cadena**: el vigente y los de más arriba; en una mezcla, el más reciente de cada rama
+ * y no su cadena. Se pregunta a `procesoQueCubre`, no por `lotId`: el proceso se abre sobre la cereza y CUBRE a
+ * los lotes que salen de ella, y preguntarlo por el lote perdería la primera generación.
+ *
+ * **Ver el lote mirado no autoriza los procesos que viven en otros lotes.** Entran sólo los de lotes visibles
+ * (`lotesDuenosVisibles`, la regla de `coberturaDelLote`): de uno oculto no sale ni él, ni sus intervenciones, ni
+ * las devoluciones que lo abrieron, y `procesoOculto` lo dice para que la ficha avise.
+ *
+ * **Una devolución a secado es del proceso que ABRIÓ** (`continuationLotProcessId`). Buscarla también por el que
+ * cerró traía las de las hermanas: un mismo proceso cerrado cubre a todas las partes, y devolver una no toca a las
+ * otras.
+ *
+ * **Los ENSAYOS del lote (`treatment_batch`, `processing_stage`) NO van aquí** (Daniel, 2026-10-14: «No, en su
+ * pantalla»). Lo guarda `tests/traceability/historialDelProceso.test.ts`.
+ *
+ * **Si el linaje es demasiado hondo para leerlo**, `procesoQueCubre` lanza `lineage_too_deep`. El historial no
+ * calla el proceso: lo dice (`historialSinProceso`), porque una omisión callada se lee como «no hubo proceso».
+ */
+async function sujetosDelProcesoQueCubre(
+  userAccountId: string,
+  lotId: string,
+): Promise<{ sujetos: { entityType: string; entityId: string }[]; procesoIlegible: boolean; procesoOculto: boolean }> {
+  let enCadena: readonly ProcesoEnCadena[] = [];
+  let procesoIlegible = false;
+  try {
+    const cobertura = await procesoQueCubre(prisma, lotId);
+    enCadena = cobertura.estado === "mezcla" ? cobertura.composicion.procesos : cobertura.cadena;
+  } catch (error) {
+    if (!(error instanceof LotProcessError && error.message === "lineage_too_deep")) throw error;
+    procesoIlegible = true;
+  }
+  const visibles = await lotesDuenosVisibles(userAccountId, lotId, enCadena.map((p) => p.lotId));
+  const procesos = enCadena.filter((p) => visibles.has(p.lotId)).map((p) => p.id);
+  const [intervenciones, devoluciones] = procesos.length
+    ? await Promise.all([
+        prisma.lotProcessIntervention.findMany({ where: { lotProcessId: { in: procesos } }, select: { id: true } }),
+        prisma.lotProcessReturn.findMany({ where: { continuationLotProcessId: { in: procesos } }, select: { id: true } }),
+      ])
+    : [[], []];
+
+  return {
+    sujetos: [
+      ...procesos.map((id) => ({ entityType: "lot_process", entityId: id })),
+      ...intervenciones.map((i) => ({ entityType: "lot_process_intervention", entityId: i.id })),
+      ...devoluciones.map((d) => ({ entityType: "lot_process_return", entityId: d.id })),
+    ],
+    procesoIlegible,
+    procesoOculto: procesos.length < enCadena.length,
+  };
+}
+
+/**
  * Full Lot Detail aggregation (§23) — everything the page needs in one
  * call except current quantity (lib/traceability/quantity.ts's
  * computeCurrentQuantity, called separately by the page to avoid a
@@ -1090,7 +1174,9 @@ export async function getActiveOperations(userAccountId: string) {
  * historial en blanco. **Lo que queda fuera está nombrado con su cifra en el
  * propio bloque de sujetos**, abajo, y medido en
  * `PENDING_IMPLEMENTATIONS/023`: lo peor que puede pasarle a esta función es
- * volver a parecer completa.
+ * volver a parecer completa. Desde el 2026-10-12 entran además los tres del
+ * proceso que cubre al lote, de los lotes que quien mira puede ver
+ * (`sujetosDelProcesoQueCubre`).
  *
  * **Por qué el guardia que había no lo vio, dicho para no contarlo dos veces.**
  * `tests/arquitectura/vocabulario-de-audit.test.ts` comprueba que todo
@@ -1188,6 +1274,9 @@ export async function getLotDetail(userAccountId: string, lotId: string) {
   const fermentationRunIds = [...new Set(transformations.map((t) => t.fermentationRunId).filter((id): id is string => id != null))];
   const dryingRunIds = [...new Set(transformations.map((t) => t.dryingRunId).filter((id): id is string => id != null))];
 
+  // El proceso que cubre al lote: sus propias consultas, antes del lote que lee el historial.
+  const delProceso = await sujetosDelProcesoQueCubre(userAccountId, lot.id);
+
   const [fermentationRuns, dryingRuns, sensoryLinkage, assets, labourEntries, materialConsumptionEntries, auditEvents] = await Promise.all([
     fermentationRunIds.length
       ? prisma.fermentationRun.findMany({ where: { id: { in: fermentationRunIds } }, include: { interventions: { orderBy: { occurredAt: "asc" } } } })
@@ -1243,9 +1332,10 @@ export async function getLotDetail(userAccountId: string, lotId: string) {
     // sí (`lot.release`, `lot.assembled_from_receptions`,
     // `lot.flag_conflicting_quantity`). Los demás van por el id de su hecho.
     //
-    // **Todos los sujetos salen de algo que esta función YA consultó.** Eso no
-    // es casualidad ni pereza: es el límite declarado. Lo que queda fuera está
-    // nombrado abajo, porque una omisión callada se lee como cobertura.
+    // **Todos los sujetos salen de algo que esta función YA consultó**, salvo los
+    // del proceso, que los trae `sujetosDelProcesoQueCubre`. Eso no es casualidad
+    // ni pereza: es el límite declarado. Lo que queda fuera está nombrado abajo,
+    // porque una omisión callada se lee como cobertura.
     leerEnmiendas([
       { entityType: "lot", entityId: lotId },
       ...transformations.map((t) => ({ entityType: "lot_transformation", entityId: t.id })),
@@ -1256,29 +1346,27 @@ export async function getLotDetail(userAccountId: string, lotId: string) {
       ...(receivingEvent ? [{ entityType: "receiving_event", entityId: receivingEvent.id }] : []),
       ...(apiaryHarvestEvent ? [{ entityType: "apiary_harvest_event", entityId: apiaryHarvestEvent.id }] : []),
       ...(perfilDeTueste ? [{ entityType: "lot_roast_profile", entityId: perfilDeTueste.id }] : []),
+      // El proceso que cubre al lote, con su cadena: `sujetosDelProcesoQueCubre`,
+      // decisión de Daniel del 2026-10-12.
+      ...delProceso.sujetos,
       // **Lo que NO entra, con su cifra, medido el 2026-10-05 sobre una copia
       // desechable de la base compartida (filas de auditoría que apuntan a una
       // entidad VIVA ligada a un lote). Lo encontró la revisión de Codex, no
       // una lectura nuestra — y su objeción era justa: presentar esto como «el
       // historial del lote» sin nombrar lo que falta es la omisión de siempre.**
       //
-      // - `lot_process` (0 vivas aquí, 62 filas de audit). **No es un añadido
-      //   libre y por eso no se hace de pasada:** leer el proceso por `lotId`
-      //   lo rechaza `tests/arquitectura/proceso-por-el-resolvedor.test.ts`, y
-      //   con razón — el proceso se abre sobre la cereza y cubre a sus
-      //   descendientes, así que preguntarlo por el lote pierde la primera
-      //   generación. Entrar aquí obliga a pasar por `procesoQueCubre`, y
-      //   entonces la pregunta es otra: ¿el historial de un lote incluye el de
-      //   sus ancestros? Eso es diseño, no una línea.
-      // - `treatment_batch` (**44 vivas**, la mayor de todas): es el módulo de
-      //   investigación y exige protocolo. Mezclar la historia de un ensayo con
-      //   la del lote es una decisión de producto.
+      // - `lot_process` estaba aquí hasta el 2026-10-12, con su pregunta abierta.
+      //   Daniel la contestó ese día y entra arriba, por `sujetosDelProcesoQueCubre`.
+      // - `treatment_batch` (**44 vivas**, la mayor de todas) y sus etapas,
+      //   `processing_stage`: la historia de un ensayo NO va en el historial del
+      //   lote, sino en la pantalla del ensayo (Daniel, 2026-10-14). Esa lista en
+      //   la pantalla del ensayo no está construida.
       // - `asset` (0 vivas, 108 de audit): adjuntar evidencia no es un hecho
       //   del proceso. La ficha ya tiene su sección de medios.
       // - `store_allocation` y `drying_tray_weighing`: **0 filas de auditoría**
       //   de cualquier clase hoy, así que no hay nada que mostrar todavía.
       //
-      // Las cuatro, con su medición, en `PENDING_IMPLEMENTATIONS/023`.
+      // Las que quedan, con su medición, en `PENDING_IMPLEMENTATIONS/023`.
     ]),
   ]);
 
@@ -1318,6 +1406,10 @@ export async function getLotDetail(userAccountId: string, lotId: string) {
     storageAssignments,
     tasks,
     auditEvents,
+    /** El historial no pudo leer el proceso que cubre al lote: linaje demasiado hondo. La página lo dice. */
+    historialSinProceso: delProceso.procesoIlegible,
+    /** Algún proceso que cubre al lote vive en un lote que quien mira no ve, y no entró. La página lo dice. */
+    historialConProcesoOculto: delProceso.procesoOculto,
     sensoryLinkage,
     harvestEvent,
     receivingEvent,

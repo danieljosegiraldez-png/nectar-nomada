@@ -163,6 +163,8 @@ export default async function LotDetailPage({
     storageAssignments,
     tasks,
     auditEvents,
+    historialSinProceso,
+    historialConProcesoOculto,
     sensoryLinkage,
     harvestEvent,
     receivingEvent,
@@ -1595,6 +1597,11 @@ export default async function LotDetailPage({
               {auditEvents.length === 50 ? t("resumenTope", { count: 50 }) : t("resumenHistorial", { count: auditEvents.length })}
             </span>
           </summary>
+          {/* El proceso que cubre al lote entra con su cadena (Daniel, 2026-10-12). Si el linaje es demasiado hondo
+              para leerlo, o una parte vive en un lote que quien mira no ve, se dice aquí: callarlo se leería como
+              «no hubo proceso». */}
+          {historialSinProceso ? <p className="nn-muted">{t("historialSinProceso")}</p> : null}
+          {historialConProcesoOculto ? <p className="nn-muted">{t("historialConProcesoOculto")}</p> : null}
           {auditEvents.length === 0 ? (
             <p className="nn-muted">{t("noHistory")}</p>
           ) : (

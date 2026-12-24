@@ -10,7 +10,6 @@ idea se pierda cuando la respuesta es «ahora no».
 |---|------|---------------|
 | [002](002-reconciliacion-de-medios-r2.md) | Reconciliar `core.asset` con el bucket R2 | Todavía no hay fotos reales |
 | [005](005-enumerar-rutas-privilegiadas.md) | Probar la frontera de RBAC, no sólo el router | Nada — trabajo pendiente |
-| [023](023-el-audit-no-lleva-el-sujeto-de-negocio.md) | Una fila de `core.audit_event` no dice de qué **lote** habla | Decisión de Daniel · ver la ficha |
 | [028](028-la-floracion-de-un-especimen.md) | La floración se anota por parcela, microparcela o bloque, **no por planta** | Un caso real · decisión de Daniel, 2026-10-16 |
 
 Hecho y retirado de esta lista: **004 · apuntar `nectarnomada.com` al sitio
@@ -45,6 +44,10 @@ Y **025 · el verificador de backup decía «no restauró» cuando lo que no pud
 el 2026-10-06 — y su diagnóstico original era más flojo que la realidad: el fallo estaba **dentro
 de la rama PASS**, después de que el `diff` ya hubiera probado la copia idéntica. Lo peor que
 puede hacer una alarma es gritar sobre algo que acaba de salir bien.
+Y **023 · una fila de auditoría no dice de qué lote habla**, cerrada con las respuestas de Daniel del
+2026-10-12 y del 2026-10-14: el lote se sigue resolviendo al leer, y el historial del lote incluye el
+proceso que lo cubre, con su cadena —en una mezcla, el último de cada rama—, sólo de los lotes que quien
+mira puede ver. Los ensayos **no** entran: van en su pantalla, donde esa lista de cambios no está construida.
 Y **009 · el único lector de `AuditEvent` no puede acertar**, cerrada el 2026-10-05 — **y su
 cierre anterior, del 2026-10-03, era falso con las tres comprobaciones en verde**: las tres
 miraban artefactos (existe el lector, no existe el comentario, existe el guardia) y ninguna

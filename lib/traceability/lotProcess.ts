@@ -20,7 +20,7 @@ import { crearRecetaLibreEnTx, type LibreAlAbrir } from "../recetas/libre";
 import { validarPasosPlaneados } from "../recetas/pasos";
 import { prisma } from "../db";
 import { recordAuditEvent } from "../audit";
-import { requireLotAccess, TraceabilityAccessError } from "./lots";
+import { lotesDuenosVisibles, requireLotAccess, TraceabilityAccessError } from "./lots";
 import {
   abrirProcesoEnTx,
   bloquearLinaje,
@@ -1056,7 +1056,7 @@ const INCLUIR_PARA_PANTALLA = {
  * **Permisos, proceso a proceso** (revisión final, ronda de arreglo 1, 2026-10-03; Codex y registro, línea 205). `view` sobre el
  * lote MIRADO no autoriza a ver los procesos que viven en OTROS lotes —un ancestro, las ramas de una mezcla—: quien ve sólo el
  * pergamino de la parcela B no ve la cereza de la parcela A. Cada lote dueño de un proceso se autoriza por SEPARADO
- * (`requireLotAccess` con varios candidatos autoriza si pasa cualquiera, así que se llama una vez por lote). Un proceso cuyo lote
+ * (`lotesDuenosVisibles`, que usa también el historial de la ficha: una llamada a `requireLotAccess` por lote). Un proceso cuyo lote
  * dueño no se ve sale como `{ oculto: true, abierto }`: sólo que lo cubre un proceso de un lote que no puede ver y si está abierto
  * —sin código de lote, receta, intención, notas, intervenciones, operadores, corridas ni medición—. Decisión conservadora del
  * controlador (CLAUDE.md §10, «las asignaciones estrechan»), con la pregunta a Daniel de si abrirlo. Las COMPUERTAS no cambian:
@@ -1072,20 +1072,7 @@ export async function coberturaDelLote(userAccountId: string, lotId: string) {
   const cobertura = await procesoQueCubre(prisma, lotId);
   const enCadena = cobertura.estado === "mezcla" ? cobertura.composicion.procesos : cobertura.cadena;
   // Los lotes dueños que quien mira puede VER, uno por uno. El propio lote ya se autorizó arriba.
-  const duenos = await prisma.lot.findMany({
-    where: { id: { in: [...new Set(enCadena.map((p) => p.lotId))] } },
-    select: { id: true, projectId: true, locationId: true, classification: true },
-  });
-  const visibles = new Set<string>([lot.id]);
-  for (const dueno of duenos) {
-    if (dueno.id === lot.id) continue;
-    try {
-      await requireLotAccess(userAccountId, "view", [dueno]);
-      visibles.add(dueno.id);
-    } catch (error) {
-      if (!(error instanceof TraceabilityAccessError)) throw error;
-    }
-  }
+  const visibles = await lotesDuenosVisibles(userAccountId, lot.id, enCadena.map((p) => p.lotId));
   const ids = enCadena.filter((p) => visibles.has(p.lotId)).map((p) => p.id);
   const filas = await prisma.lotProcess.findMany({ where: { id: { in: ids } }, include: INCLUIR_PARA_PANTALLA });
   // La humedad de cierre que se enseña es la que la compuerta lee: la última corrección de la medición, si la tiene (revisión
