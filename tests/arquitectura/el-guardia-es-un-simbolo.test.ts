@@ -264,8 +264,8 @@ describe.each(declaracion.dominios)("el permiso que exige una operación corresp
    * **Y con la ACCIÓN debida** (ficha 005). Exigir el permiso del dominio no basta
    * si se exige para VER: ninguna operación puede escribir en sus modelos pidiendo
    * sólo lectura. El permiso puede ponerlo quien llama, pero entonces tienen que
-   * ponerlo todos los que llaman. La regla y sus límites, en
-   * `escriturasSinPermisoDeEscritura`.
+   * ponerlo todos los que llaman. La regla y sus límites, en la cabecera de
+   * `scripts/inventario/flujo.mjs`.
    *
    * Medido el 2026-12-23: cero en los cinco dominios, con 77 operaciones que
    * escriben. No hay lista de excepciones porque no hay ninguna que declarar.
@@ -283,17 +283,12 @@ describe.each(declaracion.dominios)("el permiso que exige una operación corresp
 
   /**
    * **El control de que lo de arriba puede fallar.** Con los permisos de verdad da
-   * cero, y un cero así no se distingue del de una regla que no mira. Se le
-   * reescribe a todo el árbol su acción como `view`: entonces cada operación que
-   * escribe tiene que salir.
+   * cero, y un cero así no se distingue del de una regla que no mira. Aquí ninguna
+   * acción cuenta como escritura: tienen que salir todas las que escriben.
    */
-  it("con todas las acciones rebajadas a ver, salen todas las que escriben", () => {
+  it("si ninguna acción contara como escritura, salen todas las que escriben", () => {
     const escriben = filas.filter((f) => f.escribe.some((m) => gobernados.has(m)));
-    const aVer = (m: Map<string, Set<string>>) =>
-      new Map([...m].map(([u, v]) => [u, new Set([...v].map((p) => p.replace(/:.*$/, ":view")))]));
-    const sueltas = escriturasSinPermisoDeEscritura({
-      filas, S: { ...S, permisos: aVer(S.permisos), permisosEnRama: aVer(S.permisosEnRama) }, permiso, gobierna: dominio.gobierna,
-    });
+    const sueltas = escriturasSinPermisoDeEscritura({ filas, S, permiso, gobierna: dominio.gobierna, deEscritura: () => false });
     expect(escriben.length, "si nada del dominio escribe, el verde de arriba no mide").toBeGreaterThan(0);
     expect(sueltas.map((s) => s.operacion).sort()).toEqual(escriben.map(k).sort());
   });

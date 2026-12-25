@@ -10,11 +10,13 @@
  * escriben aquí, en un proyecto de juguete con su propio `tsconfig`.
  *
  * Desde el 2026-12-23 lee además la **acción**, siguiéndola por los parámetros, y
- * dice qué escrituras no cubre ningún permiso de escritura (ficha 005). Sus casos
- * también van aquí: en el árbol real no hay hoy ninguna escritura sin cubrir, así
- * que sólo contra el árbol esa regla no se distingue de una que no mira.
+ * dice qué escrituras no cubre ningún permiso de escritura (ficha 005;
+ * `scripts/inventario/flujo.mjs`). Sus casos también van aquí: en el árbol real no
+ * hay hoy ninguna escritura sin cubrir, así que sólo contra el árbol esa regla no
+ * se distingue de una que no mira. Los de `lib/hostiles.ts` son los caminos con
+ * los que dos revisiones tumbaron la primera versión.
  *
- * Hermético: no lee la base. El Program es de seis archivos, no el del árbol.
+ * Hermético: no lee la base. El Program es de siete archivos, no el del árbol.
  */
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -62,23 +64,35 @@ escribir("lib/acciones.ts", `
 import { can } from "./rbac/service";
 import { exige } from "./guardia";
 const PERMISO = { resourceType: "lot", action: "manage" } as const;
-export async function puerta(u: string, accion: "manage" | "view") { await can(u, accion, "lot", {}, "internal"); }
+export async function puerta(u: string, accion: "manage" | "view") {
+  if (!(await can(u, accion, "lot", {}, "internal"))) throw new Error("no");
+}
 export async function conOmision(u: string, accion: "manage" | "view" = "manage") { await puerta(u, accion); }
 export async function algunaDe(u: string, acciones: ("manage" | "view")[]) {
   for (const a of acciones) if (await can(u, a, "lot", {}, "internal")) return true;
   return false;
+}
+async function exigeAlguna(u: string, acciones: ("manage" | "view")[]) {
+  if (!(await algunaDe(u, acciones))) throw new Error("no");
 }
 export async function porLiteral(u: string) { await puerta(u, "manage"); }
 export async function porPropiedad(u: string) { await puerta(u, PERMISO.action); }
 export async function porObjeto(u: string) { await exige(u, PERMISO); }
 export async function porOmision(u: string) { await conOmision(u); }
 export async function omisionPisada(u: string) { await conOmision(u, "view"); }
-export async function porBucle(u: string) { for (const a of ["view", "manage"] as const) await can(u, a, "lot", {}, "internal"); }
+export async function porBucle(u: string) {
+  for (const a of ["view", "manage"] as const) if (await can(u, a, "lot", {}, "internal")) return;
+  throw new Error("no");
+}
 export async function porO(u: string) { return (await can(u, "view", "lot", {}, "internal")) || (await can(u, "manage", "lot", {}, "internal")); }
-export async function porListaDeUna(u: string) { await algunaDe(u, ["manage"]); }
-export async function porListaDeDos(u: string) { await algunaDe(u, ["manage", "view"]); }
+export async function porListaDeUna(u: string) { await exigeAlguna(u, ["manage"]); }
+export async function porListaDeDos(u: string) { await exigeAlguna(u, ["manage", "view"]); }
+export async function sinMirar(u: string) { await can(u, "manage", "lot", {}, "internal"); await algunaDe(u, ["manage"]); }
 export async function porLet(u: string) { let a: "manage" | "view" = "manage"; a = "view"; await puerta(u, a); }
-export async function dosRecursos(u: string) { await puerta(u, "view"); await can(u, "manage", "sample", {}, "internal"); }
+export async function dosRecursos(u: string) {
+  await puerta(u, "view");
+  if (!(await can(u, "manage", "sample", {}, "internal"))) throw new Error("no");
+}
 export async function conIndefinido(u: string) { await conOmision(u, undefined); }
 export async function spreadPisa(u: string, o: { action?: "view" }) { await exige(u, { resourceType: "lot", action: "manage", ...o }); }
 export async function spreadAntes(u: string, o: { nota?: string }) { await exige(u, { ...o, resourceType: "lot", action: "manage" }); }
@@ -118,13 +132,16 @@ export async function callbackEnRama(u: string, ids: string[], x: boolean) {
 }
 export async function segunQue(u: string, esEquipo: boolean, a: "manage" | "view") {
   if (esEquipo) { await puerta(u, a); return; }
-  await can(u, "manage", "sample", {}, "internal");
+  if (!(await can(u, "manage", "sample", {}, "internal"))) throw new Error("no");
 }
-export async function segunQueVer(u: string) { await segunQue(u, true, "view"); }
-export async function segunQueGestionar(u: string) { await segunQue(u, true, "manage"); }
+export async function segunQueVer(u: string, e: boolean) { await segunQue(u, e, "view"); }
+export async function segunQueSiempre(u: string) { await segunQue(u, true, "manage"); }
+export async function segunQueNunca(u: string) { await segunQue(u, false, "view"); }
 export async function atajoAntes(u: string, x: string) { if (!x) return; await puerta(u, "manage"); }
 export async function cubiertaPorAtajo(u: string, x: string) { await atajoAntes(u, x); await puerta(u, "view"); }
-export async function negativaAntes(u: string, x: string) { if (!x) return false; await puerta(u, "manage"); }
+export async function negativaAntes(u: string, x: string) { if (!x) return false; await puerta(u, "manage"); return true; }
+export async function miraLaNegativa(u: string, x: string) { if (!(await negativaAntes(u, x))) throw new Error("no"); }
+export async function ignoraLaNegativa(u: string, x: string) { await negativaAntes(u, x); }
 export async function exitoAlPasar(u: string, a: "manage" | "view") {
   if (await can(u, a, "lot", {}, "internal")) return;
   if (await can(u, "manage", "sample", {}, "internal")) return;
@@ -159,6 +176,194 @@ export async function ramaDelDominioVeYEscribe(u: string, a?: string) { await pu
 async function puerta2(u: string, r: "sample") { if (!(await can(u, "manage", r, {}, "internal"))) throw new Error("no"); }
 export async function guardadaPorAtajo(u: string, x: string) { if (!x) return; await porLiteral(u); }
 export async function trasElAtajo(u: string, x: string) { await puerta(u, "view"); await guardadaPorAtajo(u, x); await prisma.lot.create({}); }`);
+escribir("lib/hostiles.ts", `
+import { can } from "./rbac/service";
+declare const prisma: any;
+type E = { a?: string | null; b?: string | null; soloNota?: boolean; destinos?: string[] };
+async function exige(u: string, a: "manage" | "view", r = "lot") {
+  if (!(await can(u, a, r, {}, "internal"))) throw new Error("no");
+}
+async function gestiona(u: string) { return can(u, "manage", "lot", {}, "internal"); }
+async function ve(u: string) { return can(u, "view", "lot", {}, "internal"); }
+
+// ——— lo que no cubre
+export async function mal_canSinMirar(u: string) { await can(u, "manage", "lot", {}, "internal"); await prisma.lot.update({}); }
+export async function mal_elCatchExigeMenos(u: string) {
+  try { await exige(u, "manage"); } catch (e) { if (!(e instanceof Error)) throw e; await exige(u, "view"); }
+  await prisma.lot.update({});
+}
+export async function mal_catchVacio(u: string) {
+  await exige(u, "view");
+  try { await exige(u, "manage"); } catch {}
+  await prisma.lot.update({});
+}
+export async function mal_catchDePromesa(u: string) {
+  await exige(u, "view");
+  await exige(u, "manage").catch(() => {});
+  await prisma.lot.update({});
+}
+export async function mal_alternativaQueNoEsPermiso(u: string, i: E) {
+  await exige(u, "view");
+  if (!(i.a === null || (await gestiona(u)))) throw new Error("no");
+  await prisma.lot.update({});
+}
+export async function mal_dosPreguntasGuardadas(u: string) {
+  const lee = await ve(u);
+  const escribe = await gestiona(u);
+  if (!lee && !escribe) throw new Error("no");
+  await prisma.lot.update({});
+}
+async function verOgestionar(u: string) { if (await ve(u)) return; await exige(u, "manage"); }
+export async function mal_exitoSoloViendo(u: string) { await verOgestionar(u); await prisma.lot.update({}); }
+async function devuelveAlPrimero(u: string, x: string) { if (await ve(u)) return x; if (await gestiona(u)) return x; throw new Error("no"); }
+export async function mal_exitoDevolviendoValor(u: string, x: string) { await devuelveAlPrimero(u, x); await prisma.lot.update({}); }
+async function escribeSiHayProyecto(u: string, p: string | null) { if (p) await exige(u, "manage"); await prisma.lot.update({}); }
+export async function mal_ayudanteConRama(u: string, p: string | null) { await exige(u, "view"); await escribeSiHayProyecto(u, p); }
+export async function mal_salidaDeSwitch(u: string, x: string) {
+  await exige(u, "view");
+  switch (x) { case "nota": await prisma.lot.update({}); return; }
+  await exige(u, "manage");
+  await prisma.lot.update({});
+}
+export async function mal_escribeYsale(u: string, i: E) {
+  await exige(u, "view");
+  if (!i.a) { await prisma.lot.update({}); return null; }
+  await exige(u, "manage");
+  return prisma.lot.update({});
+}
+export async function mal_salidaAnidada(u: string, i: E) {
+  if (i.a !== undefined) {
+    if (i.soloNota) { await exige(u, "view"); await prisma.lot.update({}); return; }
+  }
+  await exige(u, "manage");
+  await prisma.lot.update({});
+}
+export async function mal_atajoQueEscribe(u: string, i: E) {
+  if (i.soloNota) { await prisma.lot.update({}); return; }
+  await exige(u, "manage");
+  await prisma.lot.update({});
+}
+export async function mal_soloEnUnaRama(u: string, i: E) { if (i.a) await exige(u, "manage"); await prisma.lot.update({}); }
+export async function mal_banderaDelante(u: string, i: E) {
+  await exige(u, "view");
+  if (!i.a && !(await gestiona(u))) throw new Error("no");
+  if (i.a) await prisma.lot.update({});
+}
+export async function mal_otroDerecho(u: string, i: E) {
+  const puede = i.a === u || (await gestiona(u));
+  if (!puede) throw new Error("no");
+  await prisma.lot.update({});
+}
+export async function mal_funcionDentroSinLlamar(u: string, i: E) {
+  await exige(u, "view");
+  async function mas() { await exige(u, "manage"); }
+  if (i.soloNota) await mas();
+  await prisma.lot.update({});
+}
+export async function mal_spreadCorreLasPosiciones(u: string) {
+  const xs = [u, "view"] as const;
+  await exige(...xs, "manage");
+  await prisma.lot.update({});
+}
+export async function mal_nuloNoEsIndefinido(u: string, i: E) {
+  if (i.a === null) await exige(u, "manage");
+  if (i.a !== undefined) await exige(u, "manage");
+  await prisma.lot.update({});
+}
+export async function mal_parametroCambiado(u: string, x: boolean) {
+  if (x) await exige(u, "manage");
+  x = false;
+  if (!x) await exige(u, "manage");
+  await prisma.lot.update({});
+}
+export async function mal_propiedadCambiada(u: string, i: E) {
+  if (i.a) await exige(u, "manage");
+  i.a = null;
+  if (!i.a) await exige(u, "manage");
+  await prisma.lot.update({});
+}
+
+// ——— varios if que se complementan
+async function porContexto(u: string, i: E, o: { exigir: boolean }) {
+  if (i.a != null) await exige(u, "manage");
+  if (i.b != null) await exige(u, "manage");
+  if (o.exigir && i.a == null && i.b == null) await exige(u, "manage");
+}
+export async function bien_contextosComplementarios(u: string, i: E) { await porContexto(u, i, { exigir: true }); await prisma.lot.update({}); }
+export async function mal_contextoSinExigir(u: string, i: E) { await porContexto(u, i, { exigir: false }); await prisma.lot.update({}); }
+async function sinElRespaldo(u: string, i: E) {
+  if (i.a != null) await exige(u, "manage");
+  if (i.b != null) await exige(u, "manage");
+}
+export async function mal_contextoSinRespaldo(u: string, i: E) { await sinElRespaldo(u, i); await prisma.lot.update({}); }
+async function siFalta(u: string, y: string | null) { if (y == null) await exige(u, "manage"); }
+export async function mal_soloElRespaldo(u: string, i: E) { await siFalta(u, i.a!); await prisma.lot.update({}); }
+export async function bien_complementoPorParametro(u: string, i: E) {
+  await siFalta(u, i.a!);
+  if (i.a != null) await exige(u, "manage");
+  await prisma.lot.update({});
+}
+
+// ——— quien recibe la comprobación
+async function alguno(pregunta: (t: string) => Promise<boolean>) {
+  for (const t of ["x"]) if (await pregunta(t)) return true;
+  return false;
+}
+async function conPregunta(u: string, a: "manage" | "view") {
+  const puede = (t: string) => can(u, a, "lot", t, "internal");
+  if (!(await alguno(puede))) throw new Error("no");
+}
+export async function bien_preguntaPasada(u: string) { await conPregunta(u, "manage"); await prisma.lot.update({}); }
+export async function mal_preguntaPasadaDeVer(u: string) { await conPregunta(u, "view"); await prisma.lot.update({}); }
+export async function mal_preguntaSinMirar(u: string) { await alguno((t) => can(u, "manage", "lot", t, "internal")); await prisma.lot.update({}); }
+async function dosCapas(pregunta: (t: string) => Promise<boolean>) { if (!(await alguno(pregunta))) throw new Error("no"); }
+export async function bien_dosCapas(u: string) { await dosCapas((t) => can(u, "manage", "lot", t, "internal")); await prisma.lot.update({}); }
+
+// ——— lo que sí cubre
+export async function bien_salidaIdempotente(u: string, x: string) {
+  await exige(u, "view");
+  const ya = await prisma.lot.findFirst({ where: { x } });
+  if (ya) return ya;
+  await exige(u, "manage");
+  return prisma.lot.create({});
+}
+export async function bien_dosCaminosQueEscriben(u: string, i: E) {
+  await exige(u, "view");
+  if (i.a) { await exige(u, "manage"); await prisma.lot.update({}); }
+  else if (i.b) { await exige(u, "manage"); await prisma.lot.create({}); }
+}
+async function verYgestionar(u: string) { await exige(u, "view"); await exige(u, "manage"); }
+export async function bien_dosEnUnaRama(u: string, i: E) {
+  if (i.a) await verYgestionar(u); else await exige(u, "manage");
+  await prisma.lot.update({});
+}
+export async function bien_dosNegativas(u: string, i: E) {
+  if (!(await ve(u)) || !i) return;
+  if (!(await gestiona(u)) || i.soloNota) return;
+  await prisma.lot.update({});
+}
+async function conObjeto({ u, accion }: { u: string; accion: "manage" | "view" }) { await exige(u, accion); }
+export async function bien_parametroDesestructurado(u: string) { await conObjeto({ u, accion: "manage" }); await prisma.lot.update({}); }
+async function conAbreviada(u: string, accion: "manage" | "view") { await conObjeto({ u, accion }); }
+export async function bien_propiedadAbreviada(u: string) { await conAbreviada(u, "manage"); await prisma.lot.update({}); }
+export async function bien_flechaDeDentro(u: string) {
+  const pide = (a: "manage" | "view") => exige(u, a);
+  await pide("manage");
+  await prisma.lot.update({});
+}
+async function preguntaConTry(u: string) {
+  try { await exige(u, "manage"); return true; }
+  catch (e) { if (e instanceof Error) return false; throw e; }
+}
+export async function bien_preguntaConTry(u: string) { if (!(await preguntaConTry(u))) throw new Error("no"); await prisma.lot.update({}); }
+export async function bien_preguntaConPromesa(u: string) {
+  const si = await exige(u, "manage").then(() => true).catch(() => false);
+  if (!si) throw new Error("no");
+  await prisma.lot.update({});
+}
+export async function bien_dentroDeTransaccion(u: string) {
+  await prisma.$transaction(async (tx: any) => { await exige(u, "manage"); await tx.lot.create({}); });
+}`);
 escribir("lib/delServidor.ts", `"use server";
 import { porLiteral } from "./acciones";
 declare const prisma: any;
@@ -167,7 +372,6 @@ export async function invocableConPermiso(u: string) { await porLiteral(u); awai
 
 const S = autorizacionPorSimbolo({ raiz: RAIZ });
 const permisos = (nombre: string) => [...(S.permisos.get(clave("lib/acciones.ts", nombre)) ?? [])].sort();
-const enRama = (nombre: string) => [...(S.permisosEnRama.get(clave("lib/acciones.ts", nombre)) ?? [])].sort();
 const recurso = (nombre: string) => [...(S.recursos.get(clave("lib/casos.ts", nombre)) ?? [])].sort();
 
 afterAll(() => rmSync(RAIZ, { recursive: true, force: true }));
@@ -175,7 +379,7 @@ afterAll(() => rmSync(RAIZ, { recursive: true, force: true }));
 describe("el resolvedor lee el permiso de una constante objeto, y sólo de ella", () => {
   /** La fila patrón: si el Program no ve los archivos, todo lo de abajo saldría vacío por la razón equivocada. */
   it("el control: un literal en `can` se lee, como siempre", () => {
-    expect(S.archivos).toBe(6);
+    expect(S.archivos).toBe(7);
     expect(recurso("literalEnCan")).toEqual(["location"]);
   });
 
@@ -203,10 +407,11 @@ describe("el resolvedor lee la ACCIÓN aunque la ponga quien llama", () => {
     ["una constante entera pasada al guardia", "porObjeto", ["lot:manage"]],
     ["el valor por omisión de la firma, si quien llama no la pasa", "porOmision", ["lot:manage"]],
     ["lo que pasa quien llama, por encima de la omisión", "omisionPisada", ["lot:view"]],
-    ["un bucle sobre una lista: se satisface con la primera, así que exige ver", "porBucle", ["lot:view"]],
+    ["un bucle que sale con la primera: basta ver", "porBucle", ["lot:view"]],
     ["dos `can` unidos por ||: lo mismo", "porO", ["lot:view"]],
     ["una lista de una sola acción que entra por parámetro", "porListaDeUna", ["lot:manage"]],
     ["una lista con ver y escribir que entra por parámetro", "porListaDeDos", ["lot:view"]],
+    ["preguntar y no mirar la respuesta no exige nada", "sinMirar", []],
     ["un `let` no se adivina", "porLet", ["lot:?"]],
     ["dos exigencias sobre dos recursos se quedan las dos, cada una con su acción", "dosRecursos", ["lot:view", "sample:manage"]],
     ["un `undefined` explícito activa el valor por omisión", "conIndefinido", ["lot:manage"]],
@@ -222,35 +427,32 @@ describe("el resolvedor lee la ACCIÓN aunque la ponga quien llama", () => {
     ["ni el que sólo se pide tras una bandera", "extraTrasBandera", []],
     ["un ternario que elige guardia exige lo que se le pasa", "segunVer", ["lot:view"]],
     ["y con la otra acción, la otra", "segunGestionar", ["lot:manage"]],
-    ["dos llamadas al mismo guardia son dos exigencias", "segunLasDos", ["lot:manage", "lot:view"]],
+    ["exigir gestionar ya cumple «ver o gestionar»: queda una", "segunLasDos", ["lot:manage"]],
     ["un parámetro reasignado no vale lo que pasó quien llama", "conReasignada", ["lot:?"]],
     ["lo que se consulta para filtrar una lista no es la puerta", "soloFiltra", ["lot:view"]],
-    ["la rama que envuelve a un callback cuenta", "callbackEnRama", ["lot:view"]],
-    ["`if (c) { exige; return }` y otra exigencia después son dos ramas", "segunQueVer", ["lot:view"]],
-    ["y con escritura en las dos, las dos quedan", "segunQueGestionar", ["lot:manage", "sample:manage"]],
+    ["lo que sólo se llama en una rama no se exige siempre", "callbackEnRama", ["lot:view"]],
+    ["dos ramas sin saber cuál: basta la más floja", "segunQueVer", ["lot:view"]],
+    ["con un `true` escrito, sólo esa rama", "segunQueSiempre", ["lot:manage"]],
+    ["y con un `false`, sólo la otra", "segunQueNunca", ["sample:manage"]],
     ["lo que va tras un `return` sin comprobar nada no se exige siempre", "cubiertaPorAtajo", ["lot:view"]],
-    ["una negativa (`return false`) no es un atajo", "negativaAntes", ["lot:manage"]],
+    ["quien mira la negativa (`return false`) hereda lo que había detrás", "miraLaNegativa", ["lot:manage"]],
+    ["y quien no la mira, nada", "ignoraLaNegativa", []],
     ["`if (puede) return;` dos veces y un `throw`: basta una", "porExitoVer", ["lot:view"]],
-    ["y si las dos son de escritura, las dos quedan", "porExitoGestionar", ["lot:manage", "sample:manage"]],
+    ["y si las dos son de escritura, basta una de las dos", "porExitoGestionar", ["lot:manage", "sample:manage"]],
   ])("%s", (_caso, nombre, esperado) => {
     expect(permisos(nombre)).toEqual(esperado);
   });
 
-  it("y el permiso de rama se guarda aparte, no se pierde", () => {
-    expect(enRama("extraEnRama")).toEqual(["lot:manage"]);
-    expect(enRama("extraTrasBandera")).toEqual(["lot:manage"]);
-    expect(enRama("soloFiltra")).toEqual(["lot:manage"]);
-    expect(enRama("callbackEnRama")).toEqual(["lot:manage"]);
-  });
 });
 
 describe("una escritura queda cubierta por su permiso o por el de TODOS sus llamadores", () => {
   const fuentes = new Map(
-    ["lib/acciones.ts", "lib/escrituras.ts", "lib/delServidor.ts"].map((f) => [f, readFileSync(join(RAIZ, f), "utf8")]),
+    ["lib/acciones.ts", "lib/escrituras.ts", "lib/hostiles.ts", "lib/delServidor.ts"].map((f) => [f, readFileSync(join(RAIZ, f), "utf8")]),
   );
   const filas = analizar(fuentes, new Set(["lot"]));
   const sueltas = escriturasSinPermisoDeEscritura({ filas, S, permiso: "lot", gobierna: ["lot"] });
-  const nombre = (k: string) => k.split(":").pop();
+  const nombre = (k: string) => k.split(":").pop()!;
+  const hostil = (k: string) => k.startsWith("lib/hostiles.ts:");
 
   it("el control: las lecturas no cuentan como escritura", () => {
     expect(filas.find((f) => f.nombre === "soloLee")?.escribe).toEqual([]);
@@ -258,7 +460,7 @@ describe("una escritura queda cubierta por su permiso o por el de TODOS sus llam
   });
 
   it("señala justo las que nadie cubre", () => {
-    expect(sueltas.map((s) => nombre(s.operacion)).sort()).toEqual([
+    expect(sueltas.filter((s) => !hostil(s.operacion)).map((s) => nombre(s.operacion)).sort()).toEqual([
       "ayudanteConUnHueco", // uno de sus dos llamadores sólo exige ver
       "cicloIda", // se llama con otra en círculo y no entra ningún permiso
       "conExtraEnRama", // el `manage` sólo se pide en una rama: la escritura va fuera
@@ -271,8 +473,27 @@ describe("una escritura queda cubierta por su permiso o por el de TODOS sus llam
       "ramaDelDominioSoloLee", // el `sample:manage` obligatorio no tapa una rama que del lote sólo pide ver
       "ramaQueSoloLee",
       "soloVer",
+      "todasLasRamasEscriben", // sin `a` no se comprueba nada: que la única rama exija escritura no basta
       "trasElAtajo", // el `manage` que hay detrás de un `return` temprano no la cubre
     ]);
+  });
+
+  /**
+   * Cada caso de `lib/hostiles.ts` dice en su nombre lo que tiene que salir. El
+   * camino sube desde donde se escribe, así que un `mal_` cuyo hueco está en un
+   * ayudante aparece como el último de ese camino.
+   */
+  const halladas = new Set(sueltas.filter((s) => hostil(s.operacion)).map((s) => nombre(s.camino.at(-1)!)));
+  const casos = [...readFileSync(join(RAIZ, "lib/hostiles.ts"), "utf8").matchAll(/function ((?:mal|bien)_\w+)/g)].map((m) => m[1]!);
+
+  it("el control de los hostiles: hay casos de las dos clases", () => {
+    expect(casos.filter((c) => c.startsWith("mal_")).length).toBeGreaterThan(20);
+    expect(casos.filter((c) => c.startsWith("bien_")).length).toBeGreaterThan(12);
+    expect([...halladas].filter((h) => !casos.includes(h))).toEqual([]);
+  });
+
+  it.each(casos)("%s", (caso) => {
+    expect(halladas.has(caso)).toBe(caso.startsWith("mal_"));
   });
 
   it("y dice por qué camino se llega hasta nadie", () => {

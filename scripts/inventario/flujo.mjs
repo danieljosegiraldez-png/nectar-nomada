@@ -1,0 +1,849 @@
+/**
+ * **Qué permiso está garantizado en cada punto del código** (ficha 005).
+ *
+ * La compuerta por acción pregunta si a una escritura se puede llegar sin haber
+ * exigido una acción de escritura. Eso es una propiedad de los **caminos**, así
+ * que se recorre el código como corre: sentencia a sentencia, llevando lo que ya
+ * está garantizado, y en cada escritura y en cada llamada se apunta. La primera
+ * versión miraba los antepasados de cada `can` para adivinar si era obligatorio,
+ * y dos revisiones seguidas le encontraron caminos que no veía.
+ *
+ * **Lo garantizado es una lista de cláusulas**: de cada una basta un átomo
+ * —«recurso : acción»— y hacen falta todas. `[]` es «nada», `null` es «ahí no se
+ * llega». Dos cosas seguidas se suman (`y`); dos caminos que confluyen garantizan
+ * sólo lo que garantizan los dos (`o`).
+ *
+ * De cada función se sabe qué queda garantizado cuando termina (`d`), cuando
+ * devuelve algo verdadero (`t`) y cuando devuelve algo falso (`f`). Un `can`
+ * suelto no garantiza nada: hay que mirar lo que contestó.
+ *
+ * Una cláusula puede llevar además dos átomos que no son permisos, y que resuelve
+ * quien llama: **una pregunta sobre un parámetro** (`si input.cama != null`), para
+ * que varios `if` que se complementan no parezcan dejar un hueco, y **la llamada
+ * a un parámetro** (`puede(…)`), para que un helper que recibe la comprobación
+ * exija lo que ella exija.
+ *
+ * **Lo que no ve** (medido el 2026-12-25). Da verde y no debería:
+ *  - un bucle se da por recorrido al menos una vez, así que exigir por cada
+ *    elemento de una lista que puede venir vacía cuenta como exigir;
+ *  - no mira SOBRE QUÉ se pide el permiso: pedirlo sobre un lote y escribir otro
+ *    pasa (el recurso lo juzga la otra compuerta; el objeto, ninguna);
+ *  - si el parámetro por el que se pregunta se cambia a través de otro nombre
+ *    (`const o = i; o.a = null`), no se entera;
+ *  - no ve escrituras anidadas (`create: { hijos: … }`) ni `$executeRaw`.
+ * Da rojo y no debería:
+ *  - una bandera `let ok = false; if (…) ok = true; if (!ok) throw`;
+ *  - una función guardada en un objeto y llamada por su propiedad;
+ *  - si algo del recurso del dominio está garantizado, tiene que ser de escritura,
+ *    aunque otro recurso ya dé una.
+ * Y la partición —`view` y `export` miran, todo lo demás escribe— es una elección
+ * del código, no una decisión del dueño.
+ */
+import ts from "typescript";
+import { escriturasEnNodo } from "./analizar.mjs";
+
+export const clave = (archivo, nombre) => `${archivo}:${nombre}`;
+
+/** Las acciones que sólo miran. */
+export const ACCIONES_DE_LECTURA = ["view", "export"];
+const esDeEscritura = (accion) => accion !== "?" && !ACCIONES_DE_LECTURA.includes(accion);
+
+// ——— Qué declara un identificador y qué puede valer una expresión ———
+
+export const desnudo = (e) => {
+  let x = e;
+  while (x && (ts.isParenthesizedExpression(x) || ts.isAsExpression(x) || ts.isSatisfiesExpression(x) ||
+               ts.isNonNullExpression(x))) x = x.expression;
+  return x;
+};
+
+export function declaracionDe(checker, id) {
+  let s = checker.getSymbolAtLocation(id);
+  if (!s) return null;
+  if (s.flags & ts.SymbolFlags.Alias) {
+    try { s = checker.getAliasedSymbol(s); } catch { return null; }
+  }
+  return s.valueDeclaration ?? s.declarations?.[0] ?? null;
+}
+
+/** La función que hay detrás de una declaración: ella misma, o la de su inicializador (`const f = () => …`). */
+export function funcionDe(d) {
+  if (!d) return null;
+  if (ts.isFunctionDeclaration(d) || ts.isMethodDeclaration(d)) return d;
+  let e = desnudo(d.initializer);
+  if (e && ts.isCallExpression(e) && e.arguments.length === 1) e = desnudo(e.arguments[0]);
+  return e && (ts.isArrowFunction(e) || ts.isFunctionExpression(e)) ? e : null;
+}
+
+const esConstante = (d) => ts.isVariableDeclaration(d) && !!(ts.getCombinedNodeFlags(d) & ts.NodeFlags.Const);
+const DESCONOCIDO = { k: "?" };
+const literales = (v) => ({ k: "lit", v: [...new Set(v)].sort() });
+
+/** A un parámetro se le puede volver a asignar, y entonces ya no vale lo que pasó quien llama. */
+function reasignado(checker, parametro, funcion = parametro.parent) {
+  let si = false;
+  (function walk(n) {
+    if (ts.isBinaryExpression(n) && n.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+        n.operatorToken.kind <= ts.SyntaxKind.LastAssignment && ts.isIdentifier(n.left) &&
+        declaracionDe(checker, n.left) === parametro) si = true;
+    if (!si) ts.forEachChild(n, walk);
+  })(funcion);
+  return si;
+}
+
+/**
+ * Qué cadenas puede valer una expresión. `elementos` pide las de **cada elemento**
+ * de una lista (`for (const a of acciones)`). Devuelve `{k:"lit"}`, `{k:"par"}`
+ * —lo decide quien llama— o `{k:"?"}`.
+ */
+function valores(checker, expr, elementos = false, hondo = 0) {
+  const e = desnudo(expr);
+  if (!e || hondo > 8) return DESCONOCIDO;
+  if (ts.isStringLiteral(e) || ts.isNoSubstitutionTemplateLiteral(e)) return elementos ? DESCONOCIDO : literales([e.text]);
+  if (ts.isArrayLiteralExpression(e)) {
+    if (!elementos) return DESCONOCIDO;
+    const partes = e.elements.map((x) => valores(checker, x, false, hondo + 1));
+    return partes.length && partes.every((x) => x.k === "lit") ? literales(partes.flatMap((x) => x.v)) : DESCONOCIDO;
+  }
+  if (ts.isConditionalExpression(e)) {
+    const a = valores(checker, e.whenTrue, elementos, hondo + 1);
+    const b = valores(checker, e.whenFalse, elementos, hondo + 1);
+    return a.k === "lit" && b.k === "lit" ? literales([...a.v, ...b.v]) : DESCONOCIDO;
+  }
+  if (ts.isPropertyAccessExpression(e)) return elementos ? DESCONOCIDO : propiedadDe(checker, e.expression, e.name.text, hondo + 1);
+  if (!ts.isIdentifier(e)) return DESCONOCIDO;
+  return deDeclaracion(checker, declaracionDe(checker, e), elementos, hondo);
+}
+
+function deDeclaracion(checker, d, elementos, hondo) {
+  if (!d) return DESCONOCIDO;
+  // `({ accion }: Opciones)`: una propiedad de lo que pasen en esa posición.
+  if (ts.isBindingElement(d) && !d.initializer && !d.dotDotDotToken && ts.isObjectBindingPattern(d.parent) &&
+      ts.isParameter(d.parent.parent)) {
+    const parametro = d.parent.parent, clave_ = d.propertyName ?? d.name;
+    if (!ts.isIdentifier(clave_) || reasignado(checker, d, parametro.parent)) return DESCONOCIDO;
+    return { k: "par", fn: parametro.parent, i: parametro.parent.parameters.indexOf(parametro), prop: clave_.text, elementos };
+  }
+  if (ts.isParameter(d)) {
+    if (reasignado(checker, d)) return DESCONOCIDO;
+    return { k: "par", fn: d.parent, i: d.parent.parameters.indexOf(d), prop: null, elementos };
+  }
+  if (!ts.isVariableDeclaration(d)) return DESCONOCIDO;
+  const lista = d.parent;
+  if (lista && ts.isVariableDeclarationList(lista) && ts.isForOfStatement(lista.parent)) {
+    return elementos ? DESCONOCIDO : valores(checker, lista.parent.expression, true, hondo + 1);
+  }
+  return esConstante(d) && d.initializer ? valores(checker, d.initializer, elementos, hondo + 1) : DESCONOCIDO;
+}
+
+/** `objeto.prop`, donde `objeto` es un literal, una constante o un parámetro. */
+function propiedadDe(checker, objeto, prop, hondo = 0) {
+  let e = desnudo(objeto);
+  if (!e || hondo > 8) return DESCONOCIDO;
+  if (ts.isIdentifier(e)) {
+    const d = declaracionDe(checker, e);
+    if (d && ts.isParameter(d)) {
+      if (reasignado(checker, d)) return DESCONOCIDO;
+      return { k: "par", fn: d.parent, i: d.parent.parameters.indexOf(d), prop, elementos: false };
+    }
+    if (!d || !esConstante(d) || !d.initializer) return DESCONOCIDO;
+    e = desnudo(d.initializer);
+  }
+  if (!ts.isObjectLiteralExpression(e)) return DESCONOCIDO;
+  let hallado = DESCONOCIDO;
+  for (const p of e.properties) {
+    if (ts.isSpreadAssignment(p)) hallado = DESCONOCIDO; // puede pisar lo anterior
+    else if (ts.isPropertyAssignment(p) && ts.isIdentifier(p.name) && p.name.text === prop) {
+      hallado = valores(checker, p.initializer, false, hondo + 1);
+    } else if (ts.isShorthandPropertyAssignment(p) && p.name.text === prop) {
+      // El símbolo de `{ action }` es la propiedad; el que dice cuánto vale es otro.
+      hallado = deDeclaracion(checker, checker.getShorthandAssignmentValueSymbol(p)?.valueDeclaration, false, hondo + 1);
+    }
+  }
+  return hallado;
+}
+
+/** ¿Se le cambia algo por dentro (`p.x = …`)? Entonces preguntar dos veces puede contestar distinto. */
+function retocado(checker, parametro) {
+  let si = false;
+  const raiz = (e) => (ts.isPropertyAccessExpression(e) || ts.isElementAccessExpression(e) ? raiz(desnudo(e.expression)) : e);
+  (function walk(n) {
+    const lado = ts.isBinaryExpression(n) && n.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+      n.operatorToken.kind <= ts.SyntaxKind.LastAssignment ? n.left : ts.isDeleteExpression(n) ? n.expression : null;
+    if (lado && !ts.isIdentifier(lado)) {
+      const r = raiz(lado);
+      if (ts.isIdentifier(r) && declaracionDe(checker, r) === parametro) si = true;
+    }
+    if (!si) ts.forEachChild(n, walk);
+  })(parametro.parent);
+  return si;
+}
+
+/** `p` o `p.a.b`, con `p` un parámetro que no cambia: lo que se puede preguntar dos veces. */
+function rutaDeParametro(checker, expr) {
+  let e = desnudo(expr);
+  const ruta = [];
+  while (e && ts.isPropertyAccessExpression(e)) { ruta.unshift(e.name.text); e = desnudo(e.expression); }
+  if (!e || !ts.isIdentifier(e) || e.text === "undefined") return null;
+  const d = declaracionDe(checker, e);
+  if (!d || !ts.isParameter(d) || reasignado(checker, d) || retocado(checker, d)) return null;
+  return { fn: d.parent, i: d.parent.parameters.indexOf(d), ruta };
+}
+
+const PRUEBAS = {
+  "vale": (v) => Boolean(v),
+  "==null": (v) => v === null || v === undefined,
+  "===null": (v) => v === null,
+  "===undefined": (v) => v === undefined,
+};
+
+/** Una pregunta sobre un parámetro de `fn`, vista desde una llamada: `true`, `false`, otra pregunta o `null` (no se sabe). */
+function sustituyePregunta(checker, v, args) {
+  if (args.slice(0, v.i + 1).some((a) => ts.isSpreadElement(a))) return null;
+  const sabido = (valor) => PRUEBAS[v.prueba](valor);
+  let e = desnudo(args[v.i]);
+  if (!e || (ts.isIdentifier(e) && e.text === "undefined")) {
+    e = desnudo(v.fn.parameters[v.i]?.initializer);
+    if (!e) return sabido(undefined);
+  }
+  for (let paso = 0; paso <= v.ruta.length; paso++) {
+    const enCaller = rutaDeParametro(checker, e);
+    if (enCaller) return { ...enCaller, ruta: [...enCaller.ruta, ...v.ruta.slice(paso)], prueba: v.prueba };
+    if (ts.isIdentifier(e)) {
+      const d = declaracionDe(checker, e);
+      if (!d || !esConstante(d) || !d.initializer) return null;
+      e = desnudo(d.initializer);
+    }
+    if (paso === v.ruta.length) break;
+    if (!ts.isObjectLiteralExpression(e) || e.properties.some((p) => ts.isSpreadAssignment(p))) return null;
+    const p = e.properties.find((x) => x.name && ts.isIdentifier(x.name) && x.name.text === v.ruta[paso]);
+    if (!p) return sabido(undefined);
+    e = ts.isPropertyAssignment(p) ? desnudo(p.initializer) : ts.isShorthandPropertyAssignment(p) ? p.name : null;
+    if (!e) return null;
+  }
+  const K = ts.SyntaxKind;
+  if (e.kind === K.TrueKeyword) return sabido(true);
+  if (e.kind === K.FalseKeyword) return sabido(false);
+  if (e.kind === K.NullKeyword) return sabido(null);
+  if (ts.isStringLiteral(e)) return sabido(e.text);
+  if (ts.isNumericLiteral(e)) return sabido(Number(e.text));
+  if (ts.isObjectLiteralExpression(e) || ts.isArrayLiteralExpression(e) || ts.isFunctionLike(e)) return sabido({});
+  return null;
+}
+
+/** Lo que vale en `fn` un átomo que dependía de sus parámetros, visto desde una llamada con `args`. */
+function sustituyeValor(checker, v, fn, args) {
+  if (v.k !== "par" || v.fn !== fn) return v;
+  if (args.slice(0, v.i + 1).some((a) => ts.isSpreadElement(a))) return DESCONOCIDO;
+  let expr = args[v.i];
+  if (!expr || (ts.isIdentifier(expr) && expr.text === "undefined")) expr = fn.parameters[v.i]?.initializer;
+  if (!expr) return DESCONOCIDO;
+  return v.prop ? propiedadDe(checker, expr, v.prop) : valores(checker, expr, v.elementos);
+}
+
+// ——— Las cláusulas ———
+
+const ids = new WeakMap();
+let siguiente = 0;
+const idDe = (n) => ids.get(n) ?? (ids.set(n, ++siguiente), siguiente);
+const firma = (v) => (v.k === "lit" ? `L${v.v.join("|")}` : v.k === "par" ? `P${idDe(v.fn)}.${v.i}.${v.prop}.${v.elementos}` : "?");
+const pregunta = (v) => `?${idDe(v.fn)}.${v.i}.${v.ruta.join(".")}|${v.prueba}`;
+/** Un átomo es un permiso `{res, act}`, una pregunta `{si, pos}` o una llamada `{llama}`. */
+const nombreDe = (a) => (a.si ? `${pregunta(a.si)}:${a.pos}` : a.llama ? `@${idDe(a.llama.fn)}.${a.llama.i}`
+  : `${firma(a.res)} ${firma(a.act)}`);
+const clausula = (atomos) => {
+  const m = new Map(atomos.map((a) => [nombreDe(a), a]));
+  return { k: [...m.keys()].sort().join(","), atomos: m };
+};
+/** «A o no A» no dice nada. */
+const obvia = (c) => [...c.atomos.values()].some((a) => a.si && c.atomos.has(nombreDe({ si: a.si, pos: !a.pos })));
+/** Una cláusula que contiene a otra ya está cumplida cuando la otra lo está. */
+const reduce = (cs) => {
+  const salida = [];
+  for (const c of cs.filter((x) => !obvia(x)).sort((a, b) => a.atomos.size - b.atomos.size)) {
+    if (!salida.some((d) => [...d.atomos.keys()].every((x) => c.atomos.has(x)))) salida.push(c);
+  }
+  return salida;
+};
+const NADA = Object.freeze([]);
+/** Pasaron las dos cosas. */
+const y = (a, b) => (a === null || b === null ? null : a === b || !b.length ? a : !a.length ? b : reduce([...a, ...b]));
+/** Pasó una de las dos: sólo queda garantizado lo común. */
+const o = (a, b) => {
+  if (a === null) return b;
+  if (b === null || a === b) return a;
+  if (!a.length || !b.length) return NADA;
+  if (a.length * b.length > 500) {
+    const deB = new Set(b.map((c) => c.k));
+    return a.filter((c) => deB.has(c.k)); // de menos, nunca de más
+  }
+  return reduce(a.flatMap((x) => b.map((z) => clausula([...x.atomos.values(), ...z.atomos.values()]))));
+};
+const llaveDe = (F) => (F === null ? "⊥" : F.map((c) => c.k).sort().join(";"));
+const igual = (s) => ({ d: s, t: s, f: s });
+/** Los `[recurso, acción]` con los que se puede cumplir una cláusula. */
+const pares = (c) => [...c.atomos.values()].filter((a) => !a.si).flatMap((a) =>
+  (a.res?.k === "lit" ? a.res.v : ["?"]).flatMap((res) => (a.act?.k === "lit" ? a.act.v : ["?"]).map((act) => [res, act])));
+
+/**
+ * Lo que una función deja exigido cuando sale bien, como `"recurso:acción"`: lo
+ * garantizado al terminar o, si es una pregunta (`return can(…)`), al contestar
+ * que sí. De cada «cualquiera de estas» queda la más débil.
+ */
+export function exigido(sumario) {
+  // Lo que depende de un parámetro lo decide quien llama, no esta función.
+  const firmes = (F) => (F ?? []).filter((c) => [...c.atomos.values()].every((a) =>
+    !a.si && !a.llama && a.res.k !== "par" && a.act.k !== "par"));
+  const d = firmes(sumario.d);
+  const salida = new Set();
+  for (const c of d.length ? d : firmes(sumario.t)) {
+    const todos = pares(c);
+    const leen = todos.filter(([, a]) => ACCIONES_DE_LECTURA.includes(a));
+    const ilegibles = todos.filter(([, a]) => a === "?");
+    for (const [res, act] of leen.length ? leen : ilegibles.length ? ilegibles : todos) salida.add(`${res}:${act}`);
+  }
+  return salida;
+}
+
+/** Componentes fuertemente conexos (Tarjan, sin recursión), primero los llamados. */
+function componentes(nodos, vecinos) {
+  const indice = new Map(), bajo = new Map(), pila = [], enPila = new Set(), salida = [];
+  let n = 0;
+  for (const raiz of nodos) {
+    if (indice.has(raiz)) continue;
+    const porVer = [{ u: raiz, hijos: null, i: 0 }];
+    while (porVer.length) {
+      const f = porVer[porVer.length - 1];
+      if (!f.hijos) {
+        indice.set(f.u, n); bajo.set(f.u, n); n++;
+        pila.push(f.u); enPila.add(f.u);
+        f.hijos = vecinos(f.u);
+      }
+      if (f.i < f.hijos.length) {
+        const v = f.hijos[f.i++];
+        if (!indice.has(v)) porVer.push({ u: v, hijos: null, i: 0 });
+        else if (enPila.has(v)) bajo.set(f.u, Math.min(bajo.get(f.u), indice.get(v)));
+        continue;
+      }
+      porVer.pop();
+      const padre = porVer[porVer.length - 1];
+      if (padre) bajo.set(padre.u, Math.min(bajo.get(padre.u), bajo.get(f.u)));
+      if (bajo.get(f.u) === indice.get(f.u)) {
+        const comp = [];
+        let x;
+        do { x = pila.pop(); enPila.delete(x); comp.push(x); } while (x !== f.u);
+        salida.push(comp);
+      }
+    }
+  }
+  return salida;
+}
+
+const sentenciaDeArriba = (n) => {
+  let x = n;
+  while (x.parent && !ts.isSourceFile(x.parent)) x = x.parent;
+  return x;
+};
+
+/**
+ * Recorre todas las unidades de `fuentes` (`{ sf, rel }` de un mismo `Program`),
+ * primero las llamadas. Devuelve, por unidad, su sumario `{d, t, f}`, las
+ * escrituras que hace y las llamadas que hace, cada una con lo garantizado ahí.
+ */
+export function recorreFlujo({ checker, fuentes, servicio, unidadDe }) {
+  const relDe = new Map(fuentes.map(({ sf, rel }) => [sf.fileName, rel]));
+  const puerta = clave(servicio, "can");
+  /** Devuelven claves, no un sí o un no: mirarlas no se sigue (límite). */
+  const ciegas = new Set([clave(servicio, "resolvedPermissionKeys"), clave(servicio, "permissionKeysAnywhere")]);
+
+  /** unidad -> sus trozos: la sentencia de arriba y, si la hay, su función o su inicializador. */
+  const unidades = new Map();
+  const apunta = (u, parte) => (unidades.get(u) ?? unidades.set(u, []).get(u)).push(parte);
+  for (const { sf, rel } of fuentes) {
+    const de = (n) => clave(rel, unidadDe(n));
+    for (const st of sf.statements) {
+      if (ts.isFunctionDeclaration(st)) apunta(de(st), { st, fn: st });
+      else if (ts.isVariableStatement(st)) {
+        for (const d of st.declarationList.declarations) apunta(de(st), { st, fn: funcionDe(d), valor: d.initializer });
+      } else if (ts.isClassDeclaration(st)) {
+        for (const m of st.members) {
+          if (ts.isFunctionLike(m)) apunta(de(m), { st, fn: m });
+          else if (m.initializer) apunta(de(m), { st, fn: null, valor: m.initializer });
+        }
+      } else if (ts.isExportAssignment(st)) apunta(de(st), { st, fn: null, valor: st.expression });
+      else if (!ts.isImportDeclaration(st) && !ts.isExportDeclaration(st) && !ts.isInterfaceDeclaration(st) &&
+               !ts.isTypeAliasDeclaration(st) && !ts.isModuleDeclaration(st)) apunta(de(st), { st, fn: null });
+    }
+  }
+
+  const resueltas = new Map();
+  /** A qué lleva un nombre que se llama (o se pasa) desde la sentencia `desde`. */
+  const resuelve = (id, desde) => {
+    if (resueltas.has(id)) return resueltas.get(id);
+    let r = null;
+    const d = declaracionDe(checker, id);
+    const rel = d && relDe.get(d.getSourceFile().fileName);
+    if (rel !== undefined && rel !== null) {
+      const nombre = d.name && ts.isIdentifier(d.name) ? d.name.text : null;
+      const k = clave(rel, nombre);
+      const suya = sentenciaDeArriba(d);
+      const deArriba = suya === d || (ts.isVariableStatement(suya) && suya.declarationList.declarations.includes(d));
+      const fn = funcionDe(d);
+      if (k === puerta) r = { can: true };
+      else if (ciegas.has(k)) r = null;
+      else if (!deArriba && suya === desde) r = fn ? { local: fn } : null;
+      else {
+        const u = clave(rel, unidadDe(d));
+        r = unidades.has(u) ? { unidad: u, fn } : null;
+      }
+    }
+    resueltas.set(id, r);
+    return r;
+  };
+
+  const aristas = new Map();
+  for (const [u, partes] of unidades) {
+    const hacia = new Set();
+    for (const { st } of partes) {
+      (function walk(n) {
+        if (ts.isCallExpression(n)) {
+          const c = desnudo(n.expression);
+          const id = ts.isIdentifier(c) ? c : ts.isPropertyAccessExpression(c) ? c.name : null;
+          for (const x of [id, ...n.arguments.map(desnudo)]) {
+            const r = x && ts.isIdentifier(x) ? resuelve(x, st) : null;
+            if (r?.unidad) hacia.add(r.unidad);
+          }
+        }
+        ts.forEachChild(n, walk);
+      })(st);
+    }
+    aristas.set(u, hacia);
+  }
+
+  const sumarios = new Map();
+  const escrituras = new Map();
+  const sitios = new Map();
+  const escritasPorSentencia = new Map();
+
+  const recorre = (u) => {
+    const misEscrituras = [], misSitios = [];
+    let sumario = null;
+    for (const { st, fn, valor } of unidades.get(u)) {
+      if (!escritasPorSentencia.has(st)) escritasPorSentencia.set(st, escriturasEnNodo(st));
+      const escribe = escritasPorSentencia.get(st);
+      const ligados = new Map(), nombres = new Set();
+      const locales = new Set(), visitadas = new Set(), enCurso = new Set();
+
+      /** Corre el cuerpo de una función desde `s` y junta todas sus salidas. */
+      const funcion = (f, s) => {
+        visitadas.add(f);
+        if (!f.body || enCurso.has(f)) return igual(s);
+        enCurso.add(f);
+        const marco = { salidas: [] };
+        if (ts.isBlock(f.body)) {
+          const fin = bloque(f.body.statements, s, marco);
+          if (fin !== null) marco.salidas.push({ d: fin, t: null, f: fin });
+        } else marco.salidas.push(expr(f.body, s));
+        enCurso.delete(f);
+        const junta = (k) => marco.salidas.reduce((x, salida) => o(x, salida[k]), null);
+        return { d: junta("d"), t: junta("t"), f: junta("f") };
+      };
+
+      /** Lo que garantiza llamar a una unidad, con sus parámetros puestos. */
+      const aUnidad = (destino, args, s, llamados) => {
+        misSitios.push({ de: u, hacia: destino.unidad, estado: s, fn: destino.fn, args, llamados });
+        const S = sumarios.get(destino.unidad);
+        if (!S) return igual(s);
+        const m = (F) => y(s, sustituye(F, destino.fn, args, llamados));
+        return { d: m(S.d), t: m(S.t), f: m(S.f) };
+      };
+
+      /** Si `x` es un parámetro, llamarlo deja en manos de quien llama lo que signifique que conteste que sí. */
+      const porParametro = (x, s) => {
+        if (!ts.isIdentifier(x)) return null;
+        const d = declaracionDe(checker, x);
+        if (!d || !ts.isParameter(d) || reasignado(checker, d)) return null;
+        const llama = { fn: d.parent, i: d.parent.parameters.indexOf(d) };
+        return { d: s, t: y(s, [clausula([{ llama }])]), f: s };
+      };
+
+      const enCadaSalida = (r, m) => ({ d: m(r.d), t: m(r.t), f: m(r.f) });
+
+      /** Una función que se le pasa a otra para que la llame. */
+      const retrollamada = (a, s) => {
+        const x = desnudo(a);
+        if (ts.isArrowFunction(x) || ts.isFunctionExpression(x)) return funcion(x, s);
+        const r = ts.isIdentifier(x) ? resuelve(x, st) : null;
+        if (r?.local) return funcion(r.local, s);
+        if (r?.unidad) return aUnidad(r, [], s);
+        return porParametro(x, s) ?? igual(expr(x, s).d);
+      };
+
+      const llamada = (n, s0) => {
+        const callee = desnudo(n.expression);
+        const metodo = ts.isPropertyAccessExpression(callee) ? callee.name.text : null;
+        let receptor = igual(s0);
+        if (metodo !== null || ts.isElementAccessExpression(callee)) receptor = expr(callee.expression, s0);
+        else if (!ts.isIdentifier(callee) && !ts.isFunctionLike(callee)) receptor = expr(callee, s0);
+
+        // `promesa.catch(g)`: el fallo se traga, así que sólo queda lo que también garantice `g`.
+        if (metodo === "catch" && n.arguments.length) {
+          const r = retrollamada(n.arguments[0], s0);
+          return { d: o(receptor.d, r.d), t: o(receptor.t, r.t), f: o(receptor.f, r.f) };
+        }
+        if (metodo === "then" && n.arguments.length) {
+          const bien = retrollamada(n.arguments[0], receptor.d);
+          if (!n.arguments[1]) return bien;
+          const mal = retrollamada(n.arguments[1], s0);
+          return { d: o(bien.d, mal.d), t: o(bien.t, mal.t), f: o(bien.f, mal.f) };
+        }
+
+        let s = receptor.d;
+        /** `lista.filter(puede)`: se pregunta para elegir, no para exigir. */
+        const filtro = metodo !== null && /^(filter|find|findIndex|findLast|findLastIndex|some|every)$/.test(metodo);
+        const pasadas = [];
+        if (ts.isFunctionLike(callee)) pasadas.push([-1, callee]); // `(async () => {…})()`
+        n.arguments.forEach((a, i) => {
+          const x = desnudo(a);
+          if (ts.isArrowFunction(x) || ts.isFunctionExpression(x)) pasadas.push([i, x]);
+          else {
+            s = expr(ts.isSpreadElement(x) ? x.expression : x, s).d;
+            const r = ts.isIdentifier(x) ? resuelve(x, st) : null;
+            if (r?.local || (r?.unidad && r.fn) || porParametro(x, s)) pasadas.push([i, x]);
+          }
+        });
+
+        const modelo = escribe.get(n);
+        if (modelo !== undefined) misEscrituras.push({ modelo, estado: s });
+
+        const id = ts.isIdentifier(callee) ? callee : metodo !== null ? callee.name : null;
+        const destino = id ? resuelve(id, st) : null;
+        if (destino?.can) {
+          const [, accion, recurso] = n.arguments;
+          const atomo = {
+            res: recurso ? valores(checker, recurso) : DESCONOCIDO,
+            act: accion ? valores(checker, accion) : DESCONOCIDO,
+          };
+          return { d: s, t: y(s, [clausula([atomo])]), f: s };
+        }
+
+        // Lo que se le pasa para que lo llame: se da por llamado una vez.
+        let devuelto = null;
+        const llamados = new Map();
+        for (const [i, p] of pasadas) {
+          const r = retrollamada(p, s);
+          llamados.set(i, r.t);
+          if (filtro) continue;
+          devuelto = r;
+          s = r.d;
+        }
+        if (destino?.local) {
+          return enCadaSalida(funcion(destino.local, s), (F) => sustituye(F, destino.local, n.arguments, llamados));
+        }
+        if (destino?.unidad) return aUnidad(destino, n.arguments, s, llamados);
+        const delParametro = porParametro(callee, s);
+        if (delParametro) return delParametro;
+        if (metodo === "$transaction" && devuelto) return { d: s, t: y(s, devuelto.t), f: y(s, devuelto.f) };
+        return igual(s);
+      };
+
+      /** Preguntar por un parámetro reparte el camino en dos. */
+      const segun = (v, prueba, s, pos = true) => ({
+        d: s,
+        t: y(s, [clausula([{ si: { ...v, prueba }, pos }])]),
+        f: y(s, [clausula([{ si: { ...v, prueba }, pos: !pos }])]),
+      });
+
+      /** `x == null`, `x.y !== undefined`… con `x` un parámetro; si no, `null`. */
+      const comparacion = (e, s) => {
+        const K = ts.SyntaxKind;
+        const op = e.operatorToken.kind;
+        const flojo = op === K.EqualsEqualsToken || op === K.ExclamationEqualsToken;
+        if (!flojo && op !== K.EqualsEqualsEqualsToken && op !== K.ExclamationEqualsEqualsToken) return null;
+        const vacio = (x) => (x.kind === K.NullKeyword ? "null" : ts.isIdentifier(x) && x.text === "undefined" ? "undefined" : null);
+        const [a, b] = [desnudo(e.left), desnudo(e.right)];
+        const que = vacio(b) ?? vacio(a);
+        const v = que && rutaDeParametro(checker, vacio(b) ? a : b);
+        if (!v) return null;
+        const igualdad = op === K.EqualsEqualsToken || op === K.EqualsEqualsEqualsToken;
+        return segun(v, flojo ? "==null" : `===${que}`, s, igualdad);
+      };
+
+      const expr = (nodo, s) => {
+        if (s === null) return igual(null);
+        const e = desnudo(nodo);
+        const K = ts.SyntaxKind;
+        if (ts.isAwaitExpression(e)) return expr(e.expression, s);
+        if (e.kind === K.TrueKeyword) return { d: s, t: s, f: null };
+        if (e.kind === K.FalseKeyword || e.kind === K.NullKeyword) return { d: s, t: null, f: s };
+        if (ts.isIdentifier(e)) {
+          if (e.text === "undefined") return { d: s, t: null, f: s };
+          const l = nombres.has(e.text) ? ligados.get(declaracionDe(checker, e)) : null;
+          if (l) return { d: s, t: y(s, l.t), f: y(s, l.f) };
+          const v = rutaDeParametro(checker, e);
+          return v ? segun(v, "vale", s) : igual(s);
+        }
+        if (ts.isPropertyAccessExpression(e)) {
+          const v = rutaDeParametro(checker, e);
+          if (v) return segun(v, "vale", s);
+        }
+        if (ts.isPrefixUnaryExpression(e) && e.operator === K.ExclamationToken) {
+          const r = expr(e.operand, s);
+          return { d: r.d, t: r.f, f: r.t };
+        }
+        if (ts.isBinaryExpression(e)) {
+          const preguntado = comparacion(e, s);
+          if (preguntado) return preguntado;
+          const op = e.operatorToken.kind;
+          const a = expr(e.left, s);
+          if (op === K.AmpersandAmpersandToken) {
+            const b = expr(e.right, a.t);
+            return { d: o(a.f, b.d), t: b.t, f: o(a.f, b.f) };
+          }
+          if (op === K.BarBarToken) {
+            const b = expr(e.right, a.f);
+            return { d: o(a.t, b.d), t: o(a.t, b.t), f: b.f };
+          }
+          if (op === K.QuestionQuestionToken) {
+            const b = expr(e.right, a.d);
+            return { d: o(a.d, b.d), t: o(a.t, b.t), f: o(a.f, b.f) };
+          }
+          if (op === K.BarBarEqualsToken || op === K.AmpersandAmpersandEqualsToken || op === K.QuestionQuestionEqualsToken) {
+            expr(e.right, a.d);
+            return igual(a.d);
+          }
+          const b = expr(e.right, a.d);
+          return op === K.EqualsToken ? b : igual(b.d);
+        }
+        if (ts.isConditionalExpression(e)) {
+          const c = expr(e.condition, s), a = expr(e.whenTrue, c.t), b = expr(e.whenFalse, c.f);
+          return { d: o(a.d, b.d), t: o(a.t, b.t), f: o(a.f, b.f) };
+        }
+        if (ts.isArrowFunction(e) || ts.isFunctionExpression(e)) {
+          funcion(e, s);
+          return igual(s);
+        }
+        if (ts.isCallExpression(e)) return llamada(e, s);
+        // Lo demás: sus partes, en orden.
+        let actual = s;
+        ts.forEachChild(e, (h) => {
+          if (ts.isFunctionLike(h) && h.body) funcion(h, actual);
+          else actual = expr(h, actual).d;
+        });
+        return igual(actual);
+      };
+
+      const bloque = (lista, s, marco) => lista.reduce((actual, x) => sentencia(x, actual, marco), s);
+
+      /** Lo garantizado al pasar a la sentencia siguiente; `null` si de ésta no se pasa. */
+      const sentencia = (x, s, marco) => {
+        if (s === null) return null;
+        if (ts.isExpressionStatement(x)) return expr(x.expression, s).d;
+        if (ts.isVariableStatement(x)) {
+          let actual = s;
+          for (const d of x.declarationList.declarations) {
+            if (!d.initializer || actual === null) continue;
+            const ini = desnudo(d.initializer);
+            if (ts.isArrowFunction(ini) || ts.isFunctionExpression(ini)) { locales.add(ini); continue; }
+            const r = expr(d.initializer, actual);
+            actual = r.d;
+            if (ts.isIdentifier(d.name) && esConstante(d)) { ligados.set(d, r); nombres.add(d.name.text); }
+          }
+          return actual;
+        }
+        if (ts.isReturnStatement(x)) {
+          marco.salidas.push(x.expression ? expr(x.expression, s) : { d: s, t: null, f: s });
+          return null;
+        }
+        if (ts.isThrowStatement(x)) { expr(x.expression, s); return null; }
+        if (ts.isIfStatement(x)) {
+          const c = expr(x.expression, s);
+          return o(sentencia(x.thenStatement, c.t, marco),
+            x.elseStatement ? sentencia(x.elseStatement, c.f, marco) : c.f);
+        }
+        if (ts.isBlock(x)) return bloque(x.statements, s, marco);
+        if (ts.isTryStatement(x)) {
+          let fin = bloque(x.tryBlock.statements, s, marco);
+          // Al `catch` se puede llegar antes de que nada del `try` haya pasado.
+          if (x.catchClause) fin = o(fin, bloque(x.catchClause.block.statements, s, marco));
+          if (x.finallyBlock) {
+            const siempre = bloque(x.finallyBlock.statements, s, marco);
+            fin = fin === null || siempre === null ? null : y(fin, siempre);
+          }
+          return fin;
+        }
+        if (ts.isSwitchStatement(x)) {
+          const d = expr(x.expression, s).d;
+          const dentro = { ...marco, roturas: [] };
+          let cae = null, porDefecto = false;
+          for (const cl of x.caseBlock.clauses) {
+            if (ts.isDefaultClause(cl)) porDefecto = true; else expr(cl.expression, d);
+            cae = bloque(cl.statements, o(d, cae), dentro);
+          }
+          return [...dentro.roturas, cae].reduce(o, porDefecto ? null : d);
+        }
+        if (ts.isIterationStatement(x, false)) {
+          let cabeza = s;
+          if (ts.isForStatement(x)) {
+            if (x.initializer) {
+              cabeza = ts.isVariableDeclarationList(x.initializer)
+                ? x.initializer.declarations.reduce((a, d) => (d.initializer ? expr(d.initializer, a).d : a), cabeza)
+                : expr(x.initializer, cabeza).d;
+            }
+            if (x.condition) cabeza = expr(x.condition, cabeza).d;
+          } else if (!ts.isDoStatement(x)) cabeza = expr(x.expression, cabeza).d;
+          const dentro = { ...marco, roturas: [], continuas: [] };
+          const fin = sentencia(x.statement, cabeza, dentro);
+          if (ts.isDoStatement(x)) expr(x.expression, fin ?? cabeza);
+          if (ts.isForStatement(x) && x.incrementor) expr(x.incrementor, fin ?? cabeza);
+          // Se da por hecho que da al menos una vuelta.
+          return [fin, ...dentro.continuas, ...dentro.roturas].reduce(o, null) ?? cabeza;
+        }
+        if (ts.isBreakStatement(x)) { marco.roturas?.push(s); return null; }
+        if (ts.isContinueStatement(x)) { marco.continuas?.push(s); return null; }
+        if (ts.isLabeledStatement(x)) return sentencia(x.statement, s, marco);
+        if (ts.isFunctionDeclaration(x)) locales.add(x);
+        return s;
+      };
+
+      if (fn) {
+        const r = funcion(fn, NADA);
+        sumario ??= r;
+      } else if (valor) expr(valor, NADA);
+      else sentencia(st, NADA, { salidas: [] });
+      // Una función local a la que nadie llama aquí: sus escrituras no tienen nada delante.
+      for (const l of locales) if (!visitadas.has(l)) funcion(l, NADA);
+    }
+    if (sumario) sumarios.set(u, sumario);
+    escrituras.set(u, misEscrituras);
+    sitios.set(u, misSitios);
+  };
+
+  /**
+   * Lo garantizado dentro de `fn`, visto desde una llamada con `args`. `llamados`
+   * da, por posición, lo que garantiza que conteste que sí la función pasada ahí.
+   * Lo que no se sabe traducir se pierde: la cláusula entera, nunca un átomo suelto.
+   */
+  const sustituye = (F, fn, args, llamados) => {
+    if (F === null || !fn || !F.length) return F;
+    const salida = [];
+    for (const c of F) {
+      let varias = [[]];
+      let perdida = false;
+      for (const a of c.atomos.values()) {
+        if (a.si) {
+          const r = a.si.fn === fn ? sustituyePregunta(checker, a.si, args) : a.si;
+          if (r === null || r === a.pos) perdida = true;
+          else if (typeof r === "object") varias = varias.map((v) => [...v, { si: r, pos: a.pos }]);
+        } else if (a.llama && a.llama.fn === fn) {
+          const T = llamados?.get(a.llama.i);
+          if (T === undefined || T?.length === 0) perdida = true;
+          else if (T !== null) varias = T.flatMap((t) => varias.map((v) => [...v, ...t.atomos.values()]));
+        } else if (a.llama) varias = varias.map((v) => [...v, a]);
+        else {
+          const nuevo = { res: sustituyeValor(checker, a.res, fn, args), act: sustituyeValor(checker, a.act, fn, args) };
+          varias = varias.map((v) => [...v, nuevo]);
+        }
+        if (perdida || varias.length > 100) break;
+      }
+      if (perdida || varias.length > 100) continue;
+      for (const v of varias) {
+        if (!v.length) return null; // por aquí no se llega
+        salida.push(clausula(v));
+      }
+    }
+    return reduce(salida);
+  };
+
+  for (const comp of componentes(unidades.keys(), (u) => [...aristas.get(u)])) {
+    const circular = comp.length > 1 || aristas.get(comp[0]).has(comp[0]);
+    // En un círculo se empieza sin garantizar nada y se va subiendo.
+    if (circular) for (const u of comp) sumarios.set(u, { d: NADA, t: NADA, f: NADA });
+    for (let vuelta = 0, mueve = true; mueve && vuelta < (circular ? 5 : 1); vuelta++) {
+      mueve = false;
+      for (const u of comp) {
+        const antes = sumarios.get(u);
+        recorre(u);
+        const ahora = sumarios.get(u);
+        if (antes && ahora && ["d", "t", "f"].some((k) => llaveDe(antes[k]) !== llaveDe(ahora[k]))) mueve = true;
+      }
+    }
+  }
+
+  return { sumarios, escrituras, sitios, sustituye };
+}
+
+/**
+ * **Las escrituras de un dominio que ningún permiso de escritura cubre** (ficha 005).
+ *
+ * Una escritura queda cubierta si, **en ese punto**, está garantizada una acción
+ * que no es de lectura: del recurso del dominio si algo de ese recurso está
+ * garantizado, y si no, de cualquiera —cuál es el recurso debido lo juzga la otra
+ * compuerta—. Si no lo está, se sube a cada sitio desde donde se llama a la
+ * función, sumando lo garantizado allí, y **todos** tienen que cubrirla. Sin
+ * quien la llame, o si la puede invocar el navegador, no hay quien la cubra.
+ *
+ * `filas` son las de `analizar`; `S`, lo que devuelve `autorizacionPorSimbolo`.
+ * Devuelve `{ operacion, camino }`, donde `camino` sube desde la operación hasta
+ * la unidad en la que nadie cubre.
+ */
+export function escriturasSinPermisoDeEscritura({ filas, S, permiso, gobierna, deEscritura = esDeEscritura }) {
+  const gobernados = new Set(gobierna);
+  const llegan = new Map();
+  for (const lista of S.flujo.sitios.values()) {
+    for (const s of lista) {
+      if (s.de === s.hacia) continue;
+      if (!llegan.has(s.hacia)) llegan.set(s.hacia, []);
+      llegan.get(s.hacia).push(s);
+    }
+  }
+  const bastan = (cs) => {
+    const suyas = cs.filter((c) => pares(c).some(([res]) => res === permiso));
+    return (suyas.length ? suyas : cs).some((c) => pares(c).every(([, act]) => deEscritura(act)));
+  };
+  /** Cubierta si lo está conteste lo que conteste cada pregunta que quede sin resolver. */
+  const cubierta = (F) => {
+    if (F === null) return true;
+    const preguntas = [...new Set(F.flatMap((c) => [...c.atomos.values()].filter((a) => a.si).map((a) => pregunta(a.si))))];
+    if (preguntas.length > 10) return bastan(F.filter((c) => [...c.atomos.values()].every((a) => !a.si)));
+    for (let caso = 0; caso < 2 ** preguntas.length; caso++) {
+      const contesta = (a) => Boolean(caso & (1 << preguntas.indexOf(pregunta(a.si)))) === a.pos;
+      const quedan = F.filter((c) => ![...c.atomos.values()].some((a) => a.si && contesta(a)))
+        .map((c) => ({ atomos: new Map([...c.atomos].filter(([, a]) => !a.si)) }));
+      if (quedan.some((c) => !c.atomos.size)) continue; // ese caso no puede darse
+      if (!bastan(quedan)) return false;
+    }
+    return true;
+  };
+  const sube = (operacion, estado) => {
+    const vistas = new Set([`${operacion} ${llaveDe(estado)}`]);
+    const cola = [{ u: operacion, F: estado, camino: [operacion] }];
+    let alguienCubre = false;
+    while (cola.length) {
+      const { u, F, camino } = cola.shift();
+      if (cubierta(F)) { alguienCubre = true; continue; }
+      const arriba = llegan.get(u) ?? [];
+      if (!arriba.length || S.entradas.has(u)) return camino;
+      for (const s of arriba) {
+        const G = y(s.estado, S.flujo.sustituye(F, s.fn, s.args, s.llamados));
+        const vista = `${s.de} ${llaveDe(G)}`;
+        if (!vistas.has(vista)) { vistas.add(vista); cola.push({ u: s.de, F: G, camino: [...camino, s.de] }); }
+      }
+    }
+    // Sin hueco y sin nadie que cubra es un círculo al que no entra ningún permiso.
+    return alguienCubre ? null : [operacion];
+  };
+
+  const sueltas = [];
+  for (const f of filas) {
+    if (!f.escribe.some((m) => gobernados.has(m))) continue;
+    const operacion = clave(f.archivo, f.nombre);
+    const vistas = (S.flujo.escrituras.get(operacion) ?? []).filter((e) => gobernados.has(e.modelo));
+    // Lo que `analizar` ve escribir y aquí no aparece no se da por cubierto.
+    for (const { estado } of vistas.length ? vistas : [{ estado: NADA }]) {
+      const camino = sube(operacion, estado);
+      if (camino) { sueltas.push({ operacion, camino }); break; }
+    }
+  }
+  return sueltas;
+}

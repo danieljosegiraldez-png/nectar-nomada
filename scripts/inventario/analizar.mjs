@@ -220,7 +220,7 @@ function unidades(sf) {
  * o sea comete el descarte silencioso que este archivo existe para cerrar. Por
  * eso se mira también `n.tag`.
  */
-function accesos(nodo, modelos, escritos = new Set()) {
+function accesos(nodo, modelos, escritos = new Set(), alEscribir = () => {}) {
   const vistos = new Set();
   const alias = new Map(); // nombre local -> modelo: `const lotes = tx.lot`, `const { lot } = tx`
   let crudo = false;
@@ -243,7 +243,7 @@ function accesos(nodo, modelos, escritos = new Set()) {
       }
     }
   };
-  const mirar = (crudoCallee) => {
+  const mirar = (crudoCallee, llamada) => {
     const callee = pelar(crudoCallee);
     if (!callee || !ts.isPropertyAccessExpression(callee)) return;
     const metodo = callee.name.text;
@@ -252,12 +252,12 @@ function accesos(nodo, modelos, escritos = new Set()) {
     const modelo = modeloDe(pelar(callee.expression));
     if (modelo) {
       vistos.add(modelo);
-      if (ESCRITURAS.has(metodo)) escritos.add(modelo);
+      if (ESCRITURAS.has(metodo)) { escritos.add(modelo); alEscribir(llamada, modelo); }
     }
   };
   (function walk(n) {
     if (ts.isVariableDeclaration(n)) apunta(n);
-    if (ts.isCallExpression(n)) mirar(n.expression);
+    if (ts.isCallExpression(n)) mirar(n.expression, n);
     else if (ts.isTaggedTemplateExpression(n)) mirar(n.tag);
     ts.forEachChild(n, walk);
   })(nodo);
@@ -265,6 +265,18 @@ function accesos(nodo, modelos, escritos = new Set()) {
   // `SQL-crudo` va al final, como en la versión de texto.
   if (crudo) lista.push("SQL-crudo");
   return lista;
+}
+
+/**
+ * Cada **llamada** que cambia filas dentro de `nodo`, con su modelo. La usa
+ * `flujo.mjs` para saber qué estaba exigido justo ahí. No pide la lista del
+ * esquema: cualquier `x.algo.create()` cuenta, y la compuerta mira luego sólo los
+ * modelos que gobierna.
+ */
+export function escriturasEnNodo(nodo) {
+  const encontradas = new Map();
+  accesos(nodo, { has: () => true }, new Set(), (llamada, modelo) => encontradas.set(llamada, modelo));
+  return encontradas;
 }
 
 /** Los nombres que una unidad invoca. Un comentario no invoca nada. */

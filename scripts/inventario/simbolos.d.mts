@@ -20,12 +20,12 @@ export interface Autorizacion {
    */
   readonly recursos: Map<string, Set<string>>;
   /**
-   * Lo mismo emparejado con su acción, `"recurso:acción"`, siguiéndola por los
-   * parámetros hasta quien la pone. `?` es lo que no se pudo leer.
+   * Lo que cada función deja exigido cuando sale bien, `"recurso:acción"`,
+   * siguiendo la acción por los parámetros. `?` es lo que no se pudo leer.
    */
   readonly permisos: Map<string, Set<string>>;
-  /** Los que sólo se piden en una rama que puede no correr: un extra, no la puerta. */
-  readonly permisosEnRama: Map<string, Set<string>>;
+  /** El recorrido punto a punto (`flujo.mjs`): sólo lo lee la compuerta. */
+  readonly flujo: unknown;
   /** Unidades que el navegador puede invocar: exports de `"use server"` y de un `route.ts`. */
   readonly entradas: Set<string>;
   readonly archivos: number;
@@ -45,13 +45,15 @@ export declare function autorizacionPorSimbolo(opciones?: {
 }): Autorizacion;
 
 /**
- * Las operaciones que escriben en un modelo de `gobierna` sin que un permiso de
- * escritura las cubra, ni propio ni de todos sus llamadores (ficha 005). `camino`
- * sube desde la operación hasta la unidad que nadie cubre.
+ * Las operaciones que escriben en un modelo de `gobierna` llegando a la escritura
+ * sin una acción de escritura garantizada (ficha 005). `camino` sube desde la
+ * operación hasta la unidad en la que nadie cubre.
  */
 export declare function escriturasSinPermisoDeEscritura(opciones: {
   filas: readonly import("./analizar.mjs").Fila[];
   S: Autorizacion;
   permiso: string;
   gobierna: readonly string[];
+  /** Qué acción cuenta como escritura; por omisión, la que no es de lectura. */
+  deEscritura?: (accion: string) => boolean;
 }): { operacion: string; camino: string[] }[];
