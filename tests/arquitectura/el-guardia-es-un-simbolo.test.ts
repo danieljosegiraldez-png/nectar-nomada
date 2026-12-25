@@ -289,9 +289,10 @@ describe.each(declaracion.dominios)("el permiso que exige una operación corresp
    */
   it("con todas las acciones rebajadas a ver, salen todas las que escriben", () => {
     const escriben = filas.filter((f) => f.escribe.some((m) => gobernados.has(m)));
-    const rebajados = new Map([...S.permisos].map(([u, v]) => [u, new Set([...v].map((p) => p.replace(/:.*$/, ":view")))]));
+    const aVer = (m: Map<string, Set<string>>) =>
+      new Map([...m].map(([u, v]) => [u, new Set([...v].map((p) => p.replace(/:.*$/, ":view")))]));
     const sueltas = escriturasSinPermisoDeEscritura({
-      filas, S: { ...S, permisos: rebajados }, permiso, gobierna: dominio.gobierna,
+      filas, S: { ...S, permisos: aVer(S.permisos), permisosEnRama: aVer(S.permisosEnRama) }, permiso, gobierna: dominio.gobierna,
     });
     expect(escriben.length, "si nada del dominio escribe, el verde de arriba no mide").toBeGreaterThan(0);
     expect(sueltas.map((s) => s.operacion).sort()).toEqual(escriben.map(k).sort());

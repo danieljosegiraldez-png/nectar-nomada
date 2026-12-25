@@ -222,20 +222,41 @@ function unidades(sf) {
  */
 function accesos(nodo, modelos, escritos = new Set()) {
   const vistos = new Set();
+  const alias = new Map(); // nombre local -> modelo: `const lotes = tx.lot`, `const { lot } = tx`
   let crudo = false;
+  const modeloDe = (e) => {
+    if (ts.isPropertyAccessExpression(e)) return modelos.has(e.name.text) ? e.name.text : null;
+    if (ts.isElementAccessExpression(e) && ts.isStringLiteralLike(e.argumentExpression)) {
+      return modelos.has(e.argumentExpression.text) ? e.argumentExpression.text : null;
+    }
+    return ts.isIdentifier(e) ? (alias.get(e.text) ?? null) : null;
+  };
+  const apunta = (d) => {
+    if (!d.initializer) return;
+    if (ts.isIdentifier(d.name)) {
+      const m = modeloDe(pelar(d.initializer));
+      if (m) alias.set(d.name.text, m);
+    } else if (ts.isObjectBindingPattern(d.name)) {
+      for (const el of d.name.elements) {
+        const m = (el.propertyName ?? el.name).getText();
+        if (modelos.has(m) && ts.isIdentifier(el.name)) alias.set(el.name.text, m);
+      }
+    }
+  };
   const mirar = (crudoCallee) => {
     const callee = pelar(crudoCallee);
     if (!callee || !ts.isPropertyAccessExpression(callee)) return;
     const metodo = callee.name.text;
     if (CRUDO.test(metodo)) { crudo = true; return; }
     if (!METODOS.has(metodo)) return;
-    const recv = pelar(callee.expression);
-    if (ts.isPropertyAccessExpression(recv) && modelos.has(recv.name.text)) {
-      vistos.add(recv.name.text);
-      if (ESCRITURAS.has(metodo)) escritos.add(recv.name.text);
+    const modelo = modeloDe(pelar(callee.expression));
+    if (modelo) {
+      vistos.add(modelo);
+      if (ESCRITURAS.has(metodo)) escritos.add(modelo);
     }
   };
   (function walk(n) {
+    if (ts.isVariableDeclaration(n)) apunta(n);
     if (ts.isCallExpression(n)) mirar(n.expression);
     else if (ts.isTaggedTemplateExpression(n)) mirar(n.tag);
     ts.forEachChild(n, walk);

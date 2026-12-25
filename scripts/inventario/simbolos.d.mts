@@ -24,6 +24,8 @@ export interface Autorizacion {
    * parámetros hasta quien la pone. `?` es lo que no se pudo leer.
    */
   readonly permisos: Map<string, Set<string>>;
+  /** Los que sólo se piden en una rama que puede no correr: un extra, no la puerta. */
+  readonly permisosEnRama: Map<string, Set<string>>;
   /** Unidades que el navegador puede invocar: exports de `"use server"` y de un `route.ts`. */
   readonly entradas: Set<string>;
   readonly archivos: number;

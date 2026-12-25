@@ -135,15 +135,32 @@ function recursoDeObjeto(checker, expr) {
  * por el valor por omisión de la firma si no lo pasa—.
  *
  * **«Cualquiera de estas» cuenta como la más débil.** `for (const a of ["view",
- * "manage"])`, `can(view) || can(manage)` y un ternario se satisfacen con la
- * primera que pase, así que si una es de lectura, eso es lo que se exige. Sumarlas
- * escondería el `view` detrás del `manage`.
+ * "manage"])`, `can(view) || can(manage)`, un ternario de acciones, `if (can(a))
+ * return true;` (o `return;`) seguido de otro `can`, y dos ramas que autorizan las
+ * dos se satisfacen con la primera que pase: si una es de lectura, eso es lo que
+ * se exige, y si una no se puede leer (`?`) tampoco cuenta como escritura.
  *
- * Lo que no se puede leer sale como `?`, que **no** cuenta como escritura.
+ * **Lo que puede no correr no es la puerta.** Va aparte, en `permisosEnRama`: lo
+ * que se pide sólo en una rama, lo que se consulta dentro de un `filter`/`find`, y
+ * **lo que viene detrás de un `return` al que se llega sin haber autorizado nada**
+ * (`if (!x) return;`; `return false` y `return null` son negativas y no cuentan).
+ * Sin esto último, consultar un permiso para elegir a dónde redirigir «cubría» la
+ * acción entera.
  *
- * **Límites conocidos.** Dos `can` unidos con De Morgan (`!a && !b`) o en dos `if`
- * seguidos se suman como si ambos fueran obligatorios; y un permiso comprobado
- * mirando el conjunto de claves (`keys.has("lot:view")`) no se ve.
+ * **Límites conocidos, medidos el 2026-12-25** rebajando a `view`, uno a uno, los
+ * 48 literales de escritura que hay debajo de una operación que escribe un dominio
+ * gobernado: 46 ponen la compuerta en rojo. Los dos que no, son requisitos ADEMÁS
+ * del que ya cubre la escritura —`override_balance` al descuadrar el saldo, y
+ * `sample:manage` al tostar desde una muestra—, y esta compuerta no los vigila.
+ *
+ * Tampoco ve: un `can` cuyo booleano sólo decide qué pintar (cuenta como
+ * exigido); el de una flecha que nadie llama (cuenta); una función pasada por
+ * referencia (no crea arista); dos funciones con el mismo nombre en un archivo (se
+ * confunden); el permiso comprobado mirando el conjunto de claves
+ * (`keys.has("lot:view")`); las escrituras con `$executeRaw`; y una entrada del
+ * navegador declarada con `export { x }` o con `"use server"` dentro de la
+ * función. Un bucle que exige TODAS sus acciones se lee como si bastara una
+ * (falla de más, no de menos).
  */
 export const ACCIONES_DE_LECTURA = ["view", "export"];
 
@@ -176,6 +193,18 @@ function funcionDe(d) {
 
 const esConstante = (d) => ts.isVariableDeclaration(d) && !!(ts.getCombinedNodeFlags(d) & ts.NodeFlags.Const);
 
+/** A un parámetro se le puede volver a asignar, y entonces ya no vale lo que pasó quien llama. */
+function reasignado(checker, parametro) {
+  let si = false;
+  (function walk(n) {
+    if (ts.isBinaryExpression(n) && n.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+        n.operatorToken.kind <= ts.SyntaxKind.LastAssignment && ts.isIdentifier(n.left) &&
+        declaracionDe(checker, n.left) === parametro) si = true;
+    if (!si) ts.forEachChild(n, walk);
+  })(parametro.parent);
+  return si;
+}
+
 /**
  * Qué cadenas puede valer una expresión. `elementos` pide las de **cada elemento**
  * de una lista (`for (const a of acciones)`). Devuelve `{k:"lit"}`, `{k:"par"}`
@@ -200,6 +229,7 @@ function valores(checker, expr, elementos = false, hondo = 0) {
   const d = declaracionDe(checker, e);
   if (!d) return DESCONOCIDO;
   if (ts.isParameter(d)) {
+    if (reasignado(checker, d)) return DESCONOCIDO;
     return { k: "par", fn: d.parent, i: d.parent.parameters.indexOf(d), prop: null, elementos };
   }
   if (!ts.isVariableDeclaration(d)) return DESCONOCIDO;
@@ -216,106 +246,284 @@ function propiedadDe(checker, objeto, prop, hondo = 0) {
   if (!e || hondo > 8) return DESCONOCIDO;
   if (ts.isIdentifier(e)) {
     const d = declaracionDe(checker, e);
-    if (d && ts.isParameter(d)) return { k: "par", fn: d.parent, i: d.parent.parameters.indexOf(d), prop, elementos: false };
+    if (d && ts.isParameter(d)) {
+      if (reasignado(checker, d)) return DESCONOCIDO;
+      return { k: "par", fn: d.parent, i: d.parent.parameters.indexOf(d), prop, elementos: false };
+    }
     if (!d || !esConstante(d) || !d.initializer) return DESCONOCIDO;
     e = desnudo(d.initializer);
   }
   if (!ts.isObjectLiteralExpression(e)) return DESCONOCIDO;
+  let hallado = DESCONOCIDO;
   for (const p of e.properties) {
-    if (ts.isPropertyAssignment(p) && ts.isIdentifier(p.name) && p.name.text === prop) {
-      return valores(checker, p.initializer, false, hondo + 1);
+    if (ts.isSpreadAssignment(p)) hallado = DESCONOCIDO; // puede pisar lo anterior
+    else if (ts.isPropertyAssignment(p) && ts.isIdentifier(p.name) && p.name.text === prop) {
+      hallado = valores(checker, p.initializer, false, hondo + 1);
     }
   }
-  return DESCONOCIDO;
+  return hallado;
 }
 
-/** La cadena de `||` más externa que contiene la llamada, o `null`. */
-function cadenaO(nodo) {
-  let o = null;
-  for (let x = nodo; x.parent; x = x.parent) {
-    const p = x.parent;
-    if (ts.isBinaryExpression(p) && p.operatorToken.kind === ts.SyntaxKind.BarBarToken) o = p;
-    else if (!ts.isParenthesizedExpression(p) && !ts.isAwaitExpression(p)) break;
-  }
-  return o;
+const esFuncion = (n) => ts.isFunctionDeclaration(n) || ts.isMethodDeclaration(n) ||
+                         ts.isArrowFunction(n) || ts.isFunctionExpression(n);
+const niega = (e) => {
+  const x = desnudo(e);
+  return !!x && ((ts.isPrefixUnaryExpression(x) && x.operator === ts.SyntaxKind.ExclamationToken) ||
+                 (ts.isBinaryExpression(x) && x.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken &&
+                  niega(x.left) && niega(x.right)));
+};
+/** `lista.filter((x) => puede(x))`: se pregunta para elegir, no para exigir. */
+const esFiltro = (n) => esFuncion(n) && ts.isCallExpression(n.parent) && n.parent.arguments.includes(n) &&
+                        ts.isPropertyAccessExpression(n.parent.expression) && /^(filter|find|some)$/.test(n.parent.expression.name.text);
+/** `if (puede) return true;` — y `if (puede) return;`: la condición sin negar es el éxito. */
+const saleConExito = (st) => {
+  const x = st.thenStatement && ts.isBlock(st.thenStatement) && st.thenStatement.statements.length === 1
+    ? st.thenStatement.statements[0] : st.thenStatement;
+  if (!x || !ts.isReturnStatement(x)) return false;
+  return x.expression ? x.expression.kind === ts.SyntaxKind.TrueKeyword : !niega(st.expression);
+};
+
+/**
+ * Cómo se llega a una llamada: `o` es el grupo de alternativas al que pertenece
+ * (basta una de ellas) y `cond` dice que sólo corre en una rama que puede no
+ * correr. `autoriza` son los nodos de llamada que acaban en `can`.
+ */
+function contextos(autoriza) {
+  const yaMirado = new Map(); // memorizado: se pregunta en cada vuelta del punto fijo
+  const contiene = (n) => {
+    let si = yaMirado.get(n);
+    if (si === undefined) {
+      si = autoriza.has(n) || ts.forEachChild(n, (h) => contiene(h) || undefined) === true;
+      yaMirado.set(n, si);
+    }
+    return si;
+  };
+  /** ¿Se autoriza algo pase lo que pase al ejecutar `n`? */
+  const siempre = (n) => {
+    if (!n) return false;
+    if (ts.isBlock(n)) return n.statements.some(siempre);
+    if (ts.isIfStatement(n)) return contiene(n.expression) || (siempre(n.thenStatement) && siempre(n.elseStatement));
+    if (ts.isConditionalExpression(n)) return contiene(n.condition) || (siempre(n.whenTrue) && siempre(n.whenFalse));
+    return contiene(n);
+  };
+  /** `if (c) { …autoriza…; return; }` sin `else`: lo que sigue es su otra rama. */
+  const termina = (st) => {
+    const x = st && ts.isBlock(st) ? st.statements.at(-1) : st;
+    return !!x && ts.isReturnStatement(x);
+  };
+  const esBifurcacion = (st) => ts.isIfStatement(st) && !st.elseStatement && !contiene(st.expression) &&
+                                termina(st.thenStatement) && siempre(st.thenStatement);
+  /** ¿Autoriza también el camino que no entra en la rama? */
+  const laOtraRama = (bloque, desde) => bloque.statements.slice(bloque.statements.indexOf(desde) + 1).some(siempre);
+  /**
+   * ¿Hay dentro un `return` al que se llegue sin haber autorizado nada, y que no sea
+   * una negativa (`false`, `null`)? Quien llama sigue adelante tras él.
+   */
+  const puedeSalirBien = (n) => {
+    if (!n || esFuncion(n)) return false;
+    if (ts.isReturnStatement(n)) {
+      return n.expression?.kind !== ts.SyntaxKind.FalseKeyword && n.expression?.kind !== ts.SyntaxKind.NullKeyword;
+    }
+    if (ts.isIfStatement(n) && contiene(n.expression)) return false; // lo que sale de ahí ya se comprobó
+    if (ts.isBlock(n)) {
+      for (const st of n.statements) {
+        if (puedeSalirBien(st)) return true;
+        if (siempre(st)) return false;
+      }
+      return false;
+    }
+    return ts.forEachChild(n, (h) => puedeSalirBien(h) || undefined) === true;
+  };
+  /** `if (c) return;`: se puede acabar bien sin llegar a lo que venga detrás. */
+  const esAtajo = (st) => ts.isIfStatement(st) && !contiene(st.expression) && puedeSalirBien(st);
+  /** `if (puede) return true;`: esa función responde «basta con una». */
+  const porTurnos = new Map();
+  const esPorTurnos = (fn) => {
+    if (!porTurnos.has(fn)) {
+      let si = false;
+      (function walk(n) {
+        if (ts.isIfStatement(n) && saleConExito(n) && contiene(n.expression)) si = true;
+        ts.forEachChild(n, walk);
+      })(fn);
+      porTurnos.set(fn, si);
+    }
+    return porTurnos.get(fn);
+  };
+
+  const calculado = new Map();
+  const calcula = (nodo) => {
+    let o = null, cond = false, enCondicionOReturn = false, fn = null;
+    for (let x = nodo; x.parent; x = x.parent) {
+      const p = x.parent;
+      if (ts.isBinaryExpression(p)) {
+        const op = p.operatorToken.kind;
+        const y = op === ts.SyntaxKind.AmpersandAmpersandToken;
+        const negados = niega(p.left) && niega(p.right);
+        if (op === ts.SyntaxKind.BarBarToken) { if (!negados) o = p; } // `!a || !b` exige las dos
+        else if (y && negados) o = p; // `!a && !b` se pasa con una
+        else if (x === p.right && ((y && !contiene(p.left)) || op === ts.SyntaxKind.QuestionQuestionToken)) cond = true;
+      } else if (ts.isIfStatement(p)) {
+        if (x === p.expression) { if (!fn && saleConExito(p)) enCondicionOReturn = true; }
+        else if (siempre(x === p.thenStatement ? p.elseStatement : p.thenStatement)) o = p;
+        else if (x === p.thenStatement && ts.isBlock(p.parent) && esBifurcacion(p) && laOtraRama(p.parent, p)) o = p;
+        else cond = true;
+      } else if (ts.isBlock(p)) {
+        const previas = p.statements.slice(0, p.statements.indexOf(x));
+        const antes = previas.find(esBifurcacion);
+        if (antes && !cond && laOtraRama(p, antes)) o = antes;
+        if (previas.some(esAtajo)) cond = true;
+      } else if (ts.isConditionalExpression(p) && x !== p.condition) {
+        if (siempre(x === p.whenTrue ? p.whenFalse : p.whenTrue)) o = p;
+        else cond = true;
+      } else if (ts.isReturnStatement(p)) enCondicionOReturn = enCondicionOReturn || !fn;
+      else if (ts.isCaseClause(p) || ts.isDefaultClause(p) || ts.isCatchClause(p)) cond = true;
+      // Un callback no corta el camino: la rama que lo envuelve también cuenta.
+      if (esFuncion(p)) fn = fn ?? p;
+      if (esFiltro(p)) cond = true;
+      if (ts.isFunctionDeclaration(p)) break;
+    }
+    if (fn && enCondicionOReturn && esPorTurnos(fn)) o = fn;
+    return { o, cond };
+  };
+  return (nodo) => {
+    if (!calculado.has(nodo)) calculado.set(nodo, calcula(nodo));
+    return calculado.get(nodo);
+  };
 }
 
 /**
- * Propaga los requisitos por las llamadas hasta que no cambian. Devuelve, por
- * unidad, el conjunto de «recurso:acción» que **seguro** exige.
+ * Lo que exige cada unidad, como lista de **cláusulas**: de cada una basta con un
+ * átomo, y hacen falta todas. Una llamada **copia** en quien llama las cláusulas
+ * de lo llamado, con los parámetros sustituidos; si la llamada está dentro de una
+ * alternativa, sus átomos entran en esa alternativa.
+ *
+ * Copiar, en vez de marcar cada requisito con el nodo de su alternativa, es lo que
+ * deja que dos llamadas al mismo guardia con acciones distintas sigan siendo dos
+ * exigencias.
+ *
+ * De abajo arriba por el grafo, componente a componente, y las de cada unidad se
+ * recalculan enteras en cada vuelta: una alternativa a medio juntar no se queda
+ * guardada como exigencia.
  */
-function permisosPorUnidad(checker, sitios, canes, { lectura }) {
+function permisosPorUnidad(checker, sitios, canes, { lectura, autoriza }) {
+  const contextoDe = contextos(autoriza);
   const ids = new Map();
   const id = (n) => (ids.has(n) ? ids.get(n) : ids.set(n, ids.size).get(n));
   const firma = (v) => (v.k === "lit" ? `L${v.v.join("|")}` : v.k === "par" ? `P${id(v.fn)}.${v.i}.${v.prop}.${v.elementos}` : "?");
-
-  const deUnidad = new Map();   // unidad -> Map(clave, requisito sin parámetros)
-  const deFuncion = new Map();  // nodo de función -> Map(clave, requisito con algún parámetro SUYO)
-  let cambio = true;
-
-  /** La función más interna entre las que todavía deciden algo de este requisito. */
-  const duena = (r) => {
-    const fns = [r.res, r.act].filter((v) => v.k === "par").map((v) => v.fn);
-    if (!fns.length) return null;
-    return fns.sort((a, b) => (b.end - b.pos) === (a.end - a.pos) ? 0 : (a.end - a.pos) - (b.end - b.pos))[0];
-  };
-  const anota = (r, unidad) => {
-    const fn = duena(r);
-    const mapa = fn ? deFuncion : deUnidad;
-    const llave = fn ?? unidad;
-    if (!mapa.has(llave)) mapa.set(llave, new Map());
-    const k = `${firma(r.res)} ${firma(r.act)} ${r.o ? id(r.o) : ""}`;
-    if (!mapa.get(llave).has(k)) { mapa.get(llave).set(k, r); cambio = true; }
-  };
+  const llaveDeAtomo = (a) => `${firma(a.res)} ${firma(a.act)}`;
+  const llaveDe = (c) => `${c.cond} ${[...c.atomos.keys()].sort().join(",")}`;
 
   const sustituye = (v, fn, args) => {
     if (v.k !== "par" || v.fn !== fn) return v;
     if (args.slice(0, v.i + 1).some((a) => ts.isSpreadElement(a))) return DESCONOCIDO;
-    const expr = args[v.i] ?? fn.parameters[v.i]?.initializer;
+    let expr = args[v.i];
+    if (!expr || (ts.isIdentifier(expr) && expr.text === "undefined")) expr = fn.parameters[v.i]?.initializer;
     if (!expr) return DESCONOCIDO;
     return v.prop ? propiedadDe(checker, expr, v.prop) : valores(checker, expr, v.elementos);
   };
 
-  for (const c of canes) {
-    anota({
-      res: c.res ? valores(checker, c.res) : DESCONOCIDO,
-      act: c.act ? valores(checker, c.act) : DESCONOCIDO,
-      o: cadenaO(c.nodo),
-    }, c.unidad);
-  }
-  while (cambio) {
-    cambio = false;
-    for (const s of sitios) {
-      const o = cadenaO(s.nodo);
-      for (const r of deUnidad.get(s.hacia)?.values() ?? []) {
-        if (s.hacia !== s.de || o) anota({ ...r, o: o ?? r.o }, s.de);
+  const porUnidad = (lista, unidad) => {
+    const m = new Map();
+    for (const x of lista) (m.get(unidad(x)) ?? m.set(unidad(x), []).get(unidad(x))).push(x);
+    return m;
+  };
+  const canesDe = porUnidad(canes, (c) => c.unidad);
+  const sitiosDe = porUnidad(sitios, (s) => s.de);
+  const clausulas = new Map(); // unidad -> Map(llave, {atomos, cond})
+
+  const calcula = (u) => {
+    const grupos = new Map();
+    const junta = (o, atomos, cond) => {
+      const g = o ?? {};
+      if (!grupos.has(g)) grupos.set(g, { atomos: new Map(), cond: true });
+      const grupo = grupos.get(g);
+      grupo.cond = grupo.cond && cond; // basta que una alternativa corra siempre
+      for (const a of atomos) grupo.atomos.set(llaveDeAtomo(a), a);
+    };
+    for (const c of canesDe.get(u) ?? []) {
+      const { o, cond } = contextoDe(c.nodo);
+      junta(o, [{
+        res: c.res ? valores(checker, c.res) : DESCONOCIDO,
+        act: c.act ? valores(checker, c.act) : DESCONOCIDO,
+      }], cond);
+    }
+    for (const s of sitiosDe.get(u) ?? []) {
+      const aqui = contextoDe(s.nodo);
+      for (const c of clausulas.get(s.hacia)?.values() ?? []) {
+        let atomos = [...c.atomos.values()];
+        // Una función de la propia unidad: sólo lo que dependa de SUS parámetros.
+        if (s.hacia === u && !atomos.some((a) => a.res.fn === s.fn || a.act.fn === s.fn)) continue;
+        if (s.fn) atomos = atomos.map((a) => ({ res: sustituye(a.res, s.fn, s.args), act: sustituye(a.act, s.fn, s.args) }));
+        junta(aqui.o, atomos, c.cond || aqui.cond);
       }
-      if (!s.fn) continue;
-      for (const r of [...(deFuncion.get(s.fn)?.values() ?? [])]) {
-        anota({ res: sustituye(r.res, s.fn, s.args), act: sustituye(r.act, s.fn, s.args), o: o ?? r.o }, s.de);
+    }
+    return new Map([...grupos.values()].map((c) => [llaveDe(c), c]));
+  };
+
+  const unidades = new Set([...canesDe.keys(), ...sitiosDe.keys()]);
+  const llamadas = (u) => (sitiosDe.get(u) ?? []).map((s) => s.hacia);
+  for (const componente of componentes(unidades, llamadas)) {
+    for (let vuelta = 0, mueve = true; mueve && vuelta < 10; vuelta++) {
+      mueve = false;
+      for (const u of componente) {
+        const nueva = calcula(u);
+        const antes = clausulas.get(u);
+        if (!antes || antes.size !== nueva.size || [...nueva.keys()].some((k) => !antes.has(k))) mueve = true;
+        clausulas.set(u, nueva);
       }
     }
   }
 
   const permisos = new Map();
-  for (const [unidad, mapa] of deUnidad) {
-    const grupos = new Map();
-    let n = 0;
-    for (const r of mapa.values()) {
-      for (const recurso of r.res.k === "lit" ? r.res.v : ["?"]) {
-        const g = r.o ? `${recurso} o${id(r.o)}` : `${recurso} ${n++}`;
-        if (!grupos.has(g)) grupos.set(g, { recurso, acciones: new Set() });
-        for (const a of r.act.k === "lit" ? r.act.v : ["?"]) grupos.get(g).acciones.add(a);
+  const permisosEnRama = new Map();
+  for (const [unidad, suyas] of clausulas) {
+    for (const { atomos, cond } of suyas.values()) {
+      // Con un parámetro sin sustituir la decide quien llama, no esta unidad.
+      if ([...atomos.values()].some((a) => a.res.k === "par" || a.act.k === "par")) continue;
+      const pares = [...atomos.values()].flatMap((a) =>
+        (a.res.k === "lit" ? a.res.v : ["?"]).flatMap((res) => (a.act.k === "lit" ? a.act.v : ["?"]).map((act) => [res, act])));
+      const leen = pares.filter(([, a]) => lectura.includes(a));
+      const ilegibles = pares.filter(([, a]) => a === "?");
+      const destino = cond ? permisosEnRama : permisos;
+      if (!destino.has(unidad)) destino.set(unidad, new Set());
+      for (const [res, act] of leen.length ? leen : ilegibles.length ? ilegibles : pares) destino.get(unidad).add(`${res}:${act}`);
+    }
+  }
+  return { permisos, permisosEnRama };
+}
+
+/** Componentes fuertemente conexos (Tarjan, sin recursión), primero los llamados. */
+function componentes(nodos, vecinos) {
+  const indice = new Map(), bajo = new Map(), pila = [], enPila = new Set(), salida = [];
+  let n = 0;
+  for (const raiz of nodos) {
+    if (indice.has(raiz)) continue;
+    const porVer = [{ u: raiz, hijos: null, i: 0 }];
+    while (porVer.length) {
+      const f = porVer[porVer.length - 1];
+      if (!f.hijos) {
+        indice.set(f.u, n); bajo.set(f.u, n); n++;
+        pila.push(f.u); enPila.add(f.u);
+        f.hijos = vecinos(f.u);
+      }
+      if (f.i < f.hijos.length) {
+        const v = f.hijos[f.i++];
+        if (!indice.has(v)) porVer.push({ u: v, hijos: null, i: 0 });
+        else if (enPila.has(v)) bajo.set(f.u, Math.min(bajo.get(f.u), indice.get(v)));
+        continue;
+      }
+      porVer.pop();
+      const padre = porVer[porVer.length - 1];
+      if (padre) bajo.set(padre.u, Math.min(bajo.get(padre.u), bajo.get(f.u)));
+      if (bajo.get(f.u) === indice.get(f.u)) {
+        const comp = [];
+        let x;
+        do { x = pila.pop(); enPila.delete(x); comp.push(x); } while (x !== f.u);
+        salida.push(comp);
       }
     }
-    const out = new Set();
-    for (const { recurso, acciones } of grupos.values()) {
-      const debiles = [...acciones].filter((a) => lectura.includes(a));
-      for (const a of debiles.length ? debiles : acciones) out.add(`${recurso}:${a}`);
-    }
-    permisos.set(unidad, out);
   }
-  return permisos;
+  return salida;
 }
 
 /** Lo que de una unidad puede invocar el navegador: exports de `"use server"` y de un `route.ts`. */
@@ -336,7 +544,9 @@ function entradasDe(sf, rel) {
  *
  * Una unidad queda cubierta si exige ELLA una acción que no es de lectura —del
  * recurso del dominio si exige alguno, y si no, de cualquiera: cuál es el recurso
- * debido lo juzga la otra compuerta—. Si no exige ninguna, o sólo de lectura
+ * debido lo juzga la otra compuerta—. Si todo lo que pide va en ramas, tienen que
+ * ser de escritura **todas**. Aunque haya otro permiso obligado, si las ramas
+ * piden del recurso del dominio y sólo para leer, no vale. Si no exige ninguna, o sólo de lectura
  * (comprobar que se puede VER lo que se cita es legítimo), se sube por sus
  * llamadores y **todos** deben quedar cubiertos. Sin llamadores, o si la puede
  * invocar el navegador, no hay quien la cubra.
@@ -355,13 +565,22 @@ export function escriturasSinPermisoDeEscritura({ filas, S, permiso, gobierna })
       llamadores.get(h).add(de);
     }
   }
+  const delDominio = (claves) => claves.filter((p) => p.startsWith(`${permiso}:`));
+  const deEscritura = (p) => {
+    const accion = p.slice(p.indexOf(":") + 1);
+    return accion !== "?" && !ACCIONES_DE_LECTURA.includes(accion);
+  };
   const cubierta = (unidad) => {
-    const todos = [...(S.permisos.get(unidad) ?? [])];
-    const delDominio = todos.filter((p) => p.startsWith(`${permiso}:`));
-    return (delDominio.length ? delDominio : todos).some((p) => {
-      const accion = p.slice(p.indexOf(":") + 1);
-      return accion !== "?" && !ACCIONES_DE_LECTURA.includes(accion);
-    });
+    const obligados = [...(S.permisos.get(unidad) ?? [])];
+    const enRama = [...(S.permisosEnRama.get(unidad) ?? [])];
+    if (delDominio(obligados).length) return delDominio(obligados).some(deEscritura);
+    // Si una rama pide del recurso del dominio SÓLO lectura, un permiso obligado
+    // sobre otro recurso no lo tapa. («Alguna» y no «todas»: en una rama, ver una
+    // cosa puede ir junto a configurar otra, y aquí no se distingue.)
+    if (delDominio(enRama).length && !delDominio(enRama).some(deEscritura)) return false;
+    if (obligados.length) return obligados.some(deEscritura);
+    const suyos = delDominio(enRama).length ? delDominio(enRama) : enRama;
+    return suyos.length > 0 && suyos.every(deEscritura);
   };
 
   const sueltas = [];
@@ -370,16 +589,20 @@ export function escriturasSinPermisoDeEscritura({ filas, S, permiso, gobierna })
     const operacion = clave(f.archivo, f.nombre);
     const vistas = new Set([operacion]);
     const porSubir = [[operacion]];
-    while (porSubir.length) {
+    let alguienCubre = false;
+    let hueco = null;
+    while (porSubir.length && !hueco) {
       const camino = porSubir.shift();
       const unidad = camino[camino.length - 1];
-      if (cubierta(unidad)) continue;
+      if (cubierta(unidad)) { alguienCubre = true; continue; }
       const arriba = [...(llamadores.get(unidad) ?? [])];
-      if (!arriba.length || S.entradas.has(unidad)) { sueltas.push({ operacion, camino }); break; }
+      if (!arriba.length || S.entradas.has(unidad)) { hueco = camino; break; }
       for (const c of arriba) {
         if (!vistas.has(c)) { vistas.add(c); porSubir.push([...camino, c]); }
       }
     }
+    // Sin hueco y sin nadie que cubra es un ciclo al que no entra ningún permiso.
+    if (hueco || !alguienCubre) sueltas.push({ operacion, camino: hueco ?? [operacion] });
   }
   return sueltas;
 }
@@ -515,7 +738,8 @@ export function autorizacionPorSimbolo({ raiz = process.cwd(), servicio = SERVIC
     }
   }
 
-  const permisos = permisosPorUnidad(checker, sitios, canes, { lectura: ACCIONES_DE_LECTURA });
+  const autoriza = new Set([...canes.map((c) => c.nodo), ...sitios.filter((x) => autorizan.has(x.hacia)).map((x) => x.nodo)]);
+  const { permisos, permisosEnRama } = permisosPorUnidad(checker, sitios, canes, { lectura: ACCIONES_DE_LECTURA, autoriza });
 
-  return { aristas, puertas, autorizan, recursos, permisos, entradas, archivos: propios.length, llamadas, resueltas };
+  return { aristas, puertas, autorizan, recursos, permisos, permisosEnRama, entradas, archivos: propios.length, llamadas, resueltas };
 }
