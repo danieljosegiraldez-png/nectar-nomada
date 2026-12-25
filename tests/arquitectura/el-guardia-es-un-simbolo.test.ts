@@ -277,7 +277,8 @@ describe.each(declaracion.dominios)("el permiso que exige una operación corresp
     expect(
       sueltas,
       `escribe en un modelo que gobierna «${permiso}» y en este camino nadie exige más que lectura. ` +
-        "Exige la acción de escritura en la operación, o en TODOS los que la llaman.",
+        "Exige la acción de escritura en la operación, o en TODOS los que la llaman. Entre corchetes va " +
+        "lo que cada una exige en alguna parte, no necesariamente antes de este punto.",
     ).toEqual([]);
   });
 

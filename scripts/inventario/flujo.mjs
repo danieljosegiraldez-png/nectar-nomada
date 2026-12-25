@@ -17,6 +17,11 @@
  * devuelve algo verdadero (`t`) y cuando devuelve algo falso (`f`). Un `can`
  * suelto no garantiza nada: hay que mirar lo que contestó.
  *
+ * **Lo que no se sabe no suma.** Una promesa que nadie espera no ha comprobado
+ * nada; lo que corre a la vez en un `Promise.all` no ve lo que comprueba su
+ * vecino; lo que se le pasa a una función de fuera puede no llamarse; y una
+ * función que se usa como valor puede llamarla cualquiera.
+ *
  * Una cláusula puede llevar además dos átomos que no son permisos, y que resuelve
  * quien llama: **una pregunta sobre un parámetro** (`si input.cama != null`), para
  * que varios `if` que se complementan no parezcan dejar un hueco, y **la llamada
@@ -30,10 +35,18 @@
  *    pasa (el recurso lo juzga la otra compuerta; el objeto, ninguna);
  *  - si el parámetro por el que se pregunta se cambia a través de otro nombre
  *    (`const o = i; o.a = null`), no se entera;
+ *  - una `async` pasada donde se pide `void`, a una función que devuelve lo que
+ *    ésta le da y a la que nadie espera;
  *  - no ve escrituras anidadas (`create: { hijos: … }`) ni `$executeRaw`.
  * Da rojo y no debería:
- *  - una bandera `let ok = false; if (…) ok = true; if (!ok) throw`;
+ *  - el sí o no guardado antes de mirarlo: en una bandera `let`, en un objeto,
+ *    desestructurado de un `Promise.all` o pasado como argumento a quien lanza;
+ *  - `const p = exige(); await p;`;
  *  - una función guardada en un objeto y llamada por su propiedad;
+ *  - una escritura dentro de lo que se le pasa a la función que exige el permiso;
+ *  - un `switch` que cubre todos los casos y no tiene `default`;
+ *  - una acción que depende de una bandera con la que luego se sale, o que viene
+ *    del valor por omisión de un parámetro desestructurado;
  *  - si algo del recurso del dominio está garantizado, tiene que ser de escritura,
  *    aunque otro recurso ya dé una.
  * Y la partición —`view` y `export` miran, todo lo demás escribe— es una elección

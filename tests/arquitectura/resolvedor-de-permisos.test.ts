@@ -634,11 +634,11 @@ export async function usaLaReferencia(u: string) {
 }
 export async function bien_quienSiLaLlama(u: string) { await exige(u, "manage"); await mal_borraPorReferencia(); }
 function puntua(x: number) { return x + 1; }
-async function guardaSoloPorNombre() { await prisma.lot.update({}); }
+async function bien_guardaSoloPorNombre() { await prisma.lot.update({}); }
 export async function bien_nombrarUnTipoNoEsUsarlaComoValor(u: string) {
   await exige(u, "manage");
-  const n: ReturnType<typeof guardaSoloPorNombre> | number = [1].map(puntua)[0];
-  if (n) await guardaSoloPorNombre();
+  const n: ReturnType<typeof bien_guardaSoloPorNombre> | number = [1].map(puntua)[0];
+  if (n) await bien_guardaSoloPorNombre();
 }
 
 // ——— lo que no vuelve no deja pasar
