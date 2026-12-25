@@ -283,6 +283,35 @@ export async function mal_propiedadCambiada(u: string, i: E) {
   await prisma.lot.update({});
 }
 
+// ——— saltos
+export async function mal_switchSinDefecto(u: string, x: string) {
+  await exige(u, "view");
+  switch (x) { case "a": await exige(u, "manage"); break; }
+  await prisma.lot.update({});
+}
+export async function mal_continueSaltaLaExigencia(u: string, i: E) {
+  await exige(u, "view");
+  for (const d of ["x"]) { if (i.a === d) continue; await exige(u, "manage"); }
+  await prisma.lot.update({});
+}
+export async function mal_breakSaltaLaExigencia(u: string, i: E) {
+  await exige(u, "view");
+  for (const d of ["x"]) { if (i.a === d) break; await exige(u, "manage"); }
+  await prisma.lot.update({});
+}
+export async function mal_breakConEtiqueta(u: string, i: E) {
+  await exige(u, "view");
+  fuera: for (const d of ["x"]) {
+    for (const e of ["y"]) if (i.a === d + e) break fuera;
+    await exige(u, "manage");
+  }
+  await prisma.lot.update({});
+}
+export async function mal_flechaDevueltaSinPermiso() {
+  const escribe = async () => { await prisma.lot.update({}); };
+  return escribe;
+}
+
 // ——— varios if que se complementan
 async function porContexto(u: string, i: E, o: { exigir: boolean }) {
   if (i.a != null) await exige(u, "manage");
@@ -363,6 +392,186 @@ export async function bien_preguntaConPromesa(u: string) {
 }
 export async function bien_dentroDeTransaccion(u: string) {
   await prisma.$transaction(async (tx: any) => { await exige(u, "manage"); await tx.lot.create({}); });
+}
+
+// ——— una comprobación que nadie espera, o que corre a la vez, todavía no ha comprobado nada
+export async function mal_escrituraEnParalelo(u: string) {
+  await exige(u, "view");
+  await Promise.all([exige(u, "manage"), prisma.lot.update({})]);
+}
+export async function bien_exigirEnParalelo(u: string) {
+  await Promise.all([exige(u, "manage"), exige(u, "view")]);
+  await prisma.lot.update({});
+}
+export async function mal_sinEsperar(u: string) {
+  await exige(u, "view");
+  void exige(u, "manage");
+  await prisma.lot.update({});
+}
+export async function mal_promesaComoBooleano(u: string) {
+  const ok = can(u, "manage", "lot", {}, "internal");
+  if (!ok) throw new Error("no");
+  await prisma.lot.update({});
+}
+async function devuelveSinEsperar(u: string) { return exige(u, "manage"); }
+export async function bien_devueltaSinAwait(u: string) { await devuelveSinEsperar(u); await prisma.lot.update({}); }
+export async function mal_allSettledTragaElFallo(u: string) {
+  await exige(u, "view");
+  await Promise.allSettled([exige(u, "manage")]);
+  await prisma.lot.update({});
+}
+export async function mal_forEachAsincrono(u: string) {
+  await exige(u, "view");
+  ["x"].forEach(async () => { await exige(u, "manage"); });
+  await prisma.lot.update({});
+}
+export async function mal_mapSinEsperar(u: string) {
+  await exige(u, "view");
+  ["x"].map(async () => { await exige(u, "manage"); });
+  await prisma.lot.update({});
+}
+export async function bien_mapEsperado(u: string) {
+  await Promise.all(["x"].map(async () => { await exige(u, "manage"); }));
+  await prisma.lot.update({});
+}
+export async function mal_finallyDePromesa(u: string) {
+  await exige(u, "view");
+  await exige(u, "manage").finally(async () => { await prisma.lot.update({}); });
+}
+async function quizaPorDefecto(activo = true) { if (activo) await exige("u", "manage"); }
+export async function mal_thenConValorPorDefecto(u: string) {
+  await exige(u, "view");
+  await Promise.resolve(false).then(quizaPorDefecto);
+  await prisma.lot.update({});
+}
+
+// ——— lo que se le pasa a otra función puede no llamarse
+declare function despues(cb: () => Promise<void>): Promise<void>;
+export async function mal_retrollamadaAUnaLibreria(u: string) {
+  await exige(u, "view");
+  await despues(async () => { await exige(u, "manage"); });
+  await prisma.lot.update({});
+}
+async function quizaLlama(cb: () => Promise<void>, si?: boolean) { if (si) await cb(); }
+export async function mal_retrollamadaCondicional(u: string, i: E) {
+  await exige(u, "view");
+  await quizaLlama(async () => { await exige(u, "manage"); }, i.soloNota);
+  await prisma.lot.update({});
+}
+export async function mal_flechaCondicional(u: string, i: E) {
+  await exige(u, "view");
+  const corre = async (cb: () => Promise<void>) => { if (i.soloNota) await cb(); };
+  await corre(async () => { await exige(u, "manage"); });
+  await prisma.lot.update({});
+}
+async function siempreLlama(cb: () => Promise<void>) { await cb(); }
+export async function bien_retrollamadaSiempre(u: string) {
+  await siempreLlama(() => exige(u, "manage"));
+  await prisma.lot.update({});
+}
+declare const registra: ((x: unknown) => void) | undefined;
+export async function mal_argumentoDeLlamadaOpcional(u: string) {
+  await exige(u, "view");
+  registra?.(await exige(u, "manage"));
+  await prisma.lot.update({});
+}
+
+// ——— lo que vale puede cambiar, o escribirse distinto
+export async function mal_opcionCambiada(u: string, i: E) {
+  await exige(u, "view");
+  const o: { a: "manage" | "view" } = { a: "manage" };
+  if (i.soloNota) o.a = "view";
+  await exige(u, o.a);
+  await prisma.lot.update({});
+}
+export async function mal_listaAmpliada(u: string) {
+  await exige(u, "view");
+  const acciones: ("manage" | "view")[] = ["manage"];
+  acciones.push("view");
+  for (const a of acciones) if (await can(u, a, "lot", {}, "internal")) { await prisma.lot.update({}); return; }
+}
+export async function mal_claveEntreComillas(u: string) {
+  const mira = async (o: { salta: boolean }) => { if (!o.salta) await exige(u, "manage"); };
+  await exige(u, "view");
+  await mira({ "salta": true });
+  await prisma.lot.update({});
+}
+export async function mal_accionTrasUnSpread(u: string) {
+  const args = [u, "view"] as const;
+  if (!(await can(...args, "lot", {}, "internal"))) throw new Error("no");
+  await prisma.lot.update({});
+}
+export async function mal_escrituraEnValorPorDefecto(u: string) {
+  await exige(u, "view");
+  const guarda = async (pendiente = prisma.lot.update({})) => { await pendiente; };
+  await guarda();
+  await exige(u, "manage");
+  await prisma.lot.update({});
+}
+
+// ——— más saltos
+export async function mal_bloqueConEtiqueta(u: string, i: E) {
+  await exige(u, "view");
+  salta: { if (i.soloNota) break salta; await exige(u, "manage"); }
+  await prisma.lot.update({});
+}
+export async function mal_continueAntesDeLaCondicion(u: string, i: E) {
+  await exige(u, "view");
+  let n = 0;
+  do {
+    if (i.soloNota) continue;
+    await exige(u, "manage");
+  } while ((await prisma.lot.update({}), ++n < 1));
+}
+export async function mal_continueAlDeFuera(u: string, i: E) {
+  await exige(u, "view");
+  fuera: do {
+    do { if (i.soloNota) continue fuera; } while (i.a);
+    await exige(u, "manage");
+  } while (i.b);
+  await prisma.lot.update({});
+}
+export async function bien_exigidoDentroDelWhile(u: string) {
+  while (await gestiona(u)) { await prisma.lot.update({}); break; }
+}
+export async function bien_comparadoConFalse(u: string) {
+  if ((await gestiona(u)) === false) throw new Error("no");
+  await prisma.lot.update({});
+}
+export async function mal_comparadoAlReves(u: string) {
+  if ((await gestiona(u)) === true) throw new Error("no");
+  await prisma.lot.update({});
+}
+async function compruebaAlSalir(u: string) { try { return true; } finally { await exige(u, "manage"); } }
+export async function bien_exigeEnElFinally(u: string) { if (await compruebaAlSalir(u)) await prisma.lot.update({}); }
+export async function mal_escribeEnElFinally(u: string) {
+  await exige(u, "view");
+  try { await exige(u, "manage"); } finally { await prisma.lot.update({}); }
+}
+
+// ——— la escritura puede estar en un ayudante, y la recursión cambia lo que se pide
+async function escribeSinMas() { await prisma.lot.update({}); }
+export async function mal_ayudanteAntesDeExigir(u: string) {
+  await exige(u, "view");
+  await escribeSinMas();
+  await exige(u, "manage");
+  await prisma.lot.update({});
+}
+async function guardaElLote() { await prisma.lot.update({}); }
+export async function bien_soloElAyudanteEscribe(u: string) { await exige(u, "manage"); await guardaElLote(); }
+async function recursiva(a: "manage" | "view", otra: boolean): Promise<void> {
+  if (otra) return recursiva("view", false);
+  await exige("u", a);
+  await prisma.lot.update({});
+}
+export async function mal_recursionCambiaLaAccion() { await recursiva("manage", true); }
+export async function bien_flechaConAccion(u: string) {
+  const guarda = async (a: "manage" | "view") => { await exige(u, a); await prisma.lot.update({}); };
+  await guarda("manage");
+}
+export async function mal_flechaConAccionDeVer(u: string) {
+  const guarda = async (a: "manage" | "view") => { await exige(u, a); await prisma.lot.update({}); };
+  await guarda("view");
 }`);
 escribir("lib/delServidor.ts", `"use server";
 import { porLiteral } from "./acciones";

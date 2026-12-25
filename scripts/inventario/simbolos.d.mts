@@ -25,7 +25,7 @@ export interface Autorizacion {
    */
   readonly permisos: Map<string, Set<string>>;
   /** El recorrido punto a punto (`flujo.mjs`): sólo lo lee la compuerta. */
-  readonly flujo: unknown;
+  readonly flujo: { readonly aristas: ReadonlyMap<string, ReadonlySet<string>> };
   /** Unidades que el navegador puede invocar: exports de `"use server"` y de un `route.ts`. */
   readonly entradas: Set<string>;
   readonly archivos: number;
@@ -49,6 +49,9 @@ export declare function autorizacionPorSimbolo(opciones?: {
  * sin una acción de escritura garantizada (ficha 005). `camino` sube desde la
  * operación hasta la unidad en la que nadie cubre.
  */
+/** La unidad y todo lo que desde ella se llama. */
+export declare function alcanzadas(aristas: ReadonlyMap<string, ReadonlySet<string>>, desde: string): string[];
+
 export declare function escriturasSinPermisoDeEscritura(opciones: {
   filas: readonly import("./analizar.mjs").Fila[];
   S: Autorizacion;

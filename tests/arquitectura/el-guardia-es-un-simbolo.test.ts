@@ -27,7 +27,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { analizar } from "../../scripts/inventario/analizar.mjs";
 import { modelosDelEsquema } from "../../scripts/inventario/esquema.mjs";
-import { autorizacionPorSimbolo, clave, escriturasSinPermisoDeEscritura } from "../../scripts/inventario/simbolos.mjs";
+import { alcanzadas, autorizacionPorSimbolo, clave, escriturasSinPermisoDeEscritura } from "../../scripts/inventario/simbolos.mjs";
 import declaracion from "../../docs/arquitectura/permiso-por-dominio.json";
 
 const RAIZ = new URL("../..", import.meta.url).pathname.replace(/\/$/, "");
@@ -290,7 +290,10 @@ describe.each(declaracion.dominios)("el permiso que exige una operación corresp
     const escriben = filas.filter((f) => f.escribe.some((m) => gobernados.has(m)));
     const sueltas = escriturasSinPermisoDeEscritura({ filas, S, permiso, gobierna: dominio.gobierna, deEscritura: () => false });
     expect(escriben.length, "si nada del dominio escribe, el verde de arriba no mide").toBeGreaterThan(0);
-    expect(sueltas.map((s) => s.operacion).sort()).toEqual(escriben.map(k).sort());
+    // El informe nombra la unidad que escribe, que puede ser un ayudante de la operación.
+    const nombradas = new Set(sueltas.map((s) => s.operacion));
+    const sinSalir = escriben.map(k).filter((op) => !alcanzadas(S.flujo.aristas, op).some((u) => nombradas.has(u)));
+    expect(sinSalir).toEqual([]);
   });
 
   /** Cada excepción dice por qué. Una sin razón es una bendición en blanco. */

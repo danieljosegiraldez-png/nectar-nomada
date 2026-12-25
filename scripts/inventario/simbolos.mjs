@@ -33,7 +33,7 @@
 import ts from "typescript";
 import { clave, exigido, recorreFlujo } from "./flujo.mjs";
 
-export { ACCIONES_DE_LECTURA, clave, escriturasSinPermisoDeEscritura } from "./flujo.mjs";
+export { ACCIONES_DE_LECTURA, alcanzadas, clave, escriturasSinPermisoDeEscritura } from "./flujo.mjs";
 
 /** El servicio de autorización, y las tres puertas por las que se pasa. */
 export const SERVICIO = "lib/rbac/service.ts";
