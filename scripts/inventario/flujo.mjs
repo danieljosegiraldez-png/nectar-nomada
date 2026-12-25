@@ -263,7 +263,7 @@ const idDe = (n) => ids.get(n) ?? (ids.set(n, ++siguiente), siguiente);
 const firma = (v) => (v.k === "lit" ? `L${v.v.join("|")}` : v.k === "par" ? `P${idDe(v.fn)}.${v.i}.${v.prop}.${v.elementos}` : "?");
 const pregunta = (v) => `?${idDe(v.fn)}.${v.i}.${v.ruta.join(".")}|${v.prueba}`;
 /** Un átomo es un permiso `{res, act}`, una pregunta `{si, pos}` o una llamada `{llama}`. */
-const nombreDe = (a) => (a.si ? `${pregunta(a.si)}:${a.pos}` : a.llama ? `@${idDe(a.llama.fn)}.${a.llama.i}.${a.llama.que}`
+const nombreDe = (a) => (a.si ? `${pregunta(a.si)}:${a.pos}` : a.llama ? `@${idDe(a.llama.fn)}.${a.llama.i}.${a.llama.que}.${a.llama.suelta}`
   : `${firma(a.res)} ${firma(a.act)}`);
 const clausula = (atomos) => {
   const m = new Map(atomos.map((a) => [nombreDe(a), a]));
@@ -416,10 +416,41 @@ export function recorreFlujo({ checker, fuentes, servicio, unidadDe }) {
   };
 
   const aristas = new Map();
+  /** Unidades cuyo nombre se usa como valor: no se sabe quién más las llama. */
+  const escapadas = new Set();
+  /** `f(…)`, `espacio.f(…)` o `g(f)`: ahí el recorrido ya apunta la llamada. */
+  const enLlamada = (n) => {
+    let x = n, p = n.parent;
+    if (ts.isPropertyAccessExpression(p) && p.name === x) { x = p; p = x.parent; }
+    while (ts.isParenthesizedExpression(p) || ts.isAsExpression(p) || ts.isNonNullExpression(p) || ts.isSatisfiesExpression(p)) { x = p; p = x.parent; }
+    return ts.isCallExpression(p) && (p.expression === x || p.arguments.includes(x));
+  };
+  /** La unidad que es la función nombrada por `n`, si `n` nombra una función de arriba. */
+  const funcionNombrada = (n) => {
+    const p = n.parent;
+    let s = ts.isShorthandPropertyAssignment(p) && p.name === n
+      ? checker.getShorthandAssignmentValueSymbol(p) : checker.getSymbolAtLocation(n);
+    if (s && s.flags & ts.SymbolFlags.Alias) {
+      try { s = checker.getAliasedSymbol(s); } catch { return null; }
+    }
+    const d = s?.valueDeclaration;
+    const rel = d && relDe.get(d.getSourceFile().fileName);
+    if (rel === undefined || rel === null || !funcionDe(d)) return null;
+    const suya = sentenciaDeArriba(d);
+    if (!(suya === d || (ts.isVariableStatement(suya) && suya.declarationList.declarations.includes(d)))) return null;
+    const u = clave(rel, unidadDe(d));
+    return unidades.has(u) ? u : null;
+  };
   for (const [u, partes] of unidades) {
     const hacia = new Set();
     for (const { st } of partes) {
       (function walk(n) {
+        if (ts.isTypeNode(n)) return;
+        const esNombre = n.parent?.name === n && !ts.isShorthandPropertyAssignment(n.parent) && !ts.isPropertyAccessExpression(n.parent);
+        if (ts.isIdentifier(n) && !esNombre && !enLlamada(n)) {
+          const escapada = funcionNombrada(n);
+          if (escapada) escapadas.add(escapada);
+        }
         if (ts.isCallExpression(n)) {
           const c = desnudo(n.expression);
           const id = ts.isIdentifier(c) ? c : ts.isPropertyAccessExpression(c) ? c.name : null;
@@ -479,11 +510,11 @@ export function recorreFlujo({ checker, fuentes, servicio, unidadDe }) {
       };
 
       /** Si `x` es un parámetro, llamarlo deja en manos de quien llama lo que signifique que conteste que sí. */
-      const porParametro = (x, s) => {
+      const porParametro = (x, s, esperada = true) => {
         if (!ts.isIdentifier(x)) return null;
         const d = declaracionDe(checker, x);
         if (!d || !ts.isParameter(d) || reasignado(checker, d)) return null;
-        const de = (que) => y(s, [clausula([{ llama: { fn: d.parent, i: d.parent.parameters.indexOf(d), que } }])]);
+        const de = (que) => y(s, [clausula([{ llama: { fn: d.parent, i: d.parent.parameters.indexOf(d), que, suelta: !esperada } }])]);
         return { d: de("d"), t: de("t"), f: de("d") };
       };
 
@@ -512,6 +543,8 @@ export function recorreFlujo({ checker, fuentes, servicio, unidadDe }) {
       const llamada = (n, s0, esperada, enLista) => {
         const r = llamadaCruda(n, s0, esperada, enLista);
         if (ts.isOptionalChain(n)) return igual(r.receptor);
+        // `redirect()` o `notFound()`: de ahí no se vuelve.
+        if (checker.getTypeAtLocation(n).flags & ts.TypeFlags.Never) return igual(null);
         if (!esperada && tieneThen(checker.getTypeAtLocation(n))) return igual(r.antes);
         return r;
       };
@@ -602,7 +635,7 @@ export function recorreFlujo({ checker, fuentes, servicio, unidadDe }) {
         const llamados = new Map();
         for (const [i, p] of pasadas) {
           const r = retrollamada(p, s);
-          llamados.set(i, r);
+          llamados.set(i, { ...r, asincrona: esAsincrona(p) });
           // Una función `async` que recorre una lista sólo se espera si sus promesas van a `Promise.all`.
           const cuenta = i === -1 || (!propia && !filtro && unaVez && (metodo === "$transaction" || enLista || !esAsincrona(p)));
           if (!cuenta) continue;
@@ -619,7 +652,7 @@ export function recorreFlujo({ checker, fuentes, servicio, unidadDe }) {
           return con(enCadaSalida(r, puesto), antes);
         }
         if (destino?.unidad) return con(aUnidad(destino, n.arguments, s, llamados), antes);
-        const delParametro = porParametro(callee, s);
+        const delParametro = porParametro(callee, s, esperada);
         if (delParametro) return con(delParametro, antes);
         if (metodo === "$transaction" && devuelto) return con({ d: s, t: y(s, devuelto.t), f: y(s, devuelto.f) }, antes);
         return con(igual(s), antes);
@@ -842,6 +875,8 @@ export function recorreFlujo({ checker, fuentes, servicio, unidadDe }) {
     sitios.set(u, misSitios);
   };
 
+  const sinEsperar = (c) => clausula([...c.atomos.values()].map((a) => (a.llama ? { llama: { ...a.llama, suelta: true } } : a)));
+
   /**
    * Lo garantizado dentro de `fn`, visto desde una llamada con `args`. `llamados`
    * da, por posición, lo que garantiza que conteste que sí la función pasada ahí.
@@ -859,7 +894,11 @@ export function recorreFlujo({ checker, fuentes, servicio, unidadDe }) {
           if (r === null || r === a.pos) perdida = true;
           else if (typeof r === "object") varias = varias.map((v) => [...v, { si: r, pos: a.pos }]);
         } else if (a.llama && a.llama.fn === fn) {
-          const T = llamados?.get(a.llama.i)?.[a.llama.que];
+          const recibida = llamados?.get(a.llama.i);
+          let T = recibida?.[a.llama.que];
+          // Quien la recibió no la esperó: una función `async` no habrá comprobado nada todavía, y si
+          // es otro parámetro que se va pasando, eso viaja con él.
+          if (a.llama.suelta && recibida) T = recibida.asincrona ? [] : (T?.map(sinEsperar) ?? T);
           if (T === undefined || T?.length === 0) perdida = true;
           else if (T !== null) varias = T.flatMap((t) => varias.map((v) => [...v, ...t.atomos.values()]));
         } else if (a.llama) varias = varias.map((v) => [...v, a]);
@@ -893,7 +932,7 @@ export function recorreFlujo({ checker, fuentes, servicio, unidadDe }) {
     }
   }
 
-  return { aristas, sumarios, escrituras, sitios, sustituye };
+  return { aristas, escapadas, sumarios, escrituras, sitios, sustituye };
 }
 
 /**
@@ -946,7 +985,7 @@ export function escriturasSinPermisoDeEscritura({ filas, S, permiso, gobierna, d
       if (cubierta(F)) { alguienCubre = true; continue; }
       const arriba = llegan.get(u) ?? [];
       // Llamarse a sí misma no es que alguien la llame, pero sí puede cambiar lo que pide.
-      if (!arriba.some((s) => s.de !== u) || S.entradas.has(u)) return camino;
+      if (!arriba.some((s) => s.de !== u) || S.entradas.has(u) || S.flujo.escapadas.has(u)) return camino;
       for (const s of arriba) {
         const G = y(s.estado, S.flujo.sustituye(F, s.fn, s.args, s.llamados));
         const vista = `${s.de} ${llaveDe(G)}`;

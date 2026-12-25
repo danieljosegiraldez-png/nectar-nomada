@@ -176,8 +176,11 @@ export async function ramaDelDominioVeYEscribe(u: string, a?: string) { await pu
 async function puerta2(u: string, r: "sample") { if (!(await can(u, "manage", r, {}, "internal"))) throw new Error("no"); }
 export async function guardadaPorAtajo(u: string, x: string) { if (!x) return; await porLiteral(u); }
 export async function trasElAtajo(u: string, x: string) { await puerta(u, "view"); await guardadaPorAtajo(u, x); await prisma.lot.create({}); }`);
+// Una `$transaction` del propio programa: llamarse así no dice que corra lo que recibe.
+escribir("lib/base.ts", `export async function $transaction(cb: () => void, si?: boolean) { if (si) cb(); }`);
 escribir("lib/hostiles.ts", `
 import { can } from "./rbac/service";
+import * as base from "./base";
 declare const prisma: any;
 type E = { a?: string | null; b?: string | null; soloNota?: boolean; destinos?: string[] };
 async function exige(u: string, a: "manage" | "view", r = "lot") {
@@ -572,12 +575,90 @@ export async function bien_flechaConAccion(u: string) {
 export async function mal_flechaConAccionDeVer(u: string) {
   const guarda = async (a: "manage" | "view") => { await exige(u, a); await prisma.lot.update({}); };
   await guarda("view");
+}
+
+// ——— una función \`async\` donde se pide \`void\`: quien la llama no la espera
+function corre(cb: () => void) { cb(); }
+function reenvia(cb: () => void) { corre(cb); }
+async function esperaLoVoid(cb: () => void) { await cb(); }
+export async function mal_asincronaDondeSePideVoid(u: string) {
+  await exige(u, "view");
+  corre(async () => { await exige(u, "manage"); });
+  await prisma.lot.update({});
+}
+export async function mal_asincronaReenviada(u: string) {
+  await exige(u, "view");
+  reenvia(async () => { await exige(u, "manage"); });
+  await prisma.lot.update({});
+}
+export async function bien_voidPeroEsperada(u: string) {
+  await esperaLoVoid(async () => { await exige(u, "manage"); });
+  await prisma.lot.update({});
+}
+export async function bien_sincronaSiempreLlamada(u: string, i: E) {
+  if (i.a != null) await exige(u, "manage");
+  reenvia(() => { if (i.a == null) throw new Error("no"); });
+  await prisma.lot.update({});
+}
+
+// ——— una retrollamada síncrona también puede sostener una garantía, y puede no llamarse
+export async function mal_sincronaQueQuizaNoCorre(u: string, i: E) {
+  await exige(u, "view");
+  if (i.a != null) await exige(u, "manage");
+  queueMicrotask(() => { if (i.a == null) throw new Error("no"); });
+  await prisma.lot.update({});
+}
+export async function mal_transaccionPropiaQueQuizaNoCorre(u: string, i: E) {
+  await exige(u, "view");
+  if (i.a != null) await exige(u, "manage");
+  await base.$transaction(() => { if (i.a == null) throw new Error("no"); }, i.soloNota);
+  await prisma.lot.update({});
+}
+
+// ——— lo que este recorrido no alcanza no se da por cubierto
+declare function entrega(x: unknown): Promise<void>;
+export async function mal_escrituraEnUnaClaseDeDentro(u: string) {
+  await exige(u, "view");
+  class Borrador { async borra() { await prisma.lot.delete({}); } }
+  await entrega(new Borrador());
+  await exige(u, "manage");
+  await prisma.lot.update({});
+}
+
+// ——— una función que se usa como valor: no se sabe quién más la llama
+async function mal_borraPorReferencia() { await prisma.lot.delete({}); }
+export async function usaLaReferencia(u: string) {
+  await exige(u, "view");
+  const acciones = { borra: mal_borraPorReferencia };
+  await acciones.borra();
+}
+export async function bien_quienSiLaLlama(u: string) { await exige(u, "manage"); await mal_borraPorReferencia(); }
+function puntua(x: number) { return x + 1; }
+async function guardaSoloPorNombre() { await prisma.lot.update({}); }
+export async function bien_nombrarUnTipoNoEsUsarlaComoValor(u: string) {
+  await exige(u, "manage");
+  const n: ReturnType<typeof guardaSoloPorNombre> | number = [1].map(puntua)[0];
+  if (n) await guardaSoloPorNombre();
+}
+
+// ——— lo que no vuelve no deja pasar
+declare function fuera(x: string): never;
+export async function bien_salidaConNever(u: string) {
+  if (!(await gestiona(u))) fuera("/");
+  await prisma.lot.update({});
+}
+export async function bien_catchConNever(u: string) {
+  await exige(u, "manage").catch(() => fuera("/"));
+  await prisma.lot.update({});
 }`);
 escribir("lib/delServidor.ts", `"use server";
 import { porLiteral } from "./acciones";
 declare const prisma: any;
 export async function invocableSinPermiso() { await prisma.lot.create({}); }
-export async function invocableConPermiso(u: string) { await porLiteral(u); await invocableSinPermiso(); }`);
+export async function invocableConPermiso(u: string) { await porLiteral(u); await invocableSinPermiso(); }
+async function borraDeLaLista() { await prisma.lot.delete({}); }
+async function pideAntes(u: string) { await porLiteral(u); await borraDeLaLista(); }
+export { borraDeLaLista, pideAntes };`);
 
 const S = autorizacionPorSimbolo({ raiz: RAIZ });
 const permisos = (nombre: string) => [...(S.permisos.get(clave("lib/acciones.ts", nombre)) ?? [])].sort();
@@ -588,7 +669,7 @@ afterAll(() => rmSync(RAIZ, { recursive: true, force: true }));
 describe("el resolvedor lee el permiso de una constante objeto, y sólo de ella", () => {
   /** La fila patrón: si el Program no ve los archivos, todo lo de abajo saldría vacío por la razón equivocada. */
   it("el control: un literal en `can` se lee, como siempre", () => {
-    expect(S.archivos).toBe(7);
+    expect(S.archivos).toBe(8);
     expect(recurso("literalEnCan")).toEqual(["location"]);
   });
 
@@ -671,6 +752,7 @@ describe("una escritura queda cubierta por su permiso o por el de TODOS sus llam
   it("señala justo las que nadie cubre", () => {
     expect(sueltas.filter((s) => !hostil(s.operacion)).map((s) => nombre(s.operacion)).sort()).toEqual([
       "ayudanteConUnHueco", // uno de sus dos llamadores sólo exige ver
+      "borraDeLaLista", // exportada por lista desde un "use server": el navegador la invoca
       "cicloIda", // se llama con otra en círculo y no entra ningún permiso
       "conExtraEnRama", // el `manage` sólo se pide en una rama: la escritura va fuera
       "conLetIlegible", // lo que no se lee no cubre

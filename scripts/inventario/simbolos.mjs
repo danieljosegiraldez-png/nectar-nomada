@@ -134,10 +134,16 @@ function entradasDe(sf, rel) {
                       primera.expression.text === "use server";
   if (!delServidor && !/(^|\/)route\.tsx?$/.test(rel)) return [];
   const exportada = (n) => (ts.getCombinedModifierFlags(n) & ts.ModifierFlags.Export) !== 0;
-  return sf.statements
+  const enLinea = sf.statements
     .filter((st) => ts.isExportAssignment(st) ||
                     (ts.isVariableStatement(st) ? st.declarationList.declarations.some(exportada) : exportada(st)))
     .map((st) => clave(rel, unidadDe(st)));
+  // Y lo que se exporta por lista, `export { a, b as c }`.
+  const porLista = sf.statements.flatMap((st) =>
+    ts.isExportDeclaration(st) && !st.moduleSpecifier && st.exportClause && ts.isNamedExports(st.exportClause)
+      ? st.exportClause.elements.map((e) => clave(rel, (e.propertyName ?? e.name).text))
+      : []);
+  return [...enLinea, ...porLista];
 }
 
 /**
