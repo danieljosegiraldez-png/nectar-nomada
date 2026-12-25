@@ -1,11 +1,12 @@
 # 005 · Probar la frontera de RBAC
 
 **Estado: la propiedad que faltaba YA TIENE MECANISMO, y el primer dominio está
-declarado** — #639, 2026-10-04, decisión de Daniel. Sigue abierta en dos cosas
-concretas, las dos nombradas al final: **los otros dominios** (desde el 2026-10-11 están
-declarados los cinco medidos: lote, ubicaciones, equipos, especímenes y muestras) y **tus veredictos**,
-**decididos el 2026-10-12**. El defecto de muestras está construido (PR apilado sobre el #714). Lo que queda:
-la compuerta por acción, aprobada para después del #714.
+declarado** — #639, 2026-10-04, decisión de Daniel. Desde el 2026-10-11 están
+declarados los cinco dominios medidos (lote, ubicaciones, equipos, especímenes y muestras), tus veredictos
+quedaron **decididos el 2026-10-12**, el defecto de muestras está construido (PR apilado sobre el #714) y
+**la compuerta por acción está construida desde el 2026-12-25**: ninguna operación escribe en un modelo
+gobernado pidiendo sólo ver. Sigue abierto que la acción de escritura sea *la* debida, y que se pida sobre
+el objeto que de verdad se escribe.
 
 Lo que había antes demostraba tres propiedades. La cuarta —que el guardia sea *el
 debido*— está en la sección «El guardia debido, 2026-10-04».
@@ -424,9 +425,41 @@ entero: 207 archivos, 2576 pruebas, salida 0.
   contra operación-de-escritura. Y la partición lectura = {`view`, `export`} del
   vocabulario de 35 acciones del catálogo es **mía, no tuya**.
 
-  **No está construido como compuerta. Daniel decidió el 2026-10-12 construirla, DESPUÉS del #714**,
-  en su propio PR: hoy pasaría en verde con 0, igual que la de los 396 nombres, y su flip la salva de
-  ser un adorno.
-  Si se construye, los tres cambios son en `scripts/inventario/simbolos.mjs`:
-  recoger el argumento 1 además del 2, resolver omisiones de parámetro, y
-  devolver un mapa `acciones` propagado como el de `recursos`.
+  **CONSTRUIDA como compuerta el 2026-12-25** (decisión de Daniel del 2026-10-12):
+  `escriturasSinPermisoDeEscritura`, en `scripts/inventario/flujo.mjs`, y su prueba «toda escritura
+  del dominio la cubre un permiso de escritura», en `tests/arquitectura/el-guardia-es-un-simbolo.test.ts`.
+  Corre en los cinco dominios y no tiene lista de excepciones.
+
+  **No salió de los tres cambios que esto anunciaba.** La primera versión propagaba la acción como el
+  recurso y miraba los antepasados de cada `can`, y dos revisiones le encontraron caminos que no veía.
+  La que quedó recorre el código como corre, sentencia a sentencia, y apunta en cada escritura qué
+  está ya garantizado: la cubre su propia unidad o **todos** sus llamadores. La regla y lo que no ve,
+  medido, están en la cabecera de `flujo.mjs`.
+
+  Medido sobre el árbol el 2026-12-25, rebajando cada acción a `view` de una en una:
+
+  | | |
+  |---|---|
+  | operaciones que escriben un modelo gobernado | **76** |
+  | acciones de escritura, escritas como literal, debajo de ellas | **48** |
+  | rebajarlas pone algo en rojo | **46** |
+  | no pone nada en rojo | **2** |
+
+  Y con ediciones de código real sobre copias, que compilan: **7 inseguras** (escribir antes del
+  guardia, quitarle el `await`, quitar el de una rama, ver en vez de gestionar, un ayudante privado
+  que escribe antes, un escritor pasado a `.map()` desde una operación que sólo pide ver) salen en
+  rojo, y **3 seguras**
+  (salida idempotente antes del guardia, `if/else`, mover la escritura a un ayudante) en verde.
+
+  Las dos que sobreviven se leyeron:
+  - `override_balance` (`lots.ts`, `requireBalanceOverride`) es un permiso **además** del `manage` que
+    ya cubre la escritura, así que rebajarlo no destapa nada.
+  - `roasting.ts` pide `sample:manage` al tostar desde una muestra, pero no escribe ningún modelo del
+    dominio `sample`: la compuerta no lo juzga. Lo guarda `tests/traceability/permisoDeMuestras.test.ts`.
+
+  `tests/arquitectura/resolvedor-de-permisos.test.ts` la prueba con casos escritos a mano en un proyecto
+  de juguete —`mal_…` tiene que salir en rojo y `bien_…` en verde—, porque el árbol no contiene las
+  formas que rompen un analizador. Cada regla se quitó de una en una y cayó su caso por su nombre.
+
+  Se revisó tres veces (Sonnet sobre la versión de antepasados; Codex y Sonnet sobre la de caminos).
+  Lo arreglado después de la última no tuvo revisor nuevo: lo cubren sus casos y sus flips.
