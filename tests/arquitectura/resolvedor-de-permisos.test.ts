@@ -650,7 +650,104 @@ export async function bien_salidaConNever(u: string) {
 export async function bien_catchConNever(u: string) {
   await exige(u, "manage").catch(() => fuera("/"));
   await prisma.lot.update({});
-}`);
+}
+
+// ——— lo que destapó la revisión del 2026-12-26: cada caso cae al quitar su regla
+async function compruebaTrasCambiar(u: string, p: { action: string }) {
+  p.action = "view";
+  if (!(await can(u, p.action, "lot", {}, "internal"))) throw new Error("no");
+}
+export async function mal_propiedadCambiadaPorQuienLaRecibe(u: string) { await compruebaTrasCambiar(u, { action: "manage" }); await prisma.lot.update({}); }
+async function siPrendido(p: { on: boolean }) { if (p.on) await exige("u", "manage"); }
+export async function mal_objetoApagadoAntesDePasarlo() { const p = { on: true }; p.on = false; await siPrendido(p); await prisma.lot.update({}); }
+async function siQuedan(p: { n: number }) { if (p.n) await exige("u", "manage"); }
+export async function mal_contadorBajadoAntesDePasarlo() { const p = { n: 1 }; p.n--; await siQuedan(p); await prisma.lot.update({}); }
+async function pidePorPatron(a: "manage" | "view") { [a] = ["view"]; await exige("u", a); }
+export async function mal_parametroReasignadoPorPatron() { await pidePorPatron("manage"); await prisma.lot.update({}); }
+async function pideTrasElForOf(a: "manage" | "view") { for (a of ["view"] as const) {} await exige("u", a); }
+export async function mal_parametroReasignadoPorForOf() { await pideTrasElForOf("manage"); await prisma.lot.update({}); }
+export async function mal_variableDelForOfReasignada(u: string) {
+  for (let a of ["manage"] as ("manage" | "view")[]) { a = "view"; await exige(u, a); await prisma.lot.update({}); }
+}
+async function guardaSalvo(u: string, salta = true) { if (!salta) await exige(u, "manage"); await prisma.lot.update({}); }
+async function reenviaElSalto(u: string, salta?: boolean) { await guardaSalvo(u, salta); }
+export async function mal_valorPorOmisionReenviado(u: string) { await reenviaElSalto(u); }
+export async function mal_aliasDeUnaEscritoraDeDentro(u: string) {
+  async function borra() { await prisma.lot.delete({}); }
+  const otra = borra; await otra(); await exige(u, "manage"); await borra();
+}
+export async function mal_localGuardadaEnUnaLista(u: string) {
+  async function vacia() { await prisma.lot.delete({}); }
+  const lista = [vacia]; await lista[0]!(); await exige(u, "manage"); await vacia();
+}
+export async function mal_recursionDeDentroCambiaLaAccion() {
+  async function guarda(a: "manage" | "view"): Promise<void> {
+    if (a === "manage") return guarda("view");
+    await exige("u", a);
+    await prisma.lot.update({});
+  }
+  await guarda("manage");
+}
+export async function mal_letCambiaElGuardia(u: string) {
+  let comprueba = async () => { await exige(u, "manage"); };
+  comprueba = async () => {};
+  await comprueba(); await prisma.lot.update({});
+}
+function sustituyeLaFuncion(f: () => Promise<void>) { return async () => {}; }
+const noHaceNada = sustituyeLaFuncion(async () => { await exige("u", "manage"); });
+export async function mal_envoltorioQueSeComeLaFuncion() { await noHaceNada(); await prisma.lot.update({}); }
+const compruebaYa = async () => { await exige("u", "manage"); }, noComprueba = async () => {};
+export async function mal_dosDeclaracionesEnUnaSentencia() { await noComprueba(); await prisma.lot.update({}); }
+function deja<T>(f: T): T { return f; }
+const mal_envueltaPorReferencia = deja(async function mal_envueltaPorReferencia() { await prisma.lot.delete({}); });
+export async function bien_llamaALaEnvuelta(u: string) { await exige(u, "manage"); await mal_envueltaPorReferencia(); }
+export async function usaLaEnvueltaComoValor(u: string) {
+  await exige(u, "view");
+  const acciones = { borra: mal_envueltaPorReferencia };
+  await acciones.borra();
+}
+async function arrancaParaElThen() { await prisma.lot.update({}); return () => {}; }
+export async function mal_argumentoDelThen(u: string) { await exige(u, "manage").then(await arrancaParaElThen()); }
+async function arrancaParaElCatch() { await prisma.lot.update({}); return () => {}; }
+export async function mal_argumentoDelCatch(u: string) { await exige(u, "manage").catch(await arrancaParaElCatch()); }
+async function exigeSinDatos() { await exige("u", "manage"); }
+export async function mal_segundoArgumentoDeMap() { await Promise.all([1].map((x) => x, exigeSinDatos)); await prisma.lot.update({}); }
+export async function mal_promesaConY() { await ((gestiona("u") as Promise<boolean> | undefined) && prisma.lot.update({})); }
+async function* compruebaAlRecorrer() { await exige("u", "manage"); }
+export async function mal_generadorSinRecorrer() { compruebaAlRecorrer(); await prisma.lot.update({}); }
+async function escribeDesdeElPatron() { await prisma.lot.update({}); }
+export async function mal_llamadaEnValorPorOmisionDelPatron(u: string) {
+  const { x = await escribeDesdeElPatron() } = {} as { x?: void };
+  await exige(u, "manage"); await escribeDesdeElPatron(); void x;
+}
+async function escribeDesdeElFor() { await prisma.lot.update({}); }
+export async function mal_llamadaEnElPatronDeUnFor(u: string) {
+  for (const { x = await escribeDesdeElFor() } of [{}] as { x?: void }[]) void x;
+  await exige(u, "manage"); await escribeDesdeElFor();
+}
+export async function mal_guardiaEnElPatronDeUnaAsignacion(u: string) {
+  let x: unknown; [x = await exige(u, "manage")] = [1] as unknown[]; await prisma.lot.update({}); void x;
+}
+export async function mal_metodoPorCorchete(u: string) { await exige(u, "view"); await prisma.lot["update"]({}); }
+export async function mal_whileQueQuizaNoEntra() { while (await gestiona("u")) { break; } await prisma.lot.update({}); }
+export async function bien_whileSinFin(u: string) { while (true) { await exige(u, "manage"); break; } await prisma.lot.update({}); }
+export async function bien_aliasDeUnGuardia(u: string) { const comprueba = exige; await comprueba(u, "manage"); await prisma.lot.update({}); }
+export async function bien_accionDesestructurada(u: string) {
+  const politica = { accion: "manage" }; const { accion } = politica;
+  if (!(await can(u, accion, "lot", {}, "internal"))) throw new Error("no");
+  await prisma.lot.update({});
+}
+export async function bien_booleanoDeLaRespuesta(u: string) { if (!Boolean(await gestiona(u))) return; await prisma.lot.update({}); }
+export async function bien_funcionInmediata(u: string) { if (await (async () => gestiona(u))()) { await prisma.lot.update({}); } }
+class Lotes { async guarda(u: string) { await exige(u, "manage"); await prisma.lot.update({}); } otro() {} }
+export async function bien_metodoDeClaseConSuGuardia(u: string) { await new Lotes().guarda(u); }
+export async function bien_arrayFromConGuardia(u: string) {
+  await Promise.all(Array.from([1], async () => { await exige(u, "manage"); }));
+  await prisma.lot.update({});
+}
+import { cache } from "react";
+const exigeUnaVez = cache(async (u: string) => { await exige(u, "manage"); });
+export async function bien_cacheDeReact(u: string) { await exigeUnaVez(u); await prisma.lot.update({}); }`);
 escribir("lib/delServidor.ts", `"use server";
 import { porLiteral } from "./acciones";
 declare const prisma: any;

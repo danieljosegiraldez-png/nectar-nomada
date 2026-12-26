@@ -178,6 +178,7 @@ describe("RED PARA MAÑANA · envolturas y unidades que la revisión de Codex re
     ["con un as", "export function f() { return (prisma.lot.findMany as Any)(); }"],
     ["con el ! de no-nulo", "export function f() { return prisma.lot.findMany!(); }"],
     ["con el receptor entre paréntesis", "export function f() { return (prisma.lot).findMany(); }"],
+    ["con el método por índice y la cadena escrita", 'export function f() { return prisma.lot["findMany"](); }'],
   ])("una llamada %s", (_etiqueta, fuente) => {
     expect(sola(fuente).modelos).toContain("lot");
   });
@@ -226,7 +227,7 @@ describe("EL LÍMITE de «sólo sintaxis», fijado a propósito", () => {
    */
   it.each([
     [".call sobre el método", "export function f() { return prisma.lot.findMany.call(prisma.lot); }"],
-    ["el método por índice", 'export function f() { return prisma.lot["findMany"](); }'],
+    ["el método calculado", "export function f(m: string) { return prisma.lot[m](); }"],
     ["un alias guardado en una variable", "export function f() { const g = prisma.lot.findMany; return g(); }"],
   ])("no ve %s", (_etiqueta, fuente) => {
     expect(ver(fuente)).toHaveLength(0);

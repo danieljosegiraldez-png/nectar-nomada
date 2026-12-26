@@ -94,9 +94,10 @@ const CRUDO = /^\$(?:query|execute)Raw(?:Unsafe)?$/;
  * para acabar, con otra cara.
  *
  * **Lo que esto NO alcanza, y es el límite de «sólo sintaxis»:**
- * `prisma.lot.findMany.call(...)`, `prisma.lot["findMany"]()` y un alias
- * (`const f = prisma.lot.findMany; f()`). Eso pide seguir el valor, o sea el
- * escalón 2 de `PENDING_IMPLEMENTATIONS/007`. También medido a 0 hoy.
+ * `prisma.lot.findMany.call(...)`, un método calculado (`prisma.lot[m]()`) y un
+ * alias (`const f = prisma.lot.findMany; f()`). Eso pide seguir el valor, o sea
+ * el comprobador de tipos. `prisma.lot["findMany"]()` sí se ve desde el
+ * 2026-12-25: con la cadena escrita es forma, no valor.
  */
 function pelar(n) {
   let x = n;
@@ -245,8 +246,11 @@ function accesos(nodo, modelos, escritos = new Set(), alEscribir = () => {}) {
   };
   const mirar = (crudoCallee, llamada) => {
     const callee = pelar(crudoCallee);
-    if (!callee || !ts.isPropertyAccessExpression(callee)) return;
-    const metodo = callee.name.text;
+    if (!callee) return;
+    // `modelo.update(…)` y `modelo["update"](…)` son la misma llamada.
+    const metodo = ts.isPropertyAccessExpression(callee) ? callee.name.text
+      : ts.isElementAccessExpression(callee) && ts.isStringLiteralLike(callee.argumentExpression) ? callee.argumentExpression.text : null;
+    if (metodo === null) return;
     if (CRUDO.test(metodo)) { crudo = true; return; }
     if (!METODOS.has(metodo)) return;
     const modelo = modeloDe(pelar(callee.expression));

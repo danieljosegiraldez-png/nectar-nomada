@@ -159,12 +159,14 @@ export function autorizacionPorSimbolo({ raiz = process.cwd(), servicio = SERVIC
   const parsed = ts.parseJsonConfigFileContent(
     ts.readConfigFile(cfgPath, ts.sys.readFile).config, ts.sys, raiz
   );
-  const program = ts.createProgram(parsed.fileNames, parsed.options);
+  const esPropio = (f) => !f.includes("node_modules") && (f.includes("/app/") || f.includes("/lib/"));
+  // Sólo se carga lo que se analiza y las declaraciones globales. Lo demás que lista `tsconfig.json`
+  // —pruebas y guiones— no se mira, y con ello el análisis no cabía en el montón por defecto de Node
+  // en una máquina de 8 GB (medido el 2026-12-26).
+  const program = ts.createProgram(parsed.fileNames.filter((f) => esPropio(f) || f.endsWith(".d.ts")), parsed.options);
   const checker = program.getTypeChecker();
 
-  const propios = parsed.fileNames.filter(
-    (f) => !f.includes("node_modules") && (f.includes("/app/") || f.includes("/lib/"))
-  );
+  const propios = parsed.fileNames.filter(esPropio);
   if (propios.length === 0) {
     throw new Error("El Program no incluye ni un archivo de app/ o lib/: no se puede analizar nada.");
   }

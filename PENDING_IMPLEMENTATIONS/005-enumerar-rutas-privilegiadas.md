@@ -4,9 +4,10 @@
 declarado** — #639, 2026-10-04, decisión de Daniel. Desde el 2026-10-11 están
 declarados los cinco dominios medidos (lote, ubicaciones, equipos, especímenes y muestras), tus veredictos
 quedaron **decididos el 2026-10-12**, el defecto de muestras está construido (PR apilado sobre el #714) y
-**la compuerta por acción está construida desde el 2026-12-25**: ninguna operación escribe en un modelo
-gobernado pidiendo sólo ver. Sigue abierto que la acción de escritura sea *la* debida, y que se pida sobre
-el objeto que de verdad se escribe.
+**la compuerta por acción está construida desde el 2026-12-25**: falla si una operación escribe en un
+modelo gobernado pidiendo sólo ver, hasta donde el analizador alcanza (sus límites, en la cabecera de
+`scripts/inventario/flujo.mjs`). Sigue abierto que la acción de escritura sea *la* debida, y que se pida
+sobre el objeto que de verdad se escribe.
 
 Lo que había antes demostraba tres propiedades. La cuarta —que el guardia sea *el
 debido*— está en la sección «El guardia debido, 2026-10-04».
@@ -436,7 +437,12 @@ entero: 207 archivos, 2576 pruebas, salida 0.
   está ya garantizado: la cubre su propia unidad o **todos** sus llamadores. La regla y lo que no ve,
   medido, están en la cabecera de `flujo.mjs`.
 
-  Medido sobre el árbol el 2026-12-25, rebajando cada acción a `view` de una en una:
+  El análisis carga sólo `app/`, `lib/` y las declaraciones globales: con todo lo que lista
+  `tsconfig.json` no cabía en el montón por defecto de Node en una máquina de 8 GB (medido el
+  2026-12-26; la salida del análisis completo sale igual, byte a byte, de las dos formas).
+
+  Medido sobre el árbol el 2026-12-25, y repetido el 2026-12-26 con el mismo resultado, rebajando cada
+  acción a `view` de una en una:
 
   | | |
   |---|---|
@@ -461,5 +467,7 @@ entero: 207 archivos, 2576 pruebas, salida 0.
   de juguete —`mal_…` tiene que salir en rojo y `bien_…` en verde—, porque el árbol no contiene las
   formas que rompen un analizador. Cada regla se quitó de una en una y cayó su caso por su nombre.
 
-  Se revisó tres veces (Sonnet sobre la versión de antepasados; Codex y Sonnet sobre la de caminos).
-  Lo arreglado después de la última no tuvo revisor nuevo: lo cubren sus casos y sus flips.
+  Se revisó cuatro veces (Sonnet sobre la versión de antepasados; Codex y Sonnet sobre la de caminos;
+  y Codex otra vez sobre lo que quedó, el 2026-12-25). La última encontró 14 formas que salían en verde
+  sin deberlo, 5 en rojo sin motivo y una escritura que el inventario no veía (`modelo["update"](…)`).
+  Cada una tiene su caso en la prueba. **Lo arreglado después de esa revisión no tuvo revisor nuevo.**
