@@ -975,7 +975,7 @@ export function recorreFlujo({ checker, fuentes, servicio, unidadDe }) {
           if (ts.isForStatement(x) && x.incrementor && vuelta !== null) vuelta = expr(x.incrementor, vuelta).d;
           if (condicion && vuelta !== null) vuelta = expr(condicion, vuelta).f;
           // Un `while` puede no entrar ni una vez. Un `for` se da por recorrido al menos una (ver los límites).
-          const sinEntrar = ts.isWhileStatement(x) && condicion.kind !== ts.SyntaxKind.TrueKeyword ? alEntrar.f : null;
+          const sinEntrar = ts.isWhileStatement(x) ? alEntrar.f : null; // de `while (true)` no se sale por aquí
           return dentro.roturas.reduce(o, o(vuelta, sinEntrar)) ?? cabeza;
         }
         if (ts.isBreakStatement(x)) {

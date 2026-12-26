@@ -747,7 +747,33 @@ export async function bien_arrayFromConGuardia(u: string) {
 }
 import { cache } from "react";
 const exigeUnaVez = cache(async (u: string) => { await exige(u, "manage"); });
-export async function bien_cacheDeReact(u: string) { await exigeUnaVez(u); await prisma.lot.update({}); }`);
+export async function bien_cacheDeReact(u: string) { await exigeUnaVez(u); await prisma.lot.update({}); }
+async function pidePorAbreviado(accion: "manage" | "view") { ({ accion } = { accion: "view" }); await exige("u", accion); }
+export async function mal_parametroReasignadoPorPatronAbreviado() { await pidePorAbreviado("manage"); await prisma.lot.update({}); }
+async function siSigue(p: { on?: boolean }) { if (p.on) await exige("u", "manage"); }
+export async function mal_propiedadBorradaAntesDePasarlo() { const p: { on?: boolean } = { on: true }; delete p.on; await siSigue(p); await prisma.lot.update({}); }
+async function exigeAlgunaTrasAmpliar(u: string, acciones: ("manage" | "view")[]) {
+  acciones.push("view");
+  for (const a of acciones) if (await can(u, a, "lot", {}, "internal")) return;
+  throw new Error("no");
+}
+export async function mal_listaAmpliadaPorQuienLaRecibe(u: string) { await exigeAlgunaTrasAmpliar(u, ["manage"]); await prisma.lot.update({}); }
+async function exigeYDaManejador(u: string) { await exige(u, "manage"); return () => {}; }
+export async function bien_guardiaEvaluadaAntesDelThen(u: string) {
+  await ve(u).then(async () => { await prisma.lot.update({}); }, await exigeYDaManejador(u));
+}
+async function escribeDesdeElCatch() { await prisma.lot.update({}); }
+export async function mal_llamadaEnElPatronDeUnCatch(u: string) {
+  try { await ve(u); } catch ({ x = await escribeDesdeElCatch() }: any) { void x; }
+  await exige(u, "manage"); await escribeDesdeElCatch();
+}
+async function escribeDesdeElParametro() { await prisma.lot.update({}); }
+async function recibeConOmision({ x = escribeDesdeElParametro() }: { x?: Promise<void> }) { await x; }
+export async function mal_llamadaEnElPatronDeUnParametro(u: string) { await recibeConOmision({}); await exige(u, "manage"); await escribeDesdeElParametro(); }
+export async function bien_aliasDeUnaEscritoraDeDentro(u: string) {
+  async function borra() { await prisma.lot.delete({}); }
+  const otra = borra; await exige(u, "manage"); await otra();
+}`);
 escribir("lib/delServidor.ts", `"use server";
 import { porLiteral } from "./acciones";
 declare const prisma: any;
