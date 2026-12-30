@@ -256,23 +256,29 @@ describe("quién ve qué cuando hay nidos trampa", () => {
     expect(await contarNidosTrampa(soloTrampas)).toBe(1);
   });
 
-  it("en uno mixto, una trampa sin proyecto puesta primero no le quita la consulta a vecinos", async () => {
-    const { id: mixto } = await prisma.location.create({
-      data: { locationType: "meliponary", name: `TEST Mixto (${RUN})`, organizationId: m.organizationId, status: "approved", classification: "internal" },
-    });
-    await alta("nido_trampa", 1, { locationId: mixto, projectId: null });
-    expect(await vecinosOfrecidos(m.operario, mixto)).toEqual([]);
-    await alta(null, 1, { locationId: mixto });
-    expect((await vecinosOfrecidos(m.operario, mixto)).map((o) => o.id)).toContain(m.organizationId);
-    await expect(
-      registrarConsultaAVecinos(m.operario, {
-        locationId: mixto,
-        neighbourOrganizationId: m.organizationId,
-        occurredAt: dia("2026-03-01"),
-        outcome: "sin_aplicacion_prevista",
-        informantName: "TEST informante",
-        provenanceClass: "direct_observation",
-      }),
-    ).resolves.toBeTruthy();
-  });
+  // Las dos órdenes de alta: mirar UNA caja cualquiera acierta o falla según la que devuelva la base, y sin
+  // `orderBy` eso no lo decide nadie. Con las dos, «una caja cualquiera» falla en al menos una.
+  it.each(["la trampa primero", "la colmena primero"])(
+    "en uno mixto, una trampa sin proyecto no le quita la consulta a vecinos: %s",
+    async (orden) => {
+      const { id: mixto } = await prisma.location.create({
+        data: { locationType: "meliponary", name: `TEST Mixto, ${orden} (${RUN})`, organizationId: m.organizationId, status: "approved", classification: "internal" },
+      });
+      const trampa = () => alta("nido_trampa", 1, { locationId: mixto, projectId: null });
+      const colmena = () => alta(null, 1, { locationId: mixto });
+      expect(await vecinosOfrecidos(m.operario, mixto)).toEqual([]);
+      for (const crear of orden === "la trampa primero" ? [trampa, colmena] : [colmena, trampa]) await crear();
+      expect((await vecinosOfrecidos(m.operario, mixto)).map((o) => o.id)).toContain(m.organizationId);
+      await expect(
+        registrarConsultaAVecinos(m.operario, {
+          locationId: mixto,
+          neighbourOrganizationId: m.organizationId,
+          occurredAt: dia("2026-03-01"),
+          outcome: "sin_aplicacion_prevista",
+          informantName: "TEST informante",
+          provenanceClass: "direct_observation",
+        }),
+      ).resolves.toBeTruthy();
+    },
+  );
 });
