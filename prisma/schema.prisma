@@ -8058,6 +8058,18 @@ enum HoneyType {
   @@schema("apiary")
 }
 
+/// Qué clase de caja es (ADR-200 §4, ADR-202). `null` es «sistema sin registrar» y cuenta como una
+/// colmena normal, que es lo que son todas las filas anteriores a esta columna. «Vertical de módulos»
+/// y «otro» están decididos y no entran hasta que haya colonias que los usen.
+enum HiveSystem {
+  langstroth
+  /// El recipiente que se cuelga para que un enjambre lo ocupe. **No es la trampa de broca**
+  /// (`TrapRule`, `trap_check`). No cuenta como colmena: ver `lib/apiary/nidosTrampa.ts`.
+  nido_trampa
+
+  @@schema("apiary")
+}
+
 // Same project/location dual-carry every other RBAC-checked canonical
 // entity uses (Lot, Sample, Story, Product, Experience) — T1's own note
 // on Lot.locationId applies identically here: a Farm Operator Assignment
@@ -8078,6 +8090,8 @@ model Hive {
   project     Project?     @relation(fields: [projectId], references: [id])
   installedAt DateTime?    @map("installed_at")
   status      HiveStatus   @default(active)
+  /// Sin valor por omisión a propósito: nadie declaró el sistema de las cajas que ya existen (ADR-080).
+  system      HiveSystem?
 
   // --- Anexo B §2.4, configuración de la caja.
   //
