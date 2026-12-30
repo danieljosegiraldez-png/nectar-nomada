@@ -1,6 +1,7 @@
 # Nidos trampa: se registran, se revisan y no cambian ninguna cuenta
 
-**Estado: diseño por aprobar. Sin construir.** Medido contra `origin/main` en `722dd6e0` (2026-12-26).
+**Estado: aprobado por Daniel el 2026-12-29 (opción «A»: escribir el plan, construir los dos PR y abrirlos;
+fusionar se le pregunta aparte).** Medido contra `origin/main` en `722dd6e0` (2026-12-26).
 La decisión se registrará como **ADR-202** en `docs/architecture/DECISIONS.md`: es el primero libre en
 `main` y ningún PR abierto lo reclama hoy. Se vuelve a comprobar al fusionar.
 
@@ -8,7 +9,7 @@ Un **nido trampa** es el recipiente que se cuelga para que un enjambre lo ocupe.
 broca**, que ya existe en el código como `trap_check`, `TrapRule` y `lib/sync/trapPhotoQueue.ts`. En
 código, tablas y textos se usa siempre `nest_trap` / «nido trampa», nunca «trampa» a secas.
 
-## Lo que conviene saber antes de aprobar
+## Lo que Daniel supo antes de aprobar
 
 1. **Una colonia capturada no contará hasta que se construya el paso a su caja definitiva.** Ese trabajo es
    otro PR, sin fecha; el documento de dominio pone el trasiego a los 3-6 meses o al año.
