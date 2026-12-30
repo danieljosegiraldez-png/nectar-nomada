@@ -28,7 +28,9 @@ import { prisma } from "../db";
 import { recordAuditEvent } from "../audit";
 import { crearColocacionInicial, requireApiaryAccess } from "./hives";
 import { identificadoresDelLote, AltaEnLoteInvalida } from "./identificadoresDeLote";
-import type { ColonyOriginType, DataQuality, ProvenanceClass } from "../../generated/prisma/client";
+import { exigeDiaNoFuturo, NidoTrampaInvalido } from "./reglasDeNidosTrampa";
+import { admiteNidosTrampa } from "./sitioDeAbejas";
+import type { ColonyOriginType, DataQuality, HiveSystem, ProvenanceClass } from "../../generated/prisma/client";
 
 /**
  * El vocabulario vive en `./identificadoresDeLote`, sin `prisma` detras, porque el formulario es
@@ -48,6 +50,8 @@ export interface AltaEnLoteInput {
   cuantas: number;
   projectId?: string | null;
   installedAt?: Date | null;
+  /** Sin decirlo queda «sin registrar» y cuenta como colmena. `nido_trampa` trae sus reglas (ADR-202). */
+  system?: HiveSystem | null;
   /**
    * Cuando viene, las N colmenas nacen con colonia y **todas comparten este origen**. Es una
    * afirmación del dueño, no una inferencia: el formulario se lo pregunta aparte.
@@ -62,13 +66,26 @@ export interface AltaEnLoteInput {
   } | null;
 }
 
-export async function altaDeColmenasEnLote(userAccountId: string, input: AltaEnLoteInput) {
+/** Lo que un nido trampa añade a un alta (ADR-202): va en un meliponario, nace sin colonia y no se pone mañana. */
+async function exigeAltaDeNidosTrampa(input: AltaEnLoteInput, ahora: Date): Promise<void> {
+  // En una trampa la colonia nace de una REVISIÓN que la vio dentro, no de un formulario.
+  if (input.colonia) throw new NidoTrampaInvalido("alta_con_colonia");
+  const sitio = await prisma.location.findUnique({
+    where: { id: input.locationId },
+    select: { locationType: true, timezone: true },
+  });
+  if (!admiteNidosTrampa(sitio?.locationType)) throw new NidoTrampaInvalido("solo_en_meliponario");
+  if (input.installedAt) exigeDiaNoFuturo(input.installedAt, sitio?.timezone, ahora);
+}
+
+export async function altaDeColmenasEnLote(userAccountId: string, input: AltaEnLoteInput, ahora = new Date()) {
   // Valida la forma ANTES del permiso: un `cuantas` de 500 no debería consultar RBAC siquiera.
   const identificadores = identificadoresDelLote(input.prefijo, input.desde, input.cuantas);
 
   await requireApiaryAccess(userAccountId, "manage", [
     { projectId: input.projectId ?? null, locationId: input.locationId },
   ]);
+  if (input.system === "nido_trampa") await exigeAltaDeNidosTrampa(input, ahora);
 
   return prisma.$transaction(async (tx) => {
     // **Dentro de la transacción, no antes.** Comprobar fuera deja una ventana en la que otra
@@ -90,6 +107,7 @@ export async function altaDeColmenasEnLote(userAccountId: string, input: AltaEnL
           locationId: input.locationId,
           projectId: input.projectId ?? null,
           installedAt: input.installedAt ?? null,
+          system: input.system ?? null,
           status: "active",
           createdBy: userAccountId,
         },

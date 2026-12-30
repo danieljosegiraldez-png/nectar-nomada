@@ -20,6 +20,7 @@ import { recordAuditEvent } from "../audit";
 import { DEFAULT_NEW_RECORD_CLASSIFICATION } from "../traceability/lots";
 import type { ScopeTarget } from "../rbac/types";
 import { UUID } from "../validation/uuid";
+import { esNidoTrampa } from "./nidosTrampa";
 import type { ClassificationLevel, ColonyOriginType, ColonyStatus, DataQuality, Prisma, ProvenanceClass } from "../../generated/prisma/client";
 import { CATALOGO_DE_CAUSA_DE_PERDIDA, esClaseDeCausa, type ClaseDeCausa } from "./causaDePerdida";
 
@@ -221,6 +222,15 @@ export interface CreateColonyInput {
 /** Una colonia que no se puede crear así. Spec 2026-09-18 §3. */
 export class ColoniaInvalida extends Error {}
 
+/**
+ * ¿Es un nido trampa? **Con la fila bloqueada para lectura**: quien va a crear una colonia en la caja no
+ * puede cruzarse con `corregirSistemaDeCaja`, que la bloquea para escribir y comprueba que no haya ninguna.
+ */
+export async function esNidoTrampaEn(tx: Prisma.TransactionClient, hiveId: string): Promise<boolean> {
+  await tx.$queryRaw`SELECT id FROM apiary.hive WHERE id = ${hiveId}::uuid FOR SHARE`;
+  return esNidoTrampa(await tx.hive.findUniqueOrThrow({ where: { id: hiveId }, select: { system: true } }));
+}
+
 export async function createColony(userAccountId: string, input: CreateColonyInput) {
   const hive = await prisma.hive.findUnique({ where: { id: input.hiveId } });
   if (!hive) throw new ApiaryAccessError("hive_not_found");
@@ -231,6 +241,8 @@ export async function createColony(userAccountId: string, input: CreateColonyInp
   if (input.originType === "split") throw new ColoniaInvalida("division_sin_madre");
 
   const colony = await prisma.$transaction(async (tx) => {
+    // En un nido trampa la colonia nace de la revisión que la vio dentro (ADR-202), no de este formulario.
+    if (await esNidoTrampaEn(tx, input.hiveId)) throw new ColoniaInvalida("nido_trampa");
     const colony = await tx.colony.create({
       data: {
         hiveId: input.hiveId,
@@ -384,6 +396,9 @@ export async function registrarFinDeColonia(userAccountId: string, input: Regist
     const receptora = await prisma.colony.findUnique({ where: { id: receptoraId }, include: { hive: true } });
     if (!receptora) throw new ColonyEndError("receptora_no_encontrada");
     await requireApiaryAccess(userAccountId, "manage", [{ projectId: receptora.hive.projectId, locationId: receptora.hive.locationId }]);
+    // Lo capturado pasa de la trampa a su caja, no al revés: unir hacia ella sacaría de las cuentas una
+    // colonia que contaba (ADR-202).
+    if (esNidoTrampa(receptora.hive)) throw new ColonyEndError("receptora_en_nido_trampa");
     // Unir es juntar las abejas de dos cajas en un mismo sitio; entre apiarios sería un traslado.
     if (receptora.hive.locationId !== colony.hive.locationId) throw new ColonyEndError("union_entre_apiarios");
     if (receptora.status !== "active") throw new ColonyEndError("receptora_no_activa");

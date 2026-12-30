@@ -23,6 +23,7 @@
 import { prisma } from "../db";
 import { recordAuditEvent } from "../audit";
 import { ApiaryAccessError, requireApiaryAccess, requireHiveNodeAccess } from "./hives";
+import { esNidoTrampa } from "./nidosTrampa";
 import { instalarNodo } from "./nodos";
 import type { HiveFitting, HiveFittingKind, Prisma, ProvenanceClass } from "../../generated/prisma/client";
 import { TIPOS_DE_ARTEFACTO as TIPOS, type TipoDeArtefacto } from "./tiposDeArtefacto";
@@ -130,6 +131,11 @@ export interface AbrirIntervalo {
  */
 export const abrirIntervaloEn = (userAccountId: string, d: AbrirIntervalo) => async (tx: Tx) => {
   if (Number.isNaN(d.installedAt.getTime())) throw new ArtefactoInvalido("fecha_de_instalacion_invalida");
+  // Excluidor, alzas, nodo: nada de eso va en un nido trampa (ADR-202). Aquí y no en cada pantalla, porque
+  // éste es el único sitio donde se abre un intervalo. Sin bloquear la fila: `refrescarFotoEn` la escribe
+  // después, y dos instalaciones a la vez con `FOR SHARE` se esperarían la una a la otra.
+  const caja = await tx.hive.findUniqueOrThrow({ where: { id: d.hiveId }, select: { system: true } });
+  if (esNidoTrampa(caja)) throw new ArtefactoInvalido("nido_trampa");
   const fitting = await tx.hiveFitting.create({
     data: {
       hiveId: d.hiveId,

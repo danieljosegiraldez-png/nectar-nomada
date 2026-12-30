@@ -61,6 +61,15 @@ export interface RegistrarConsultaInput {
 }
 
 /**
+ * El sitio, y cada proyecto con cajas en él: lo mismo que `getApiaryDetail`. Hasta ADR-202 se miraba UNA
+ * caja cualquiera, y una trampa sin proyecto le quitaba la consulta a quien sí tiene colmenas ahí.
+ */
+const ambitosDelSitio = (sitio: { id: string; hives: readonly { projectId: string | null }[] }) => [
+  { projectId: null, locationId: sitio.id },
+  ...sitio.hives.map((h) => ({ projectId: h.projectId, locationId: sitio.id })),
+];
+
+/**
  * Registra una consulta a una finca vecina.
  *
  * **Autoriza sobre el apiario**, con su proyecto y su ubicación —los dos objetivos, como
@@ -69,14 +78,13 @@ export interface RegistrarConsultaInput {
 export async function registrarConsultaAVecinos(userAccountId: string, input: RegistrarConsultaInput) {
   const sitio = await prisma.location.findUnique({
     where: { id: input.locationId },
-    select: { id: true, locationType: true, hives: { select: { projectId: true }, take: 1 } },
+    select: { id: true, locationType: true, hives: { select: { projectId: true }, distinct: ["projectId"] } },
   });
   if (!sitio) throw new ApiaryAccessError("location_not_found");
   if (!esSitioDeAbejas(sitio.locationType)) throw new ConsultaInvalida("no_es_apiario");
-  await requireApiaryAccess(userAccountId, "manage", [
-    { projectId: sitio.hives[0]?.projectId ?? null, locationId: sitio.id },
-  ]);
-  await exigirPersonaPermitida(userAccountId, input.operatorPersonId, [{ projectId: sitio.hives[0]?.projectId ?? null, locationId: sitio.id }]);
+  const ambitos = ambitosDelSitio(sitio);
+  await requireApiaryAccess(userAccountId, "manage", ambitos);
+  await exigirPersonaPermitida(userAccountId, input.operatorPersonId, ambitos);
 
   const vecino = await prisma.organization.findUnique({
     where: { id: input.neighbourOrganizationId },
@@ -262,13 +270,11 @@ export async function aplicacionesPrevistas(
 export async function vecinosOfrecidos(userAccountId: string, locationId: string) {
   const sitio = await prisma.location.findUnique({
     where: { id: locationId },
-    select: { id: true, locationType: true, hives: { select: { projectId: true }, take: 1 } },
+    select: { id: true, locationType: true, hives: { select: { projectId: true }, distinct: ["projectId"] } },
   });
   if (!sitio || !esSitioDeAbejas(sitio.locationType)) return [];
   try {
-    await requireApiaryAccess(userAccountId, "manage", [
-      { projectId: sitio.hives[0]?.projectId ?? null, locationId: sitio.id },
-    ]);
+    await requireApiaryAccess(userAccountId, "manage", ambitosDelSitio(sitio));
   } catch (error) {
     if (error instanceof ApiaryAccessError) return [];
     throw error;

@@ -114,6 +114,10 @@
       "razon": "Módulo de dominio: es el sitio donde el acceso a datos vive por diseño. `registrarLimpiezaDeCaja` exige `requireApiaryAccess` sobre la caja ANTES de escribir, y comprueba DENTRO de la transacción que ninguna colonia ocupara la caja el día entero —la regla que no puede ser un CHECK porque cruza a `colony`—. Escritura y AuditEvent en la MISMA transacción."
     },
     {
+      "archivo": "lib/apiary/manejoDeNidosTrampa.ts",
+      "razon": "Módulo de dominio (ADR-202): corrige la fecha y el sistema de un nido trampa. Las dos escrituras exigen `requireApiaryAccess(\"manage\")` sobre la caja ANTES de abrir la transacción, bloquean su fila dentro y confirman su AuditEvent en la MISMA transacción."
+    },
+    {
       "archivo": "lib/apiary/mielDelLote.ts",
       "razon": "Módulo de dominio (ADR-161): procesar y envasar un lote de miel. Su única lectura propia es el lote, y `requireLotAccess(\"manage\")` se exige ANTES de decir nada de él —ni siquiera si es miel—. La escritura la hace `recordTransformation`, que vuelve a autorizar contra el lote de entrada y escribe transformación, libro de cantidades y balance en una sola transacción."
     },
@@ -1402,6 +1406,18 @@
       "operacion": "limpiezasDeCaja",
       "razon": "No recibe principal, misma disciplina que `vitalesDeSitios`. Su único llamador es la ficha de la colmena, que la invoca DESPUÉS del `Promise.all` donde `getHive` autoriza —y `getHive` LANZA si no hay permiso de ver—, y le pasa `hive.id`, el de la caja ya autorizada, no el parámetro crudo de la URL.",
       "verificado": "2026-09-17"
+    },
+    {
+      "archivo": "lib/apiary/manejoDeNidosTrampa.ts",
+      "operacion": "contarNidosTrampa",
+      "razon": "No recibe principal, misma disciplina que `vitalesDeSitios`: devuelve sólo cuántos nidos trampa hay en un sitio. Su único llamador es la página de la visita, que lo invoca DESPUÉS de `getFieldSessionTimeline`, que autoriza y lanza sin permiso, con el sitio de esa visita y no con un parámetro de la URL.",
+      "verificado": "2026-12-30"
+    },
+    {
+      "archivo": "lib/apiary/hives.ts",
+      "operacion": "esNidoTrampaEn",
+      "razon": "Ayudante de transacción: bloquea la fila de UNA caja y dice si es un nido trampa. Sus dos llamadores, `createColony` y `dividirColonia`, ya exigieron `requireApiaryAccess(\"manage\")` sobre esa misma caja antes de abrir la transacción.",
+      "verificado": "2026-12-30"
     },
     {
       "archivo": "lib/commerce/tienda.ts",

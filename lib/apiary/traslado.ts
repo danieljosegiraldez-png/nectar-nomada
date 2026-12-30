@@ -67,7 +67,7 @@ export {
   exigeMotivoDeTraslado,
   type MotivoDeTraslado,
 } from "./motivoDeTraslado";
-import { SOLO_COLMENAS } from "./nidosTrampa";
+import { esNidoTrampa, SOLO_COLMENAS } from "./nidosTrampa";
 
 export interface TrasladarColmenasInput {
   hiveIds: string[];
@@ -114,7 +114,7 @@ export async function trasladarColmenas(
 
   const colmenas = await prisma.hive.findMany({
     where: { id: { in: ids } },
-    select: { id: true, identifier: true, locationId: true, projectId: true },
+    select: { id: true, identifier: true, locationId: true, projectId: true, system: true },
   });
   if (colmenas.length !== ids.length) throw new ApiaryAccessError("hive_not_found");
 
@@ -167,6 +167,9 @@ export async function trasladarColmenas(
   await requireApiaryAccess(userAccountId, "manage", [
     { projectId: colmenas[0]!.projectId, locationId: input.destinationLocationId },
   ]);
+
+  // Un traslado de colmenas cuenta colmenas a los dos lados; un nido trampa no es una (ADR-202).
+  if (colmenas.some(esNidoTrampa)) throw new TrasladoInvalido("nido_trampa_no_se_traslada");
 
   // El identificador es único por apiario (`@@unique([locationId, identifier])`). Si el
   // destino ya tiene una `C-01`, el traslado chocaría a mitad de la transacción con un

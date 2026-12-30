@@ -13,10 +13,6 @@
  * Puro, sin `prisma` detrás: lo usan también formularios de cliente.
  */
 import type { HiveSystem, Prisma } from "../../generated/prisma/client";
-import { diaDelSitio } from "./sitioDeLaCaja";
-
-/** Lo que un nido trampa no admite. El mensaje es un código; la frase la pone la acción. */
-export class NidoTrampaInvalido extends Error {}
 
 export function esNidoTrampa(caja: { system: HiveSystem | null }): boolean {
   return caja.system === "nido_trampa";
@@ -33,11 +29,3 @@ export function esNidoTrampa(caja: { system: HiveSystem | null }): boolean {
 export const SOLO_COLMENAS = {
   AND: [{ OR: [{ system: null }, { system: { not: "nido_trampa" } }] }],
 } satisfies Prisma.HiveWhereInput;
-
-/**
- * Un día futuro no es una observación. «Hoy» es el del SITIO, con el respaldo de la casa si no declara
- * zona: desde las siete de la noche en Panamá, en UTC ya es mañana.
- */
-export function exigeDiaNoFuturo(dia: Date, zona: string | null | undefined, ahora: Date): void {
-  if (dia > diaDelSitio(ahora, zona)) throw new NidoTrampaInvalido("fecha_futura");
-}

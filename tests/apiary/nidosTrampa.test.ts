@@ -6,7 +6,8 @@
  * las cajas de hoy—, y un `OR` de primer nivel pisa el `OR` de quien lo mezcle con `...`.
  */
 import { describe, expect, it } from "vitest";
-import { exigeDiaNoFuturo, esNidoTrampa, NidoTrampaInvalido, SOLO_COLMENAS } from "../../lib/apiary/nidosTrampa";
+import { esNidoTrampa, SOLO_COLMENAS } from "../../lib/apiary/nidosTrampa";
+import { exigeDiaNoFuturo, NidoTrampaInvalido } from "../../lib/apiary/reglasDeNidosTrampa";
 import { admiteNidosTrampa } from "../../lib/apiary/sitioDeAbejas";
 
 describe("qué es un nido trampa", () => {

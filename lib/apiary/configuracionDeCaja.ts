@@ -22,6 +22,7 @@
  */
 import { prisma } from "../db";
 import { ApiaryAccessError, requireApiaryAccess } from "./hives";
+import { esNidoTrampa } from "./nidosTrampa";
 import { recordAuditEvent } from "../audit";
 import { exigeMetodoDeAlimentacion } from "./alimentacion";
 import { abrirIntervaloEn, cerrarAbiertosEn } from "./artefactos";
@@ -74,6 +75,8 @@ export async function actualizarConfiguracionDeCaja(userAccountId: string, input
   const hive = await prisma.hive.findUnique({ where: { id: input.hiveId } });
   if (!hive) throw new ApiaryAccessError("hive_not_found");
   await requireApiaryAccess(userAccountId, "manage", [{ projectId: hive.projectId, locationId: hive.locationId }]);
+  // Cámaras, alzas y cuadros son de una colmena; un nido trampa es un recipiente (ADR-202).
+  if (esNidoTrampa(hive)) throw new ConfiguracionInvalida("nido_trampa");
 
   const broodBoxes = enteroContado(input.broodBoxes, "camaras_de_cria");
   const supers = enteroContado(input.supers, "alzas");
