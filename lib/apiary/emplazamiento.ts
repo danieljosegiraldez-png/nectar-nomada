@@ -27,6 +27,7 @@
  *   Lo que esta pantalla hace es **mirarla en el contexto del compromiso**.
  */
 import { prisma } from "../db";
+import { SOLO_COLMENAS } from "./nidosTrampa";
 
 /** Milisegundos en un día. */
 const DIA = 86_400_000;
@@ -105,6 +106,7 @@ export async function colmenasDeLaVentana(compromisoId: string, ahora = new Date
   const colocaciones = await prisma.hivePlacement.findMany({
     where: {
       locationId: compromiso.locationId,
+      hive: SOLO_COLMENAS,
       startedAt: { lt: fin },
       OR: [{ endedAt: null }, { endedAt: { gt: ini } }],
     },

@@ -4,6 +4,7 @@ import { requireApiaryAccess } from "./hives";
 import { vitalesDeSitios } from "./vitalesDelSitio";
 import { coloniasDelCociente } from "./coloniasDelCociente";
 import type { DataQuality, ProvenanceClass } from "../../generated/prisma/client";
+import { SOLO_COLMENAS } from "./nidosTrampa";
 
 /**
  * A9.9 (D6) — el compromiso de polinización y su cociente.
@@ -205,7 +206,7 @@ export async function densidadDePolinizacion(locationId: string, ahora = new Dat
       },
       orderBy: { startsAt: "desc" },
     }),
-    prisma.colony.count({ where: { status: "active", hive: { locationId } } }),
+    prisma.colony.count({ where: { status: "active", hive: { locationId, ...SOLO_COLMENAS } } }),
     // Se REUTILIZA `vitalesDeSitios` en vez de repetir aquí la regla de «cuál es
     // el conteo declarado». Si cada pantalla lo resolviera por su cuenta, un día
     // dirían números distintos del mismo sitio — y éste es un número que se le

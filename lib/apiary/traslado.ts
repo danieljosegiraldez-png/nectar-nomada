@@ -67,6 +67,7 @@ export {
   exigeMotivoDeTraslado,
   type MotivoDeTraslado,
 } from "./motivoDeTraslado";
+import { SOLO_COLMENAS } from "./nidosTrampa";
 
 export interface TrasladarColmenasInput {
   hiveIds: string[];
@@ -254,8 +255,8 @@ export async function conteosDeTraslado(
   destinoLocationId: string,
 ): Promise<ConteosDeTraslado> {
   const [origen, destino] = await Promise.all([
-    prisma.hive.count({ where: { locationId: origenLocationId } }),
-    prisma.hive.count({ where: { locationId: destinoLocationId } }),
+    prisma.hive.count({ where: { locationId: origenLocationId, ...SOLO_COLMENAS } }),
+    prisma.hive.count({ where: { locationId: destinoLocationId, ...SOLO_COLMENAS } }),
   ]);
   return {
     origen: { locationId: origenLocationId, colmenas: origen },
@@ -373,7 +374,7 @@ export async function destinosCandidatos(
 
   const colmenas = await prisma.hive.groupBy({
     by: ["locationId"],
-    where: { locationId: { in: ids } },
+    where: { locationId: { in: ids }, ...SOLO_COLMENAS },
     _count: { _all: true },
   });
 
@@ -382,7 +383,7 @@ export async function destinosCandidatos(
       eventType: "treatment",
       treatmentWithdrawalDays: { not: null },
       occurredAt: { lte: enLaFecha },
-      colony: { status: "active", hive: { locationId: { in: ids } } },
+      colony: { status: "active", hive: { locationId: { in: ids }, ...SOLO_COLMENAS } },
     },
     select: {
       colonyId: true,

@@ -15,6 +15,7 @@
  * `locationId` de una lectura que sí autoriza.
  */
 import { prisma } from "../db";
+import { SOLO_COLMENAS } from "./nidosTrampa";
 
 /** La misma clave que siembra `VARIABLE_CATALOGS` en `lib/research/catalogs.ts`. */
 export const CATALOGO_DE_IRREGULARIDAD = "irregularidad_de_inspeccion";
@@ -62,7 +63,7 @@ export async function coloniasPorIrregularidad(
       where: {
         inspection: {
           occurredAt: { gte: desde, lt: hasta },
-          colony: { hive: { locationId } },
+          colony: { hive: { locationId, ...SOLO_COLMENAS } },
         },
       },
       select: { valueId: true, inspectionId: true, inspection: { select: { colonyId: true } } },

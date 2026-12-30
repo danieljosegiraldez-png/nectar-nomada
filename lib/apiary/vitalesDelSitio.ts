@@ -89,6 +89,7 @@ export {
   type NivelDeAlerta,
   type SitioOrdenable,
 } from "./motivoDeAlerta";
+import { SOLO_COLMENAS } from "./nidosTrampa";
 
 export interface VitalesDeSitio {
   locationId: string;
@@ -243,7 +244,10 @@ export async function vitalesDeSitios(locationIds: string[], ahora = new Date())
     // Las cajas que están aquí HOY y las que estuvieron alguna vez, con su historia: V-8 atribuye
     // cada hecho al sitio donde estaba la caja ese día, no al de hoy.
     prisma.hive.findMany({
-      where: { OR: [{ locationId: { in: locationIds } }, { placements: { some: { locationId: { in: locationIds } } } }] },
+      where: {
+        ...SOLO_COLMENAS,
+        OR: [{ locationId: { in: locationIds } }, { placements: { some: { locationId: { in: locationIds } } } }],
+      },
       select: {
         id: true,
         locationId: true,
