@@ -1,5 +1,10 @@
 /**
- * Cada código con el que se rechaza un nido trampa tiene su frase en los DOS idiomas (ADR-202).
+ * Cada código que enseña la PÁGINA de los nidos trampa tiene su frase en los DOS idiomas (ADR-202): los de
+ * `NidoTrampaInvalido` y `AltaEnLoteInvalida`, y los que escribe su acción.
+ *
+ * **No mira los rechazos de los demás servicios a una trampa** (`nido_trampa`, `destino_nido_trampa`,
+ * `receptora_en_nido_trampa`, `nido_trampa_no_se_traslada`): ésos no tienen frase, como los otros códigos de
+ * sus clases. La pantalla no ofrece esos actos para una trampa; sólo llega ahí una página abierta de antes.
  *
  * `rechazo` (`app/actions/nidosTrampa.ts`) arma la clave con el código —`nidoTrampaError_<código>`—, así que
  * uno nuevo sin texto no lo ve el compilador ni `claves-de-traduccion-existen`: la pantalla enseñaría la clave.
@@ -14,7 +19,7 @@ import { codigosLanzados, fuentesDe } from "../helpers/codigosLanzados";
 
 const RAIZ = process.cwd();
 /** Los que la acción escribe sin pasar por un código lanzado. */
-const DE_LA_ACCION = ["fecha_invalida", "sin_permiso"];
+const DE_LA_ACCION = ["falta_el_proyecto", "fecha_invalida", "sin_permiso"];
 /** El único que se lanza con una plantilla: lleva detrás qué números chocan. */
 const CON_VALOR = "identificadores_ya_usados";
 
@@ -25,7 +30,7 @@ const lanzados = ["NidoTrampaInvalido", "AltaEnLoteInvalida"].map((clase) => {
 });
 const esperados = [...new Set([...lanzados.flatMap((x) => x.codigos), ...DE_LA_ACCION, CON_VALOR])].sort();
 
-describe("los códigos de los nidos trampa tienen frase", () => {
+describe("los códigos de la página de los nidos trampa tienen frase", () => {
   it("control: encuentra códigos de las dos clases, y el único sin literal es el conocido", () => {
     expect(lanzados[0]!.codigos).toContain("fecha_futura");
     expect(lanzados[1]!.codigos).toContain("prefijo_vacio");

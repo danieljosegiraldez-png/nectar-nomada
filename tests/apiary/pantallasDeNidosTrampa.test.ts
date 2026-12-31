@@ -57,7 +57,7 @@ import NidosTrampaPage from "../../app/apiaries/[id]/nidos-trampa/page";
 import FieldSessionPage from "../../app/field-sessions/[id]/page";
 import { aTexto, campos, formDataDeHtml, opciones } from "../helpers/htmlDePrueba";
 import { traductorDePrueba } from "../helpers/traductorDePrueba";
-import { desmontarMeliponario, montarMeliponario, type MeliponarioDePrueba } from "../helpers/meliponarioDePrueba";
+import { cuenta, desmontarMeliponario, montarMeliponario, type MeliponarioDePrueba } from "../helpers/meliponarioDePrueba";
 
 const RUN = `pantnido-${Date.now()}`;
 const dia = (d: string) => new Date(`${d}T00:00:00Z`);
@@ -204,6 +204,11 @@ describe("la ficha de la caja", () => {
     expect(await caja(nidoSinFecha)).toContain(`href="/apiaries/${m.meliponarioId}/nidos-trampa"`);
   });
 
+  it("ofrece subir una foto sólo a quien el servicio se la acepta", async () => {
+    expect(await caja(nidoSinFecha)).toContain('type="file"');
+    expect(await caja(nidoSinFecha, m.aprendiz)).not.toContain('type="file"');
+  });
+
   it("y no ofrece nada de una colmena", async () => {
     const html = await caja(nidoSinFecha);
     expect(campos(html, "originType")).toEqual([]);
@@ -302,7 +307,17 @@ describe("del formulario a la base, y vuelta", () => {
 
     dep.estado = estado;
     const vuelto = await nidos(m.meliponarioId);
-    expect(aTexto(vuelto)).toContain(estado.error!);
+    // El estado de prueba lo reciben TODOS los formularios de la página: se mira cada uno, no la página, o
+    // el error de uno taparía que otro dejó de enseñarlo.
+    const conError = (html: string, campo: string) => {
+      const suyos = html.match(/<form\b[\s\S]*?<\/form>/g)!.filter((f) => campos(f, campo).length > 0);
+      return suyos.length > 0 && suyos.every((f) => aTexto(f).includes(estado.error!));
+    };
+    expect(conError(vuelto, "prefijo"), "el alta no enseña su rechazo").toBe(true);
+    expect(conError(vuelto, "hiveId"), "la fecha no enseña su rechazo").toBe(true);
+    dep.estado = estado;
+    expect(conError(await caja(nidoSinFecha), "nidoTrampa"), "la corrección no enseña su rechazo").toBe(true);
+    dep.estado = estado;
     expect(Object.fromEntries(enviar(vuelto, "prefijo"))).toEqual(Object.fromEntries(datos));
   });
 
@@ -312,7 +327,7 @@ describe("del formulario a la base, y vuelta", () => {
     const error = async (elige: Record<string, string>) => (await altaDeNidosTrampaAction({}, enviar(html, "prefijo", elige))).error;
     expect(await error({ prefijo: "FU-", installedAt: "2999-01-01" })).toContain("todavía no ha llegado");
     expect(await error({ prefijo: "" })).toContain("prefijo");
-    expect(await error({ prefijo: "FU-", cuantas: "" })).toContain("Cuántas");
+    expect(await error({ prefijo: "FU-", cuantas: "" })).toContain("Cuántos");
     expect(await prisma.hive.count({ where: { locationId: m.meliponarioId, identifier: { startsWith: "FU-" } } })).toBe(0);
   });
 
@@ -338,6 +353,19 @@ describe("del formulario a la base, y vuelta", () => {
     dep.userAccountId = m.operario;
     expect(await corregirSistemaDeCajaAction({}, enviar(await caja(mal!.id), "nidoTrampa"))).toEqual({ ok: "si" });
     expect(tarjetas(await sitio(m.meliponarioId))).toContain("MAL-01");
+  });
+
+  it("sin elegir proyecto, a quien gestiona sólo por proyecto se le dice eso, y al elegirlo pasa", async () => {
+    // El operario de esta prueba tiene también ámbito de lugar; aquí hace falta alguien que no.
+    const { id: delProyecto } = await prisma.scope.findFirstOrThrow({ where: { scopeType: "project", scopeRefId: m.projectId } });
+    const { userAccountId } = await cuenta(RUN, "Sólo proyecto", "Farm Operator", delProyecto);
+    const html = await nidos(m.meliponarioId, userAccountId);
+    const sinElegir = enviar(html, "prefijo", { prefijo: "PR-" });
+    expect(sinElegir.get("projectId")).toBe("");
+    dep.userAccountId = userAccountId;
+    expect((await altaDeNidosTrampaAction({}, sinElegir)).error).toContain("Elige el proyecto");
+    const proyecto = opciones(html, "projectId").find((x) => x.includes(RUN))!;
+    expect(await altaDeNidosTrampaAction({}, enviar(html, "prefijo", { prefijo: "PR-", projectId: proyecto }))).toEqual({ ok: "PR-01" });
   });
 
   it("a quien sólo puede ver se le dice que no puede, sin página de error", async () => {

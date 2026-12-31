@@ -9,7 +9,7 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { getTranslations } from "next-intl/server";
 import { getCurrentUser } from "../../lib/auth/session";
-import { ApiaryAccessError } from "../../lib/apiary/hives";
+import { ApiaryAccessError, getManageableApiaryProjects } from "../../lib/apiary/hives";
 import { altaDeColmenasEnLote } from "../../lib/apiary/altaEnLote";
 import { AltaEnLoteInvalida } from "../../lib/apiary/identificadoresDeLote";
 import { corregirFechaDeNidoTrampa, corregirSistemaDeCaja } from "../../lib/apiary/manejoDeNidosTrampa";
@@ -64,7 +64,13 @@ export async function altaDeNidosTrampaAction(_prev: EstadoDeNidosTrampa, formDa
       installedAt: fechaDeDia(texto(formData, "installedAt"), "installedAt"),
     });
   } catch (error) {
-    return rechazo(error, formData, ["prefijo", "desde", "cuantas", "projectId", "installedAt"]);
+    const estado = await rechazo(error, formData, ["prefijo", "desde", "cuantas", "projectId", "installedAt"]);
+    // «Ninguno» es la opción de partida, y con permiso sólo por proyecto se rechaza siempre: lo que falta es
+    // elegirlo, no un permiso.
+    if (error instanceof ApiaryAccessError && !texto(formData, "projectId") && (await getManageableApiaryProjects(user.userAccountId)).length > 0) {
+      return { ...estado, error: (await getTranslations("Apiary"))("nidoTrampaError_falta_el_proyecto") };
+    }
+    return estado;
   }
   refrescar(locationId);
   return { ok: creados.map((h) => h.identifier).join(", ") };

@@ -10,7 +10,7 @@
  * por caja, con su número, no.** `tests/arquitectura/nidos-trampa-en-cada-lectura.test.ts` descubre las
  * lecturas y exige que cada una filtre o diga por qué no.
  *
- * Puro, sin `prisma` detrás: lo usan también formularios de cliente.
+ * Puro, sin `prisma` detrás: lo usan los servicios y las pantallas.
  */
 import type { HiveSystem, Prisma } from "../../generated/prisma/client";
 
@@ -24,7 +24,8 @@ export function esNidoTrampa(caja: { system: HiveSystem | null }): boolean {
  * - `{ not: "nido_trampa" }` a secas descarta las filas con `null`, o sea **todas las cajas de hoy**: en
  *   SQL, `null <> 'x'` no es verdadero.
  * - Va envuelto en `AND` porque un `OR` de primer nivel, mezclado con `...`, pisaría el `OR` que ya tenga
- *   la consulta (`vitalesDelSitio.ts` tiene uno).
+ *   la consulta (`vitalesDelSitio.ts` tiene uno). Por lo mismo, **no lo mezcles con otro `AND`**: el que va
+ *   después borra el filtro. Mételo dentro: `AND: [SOLO_COLMENAS, …]`.
  */
 export const SOLO_COLMENAS = {
   AND: [{ OR: [{ system: null }, { system: { not: "nido_trampa" } }] }],

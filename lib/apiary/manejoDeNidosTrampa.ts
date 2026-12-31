@@ -77,6 +77,9 @@ export async function corregirFechaDeNidoTrampa(
  * Una caja normal que era un nido trampa, o al revés. **Sólo mientras no tenga historia**: con una
  * colonia dentro, cambiar el sistema la metería o la sacaría de las cuentas hacia atrás. Es la única
  * salida de un alta equivocada, porque hoy ninguna caja se puede retirar.
+ *
+ * **Un recuento de cajas ya escrito no la impide**, y puede dejar de cuadrar: quien contó tres con la trampa
+ * contó bien, y ahora el sistema dice dos. El aviso se va con el siguiente recuento, y la ayuda lo dice.
  */
 export async function corregirSistemaDeCaja(
   userAccountId: string,

@@ -78,6 +78,8 @@ async function exigeAltaDeNidosTrampa(input: AltaEnLoteInput, ahora: Date): Prom
   if (input.installedAt) exigeDiaNoFuturo(input.installedAt, sitio?.timezone, ahora);
 }
 
+const yaUsados = (cuales: readonly string[]) => new AltaEnLoteInvalida(`identificadores_ya_usados: ${cuales.join(", ")}`);
+
 export async function altaDeColmenasEnLote(userAccountId: string, input: AltaEnLoteInput, ahora = new Date()) {
   // Valida la forma ANTES del permiso: un `cuantas` de 500 no debería consultar RBAC siquiera.
   const identificadores = identificadoresDelLote(input.prefijo, input.desde, input.cuantas);
@@ -94,10 +96,7 @@ export async function altaDeColmenasEnLote(userAccountId: string, input: AltaEnL
       where: { locationId: input.locationId, identifier: { in: identificadores } },
       select: { identifier: true },
     });
-    if (yaExisten.length > 0) {
-      const lista = yaExisten.map((h) => h.identifier).sort().join(", ");
-      throw new AltaEnLoteInvalida(`identificadores_ya_usados: ${lista}`);
-    }
+    if (yaExisten.length > 0) throw yaUsados(yaExisten.map((h) => h.identifier).sort());
 
     const creadas = [];
     for (const identifier of identificadores) {
@@ -166,5 +165,10 @@ export async function altaDeColmenasEnLote(userAccountId: string, input: AltaEnL
     }
 
     return creadas;
+  }).catch((error: unknown) => {
+    // Otra persona dio de alta los mismos a la vez: la comprobación de arriba no los ve hasta que la otra
+    // confirma. Ahí el choque lo decide la BASE (índice único), y la frase es la misma.
+    if (error instanceof Error && /Unique constraint/i.test(error.message)) throw yaUsados(identificadores);
+    throw error;
   });
 }

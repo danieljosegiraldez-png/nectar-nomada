@@ -26,7 +26,8 @@ export interface MeliponarioDePrueba {
   aprendiz: string;
 }
 
-async function cuenta(run: string, etiqueta: string, perfil: string, scopeId: string) {
+/** Una persona con cuenta y un perfil en un ámbito. `desmontarMeliponario` la encuentra por el `run`. */
+export async function cuenta(run: string, etiqueta: string, perfil: string, scopeId: string) {
   const persona = await prisma.person.create({
     data: { givenName: "TEST", familyName: etiqueta, displayName: `TEST ${etiqueta} (${run})`, locale: "es" },
   });

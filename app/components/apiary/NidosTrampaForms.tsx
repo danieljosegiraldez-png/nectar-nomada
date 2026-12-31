@@ -47,7 +47,7 @@ function NumerosDelAlta({ enviado }: { enviado: LoEnviado | undefined }) {
           <CampoNumerico id="nido-desde" name="desde" min="1" inputMode="numeric" value={desde} onChange={(e) => setDesde(e.target.value)} required />
         </div>
         <div className="nn-field" style={{ flex: 1 }}>
-          <label htmlFor="nido-cuantas">{t("loteCuantasLabel")}</label>
+          <label htmlFor="nido-cuantas">{t("nidoTrampaCuantosLabel")}</label>
           <CampoNumerico id="nido-cuantas" name="cuantas" min="1" max={MAXIMO_POR_LOTE} inputMode="numeric" value={cuantas} onChange={(e) => setCuantas(e.target.value)} required />
         </div>
       </div>
@@ -57,7 +57,7 @@ function NumerosDelAlta({ enviado }: { enviado: LoEnviado | undefined }) {
             {t("lotePreviaLabel")} <strong>{previa.join(", ")}</strong>
           </>
         ) : error && prefijo ? (
-          t(`loteError_${error.split(":")[0]}`)
+          t(`nidoTrampaError_${error.split(":")[0]}` as "nidoTrampaError_prefijo_vacio")
         ) : null}
       </p>
     </>

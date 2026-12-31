@@ -14,7 +14,7 @@
  * filtra; si imprime una fila por caja con su número, no.
  *
  * **Lo que no ve, dicho:** una lista de ids ya calculada (`hiveId: { in: ids }`) no se sigue hasta su
- * origen; una caja leída por `findUnique` no es un recorrido; las pantallas, que filtran en JS la lista
+ * origen, ni un `where` armado antes en una variable; una caja leída por `findUnique` no es un recorrido; las pantallas, que filtran en JS la lista
  * que les da `getApiaryDetail`, las cubre `pantallasDeNidosTrampa.test.ts`; y `scripts/` son guiones de
  * datos de una sola vez.
  */
@@ -28,10 +28,22 @@ const RAIZ = new URL("../..", import.meta.url).pathname;
 const CONSULTA = /\b\w+\s*\.\s*(\w+)\s*\.\s*(findMany|findFirst|findFirstOrThrow|findUnique|findUniqueOrThrow|count|groupBy|aggregate)\s*\(/g;
 const DE_CAJAS = new Set(["hive", "hivePlacement", "colony"]);
 const DE_UNA = new Set(["findUnique", "findUniqueOrThrow"]);
-/** Llega a VARIAS cajas por una relación: `hives: {…}`, `hives: true`, `placements: {…}`. */
-const RELACION_A_VARIAS = /\b(?:hives|placements)\s*:\s*(?:\{|true\b)/;
+/** Llega a VARIAS cajas por una relación: `hives: {…}`, `hives: true`, y en `Location` también `hivePlacements`. */
+const RELACION_A_VARIAS = /\b(?:hives|placements|hivePlacements)\s*:\s*(?:\{|true\b)/g;
 /** Filtra por la caja: `hive: { locationId }`. Un `hive: { select… }` sólo la trae. */
 const FILTRO_POR_CAJA = /\bhive\s*:\s*(?:\{\s*(?!select\b|include\b|\s|\})|SOLO_COLMENAS\b)/;
+
+/**
+ * Desde un SITIO, cada relación a sus cajas trae su propio filtro: con la lista filtrada y el `_count` de al
+ * lado sin filtrar, lo que se imprime es el `_count`. En los demás modelos basta uno: `placements` dentro de
+ * un `hive` son las estancias de una caja que ya pasó el filtro. Y `...SOLO_COLMENAS` junto a otro `AND` no
+ * filtra: el segundo borra el primero.
+ */
+function traeSuFiltro(modelo: string, args: string): boolean {
+  if (/\.\.\.\s*SOLO_COLMENAS\b/.test(args) && /\bAND\s*:/.test(args)) return false;
+  const filtros = args.match(/\bSOLO_COLMENAS\b/g)?.length ?? 0;
+  return filtros >= Math.max(1, modelo === "location" ? (args.match(RELACION_A_VARIAS)?.length ?? 0) : 1);
+}
 
 export interface Lectura {
   /** `función › modelo.método` */
@@ -55,11 +67,11 @@ export function lecturasDeCajas(fuente: string): Lectura[] {
     const args = s.slice(desde, i);
     const recorreCajas =
       (DE_CAJAS.has(modelo!) && !DE_UNA.has(metodo!)) ||
-      RELACION_A_VARIAS.test(args) ||
+      args.search(RELACION_A_VARIAS) >= 0 ||
       (!DE_UNA.has(metodo!) && FILTRO_POR_CAJA.test(args));
     if (!recorreCajas) continue;
     const f = funciones.filter((x) => x.index < c.index).at(-1);
-    salida.push({ clave: `${f?.[1] ?? f?.[2] ?? "(módulo)"} › ${modelo}.${metodo}`, filtra: /\bSOLO_COLMENAS\b/.test(args) });
+    salida.push({ clave: `${f?.[1] ?? f?.[2] ?? "(módulo)"} › ${modelo}.${metodo}`, filtra: traeSuFiltro(modelo!, args) });
   }
   return salida;
 }
@@ -128,6 +140,17 @@ describe("cada lectura de cajas decide qué hace con los nidos trampa", () => {
     expect(TODAS.filter((l) => l.filtra).length, "ninguna filtra: el detector no mira").toBeGreaterThanOrEqual(12);
     expect(TODAS.length).toBeGreaterThan(30);
   });
+
+  it("control: el analizador no se traga ninguna consulta — las mismas con las cadenas en blanco que con ellas", () => {
+    // Una comilla mal leída deja en blanco lo que sigue, y una lectura borrada se lee igual que una que no existe.
+    const veces = (s: string) => s.match(CONSULTA)?.length ?? 0;
+    const distintos = ["lib", "app"]
+      .flatMap((d) => fuentes(join(RAIZ, d)))
+      .map((ruta) => ({ ruta: relative(RAIZ, ruta), v: vistasDelFuente(readFileSync(ruta, "utf8")) }))
+      .filter(({ v }) => veces(v.conCadenas) !== veces(v.soloEstructura))
+      .map(({ ruta, v }) => `${ruta}: ${veces(v.conCadenas)} con cadenas, ${veces(v.soloEstructura)} sin ellas`);
+    expect(distintos).toEqual([]);
+  });
 });
 
 describe("el analizador, con entradas hostiles", () => {
@@ -152,7 +175,24 @@ describe("el analizador, con entradas hostiles", () => {
   it("ve las que llegan a las cajas por una relación, también dentro de un `findUnique`", () => {
     expect(una("await prisma.location.findUnique({ where: { id }, include: { hives: true } });")).toHaveLength(1);
     expect(una("await prisma.inspection.findMany({ where: { colony: { hive: { locationId } } } });")).toHaveLength(1);
-    expect(una("await prisma.location.findMany({ where: { placements: { some: {} } } });")).toHaveLength(1);
+    expect(una("await prisma.location.findMany({ include: { hivePlacements: { where: { endedAt: null } } } });")).toHaveLength(1);
+    expect(una("await prisma.location.findMany({ select: { _count: { select: { hivePlacements: true } } } });")).toHaveLength(1);
+  });
+
+  it("el filtro que otro `AND` borra, o que cubre la lista y no el recuento de al lado, no es un filtro", () => {
+    expect(una("await prisma.hive.count({ where: { ...SOLO_COLMENAS, AND: [{ locationId }] } });")[0]!.filtra).toBe(false);
+    expect(una("await prisma.hive.count({ where: { AND: [SOLO_COLMENAS, { locationId }] } });")[0]!.filtra).toBe(true);
+    const lista = "hives: { where: SOLO_COLMENAS }";
+    expect(una(`await prisma.location.findMany({ select: { ${lista}, _count: { select: { hives: true } } } });`)[0]!.filtra).toBe(false);
+    expect(una(`await prisma.location.findMany({ select: { ${lista}, _count: { select: { ${lista} } } } });`)[0]!.filtra).toBe(true);
+  });
+
+  it("una expresión regular con una comilla, tras `return` o con una barra entre corchetes, no ciega lo que sigue", () => {
+    const despues = "\nawait prisma.hive.count({ where: { locationId } });";
+    expect(una(`const f = (s: string) => { return /[",\\n]/.test(s); };${despues}`)).toHaveLength(1);
+    expect(una(`const g = s.replace(/[/"]/, "");${despues}`)).toHaveLength(1);
+    // Control: una división no abre ninguna.
+    expect(una(`const h = total / cajas; const c = '"';${despues}`)).toHaveLength(1);
   });
 
   it("no ve lo que no recorre cajas: una sola por su id, o la caja traída junto a otra cosa", () => {

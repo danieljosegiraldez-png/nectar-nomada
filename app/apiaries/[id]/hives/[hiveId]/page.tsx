@@ -150,15 +150,17 @@ export default async function HiveDetailPage({
             <p>{puesta ? t("nidoTrampaPuestaEl", { fecha: puesta }) : t("nidoTrampaSinFecha")}</p>
           </div>
         </header>
-        <details className="nn-inline-disclosure nn-hive-photo">
-          <summary>{t("photosHeading")}</summary>
-          <ApiaryPhotoUploadForm
-            parent={{ kind: "hive", hiveId: hive.id }}
-            revalidationPath={`/apiaries/${apiaryId}/hives/${hiveId}`}
-            observers={observers}
-            selfPersonId={selfPersonId}
-          />
-        </details>
+        {granted.has("apiary:manage") ? (
+          <details className="nn-inline-disclosure nn-hive-photo">
+            <summary>{t("photosHeading")}</summary>
+            <ApiaryPhotoUploadForm
+              parent={{ kind: "hive", hiveId: hive.id }}
+              revalidationPath={`/apiaries/${apiaryId}/hives/${hiveId}`}
+              observers={observers}
+              selfPersonId={selfPersonId}
+            />
+          </details>
+        ) : null}
         {hive.colonies.length === 0 && granted.has("apiary:manage") ? (
           <details className="nn-inline-disclosure">
             <summary>{t("sistemaCorregir")}</summary>

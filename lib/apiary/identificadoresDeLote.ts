@@ -36,6 +36,9 @@ export function identificadoresDelLote(prefijo: string, desde: number, cuantas: 
   if (cuantas > MAXIMO_POR_LOTE) throw new AltaEnLoteInvalida("cuantas_sobre_el_techo");
 
   const ultimo = desde + cuantas - 1;
+  // Por encima de 2^53 sumar 1 no cambia el número: el bucle de abajo no terminaría nunca, y corre en cada
+  // tecla del formulario y en el servidor antes de mirar el permiso.
+  if (!Number.isSafeInteger(desde + cuantas)) throw new AltaEnLoteInvalida("desde_invalido");
   const ancho = Math.max(2, String(ultimo).length);
   const ids: string[] = [];
   for (let n = desde; n <= ultimo; n += 1) ids.push(`${p}${String(n).padStart(ancho, "0")}`);

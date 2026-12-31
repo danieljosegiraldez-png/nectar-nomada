@@ -5,12 +5,13 @@
  * —uno de ellos ocupado y con historia propia— y se vuelve a medir. **Una clave por lector y un `it` por
  * clave**, para que al quitar un filtro caiga el suyo, por su nombre.
  *
- * Las dos colmenas tienen `system: null`, que es como están TODAS las cajas de hoy: un filtro escrito
- * `{ not: "nido_trampa" }` las perdería, y aquí caería el control de abajo.
+ * Una colmena tiene `system: null`, que es como están TODAS las cajas de hoy, y la otra `langstroth`: un
+ * filtro al que le falte cualquiera de sus dos mitades pierde una, y aquí cae el control de abajo.
  *
  * La colonia de la trampa se escribe directamente: ningún servicio la crea todavía.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { HiveSystem } from "../../generated/prisma/client";
 import { prisma } from "../../lib/db";
 import { colmenasDeLaVentana } from "../../lib/apiary/emplazamiento";
 import { coloniasPorIrregularidad, irregularidadesOfrecidas } from "../../lib/apiary/irregularidades";
@@ -40,7 +41,7 @@ interface Historia {
   irregularidad: string;
 }
 
-async function caja(identifier: string, system: "nido_trampa" | null, historia: Historia | null) {
+async function caja(identifier: string, system: HiveSystem | null, historia: Historia | null) {
   const { id: hiveId } = await prisma.hive.create({
     data: { identifier, locationId: m.meliponarioId, projectId: m.projectId, system, installedAt: hace(60) },
   });
@@ -150,8 +151,8 @@ beforeAll(async () => {
 
   // Las colmenas: alimento VENCIDO y carencia CUMPLIDA. Las de la trampa, vigentes: si se colaran,
   // taparían el aviso del alimento y abrirían una carencia que las colmenas no tienen.
-  for (const n of ["C-01", "C-02"]) {
-    await caja(n, null, {
+  for (const [n, system] of [["C-01", null], ["C-02", "langstroth"]] as const) {
+    await caja(n, system, {
       alimentada: hace(20),
       cubreHasta: hace(10),
       tratada: hace(40),

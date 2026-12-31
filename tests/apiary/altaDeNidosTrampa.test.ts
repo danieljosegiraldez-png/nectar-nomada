@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Prisma } from "../../generated/prisma/client";
 import { prisma } from "../../lib/db";
 import { altaDeColmenasEnLote } from "../../lib/apiary/altaEnLote";
+import { AltaEnLoteInvalida } from "../../lib/apiary/identificadoresDeLote";
 import { ArtefactoInvalido, instalarArtefacto } from "../../lib/apiary/artefactos";
 import { actualizarConfiguracionDeCaja, ConfiguracionInvalida } from "../../lib/apiary/configuracionDeCaja";
 import { registrarConsultaAVecinos, vecinosOfrecidos } from "../../lib/apiary/consultaAVecinos";
@@ -241,6 +242,69 @@ describe("dos personas a la vez sobre la misma caja", () => {
       () => rechaza(corregirSistemaDeCaja(m.admin, { hiveId: caja!.id, nidoTrampa: true }), NidoTrampaInvalido, "caja_con_historia"),
     );
     expect((await prisma.hive.findUniqueOrThrow({ where: { id: caja!.id } })).system).toBeNull();
+  });
+});
+
+describe("dos personas a la vez sobre la misma caja o los mismos números", () => {
+  const abiertas: Promise<unknown>[] = [];
+  /** Espera a que otra conexión esté parada en un bloqueo: así la prueba no depende de cuánto tarde. */
+  async function hayAlguienEsperando(sobre: string) {
+    for (let i = 0; i < 200; i++) {
+      const [{ n }] = await prisma.$queryRaw<[{ n: bigint }]>`
+        SELECT count(*) AS n FROM pg_stat_activity
+        WHERE datname = current_database() AND wait_event_type = 'Lock' AND query ILIKE ${`%${sobre}%`}`;
+      if (n > 0n) return;
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    throw new Error(`nadie llegó a esperar por «${sobre}»: la prueba no cruzó nada`);
+  }
+  /** Deja `dentro` escrito y sin confirmar hasta que `mientras` se quede esperándolo. */
+  async function hastaQueEspere(dentro: (tx: Prisma.TransactionClient) => Promise<unknown>, mientras: () => Promise<unknown>, sobre: string) {
+    let escrito = () => {};
+    let soltar = () => {};
+    const yaEscribio = new Promise<void>((r) => (escrito = r));
+    const yaSuelta = new Promise<void>((r) => (soltar = r));
+    const abierta = prisma.$transaction(async (tx) => {
+      await dentro(tx);
+      escrito();
+      await yaSuelta;
+    }, { timeout: 20_000 });
+    abiertas.push(abierta.catch(() => {}));
+    await yaEscribio;
+    const otra = mientras();
+    abiertas.push(otra.catch(() => {}));
+    try {
+      await hayAlguienEsperando(sobre);
+    } finally {
+      soltar();
+    }
+    await abierta;
+    await otra;
+  }
+  afterAll(() => Promise.all(abiertas));
+
+  it("dos altas con los mismos números: la segunda oye cuáles, no una página de error", async () => {
+    const lote = { locationId: m.meliponarioId, prefijo: "CARRERA-", desde: 1, cuantas: 2, projectId: m.projectId, system: "nido_trampa" as const };
+    await hastaQueEspere(
+      (tx) => tx.hive.create({ data: { identifier: "CARRERA-02", locationId: m.meliponarioId, projectId: m.projectId, system: "nido_trampa" } }),
+      () => rechaza(altaDeColmenasEnLote(m.admin, lote), AltaEnLoteInvalida, "identificadores_ya_usados: CARRERA-01, CARRERA-02"),
+      "INSERT INTO",
+    );
+    expect(await prisma.hive.count({ where: { identifier: { startsWith: "CARRERA-" }, locationId: m.meliponarioId } })).toBe(1);
+  });
+
+  it("dos divisiones hacia la misma caja: entra una", async () => {
+    const [cajaMadre, destino] = await alta(null, 2);
+    const madre = await colonia(cajaMadre!.id);
+    await hastaQueEspere(
+      async (tx) => {
+        await esNidoTrampaEn(tx, destino!.id);
+        await tx.colony.create({ data: { hiveId: destino!.id, startedAt: dia("2026-03-01"), originType: "captured", provenanceClass: "direct_observation" } });
+      },
+      () => rechaza(dividirColonia(m.admin, { madreColonyId: madre.id, destinoHiveId: destino!.id, occurredAt: dia("2026-03-01") }), GenealogiaInvalida, "caja_ocupada"),
+      "FOR UPDATE",
+    );
+    expect(await prisma.colony.count({ where: { hiveId: destino!.id, status: "active" } })).toBe(1);
   });
 });
 

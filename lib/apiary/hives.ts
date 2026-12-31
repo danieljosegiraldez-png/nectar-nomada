@@ -223,11 +223,12 @@ export interface CreateColonyInput {
 export class ColoniaInvalida extends Error {}
 
 /**
- * ¿Es un nido trampa? **Con la fila bloqueada para lectura**: quien va a crear una colonia en la caja no
- * puede cruzarse con `corregirSistemaDeCaja`, que la bloquea para escribir y comprueba que no haya ninguna.
+ * ¿Es un nido trampa? **Con la fila bloqueada** (`FOR UPDATE`): quien va a crear una colonia en la caja no
+ * puede cruzarse con `corregirSistemaDeCaja`, que comprueba que no haya ninguna. Y no basta `FOR SHARE`, que
+ * es compatible consigo mismo: dos divisiones a la vez contaban cero colonias las dos y entraban las dos.
  */
 export async function esNidoTrampaEn(tx: Prisma.TransactionClient, hiveId: string): Promise<boolean> {
-  await tx.$queryRaw`SELECT id FROM apiary.hive WHERE id = ${hiveId}::uuid FOR SHARE`;
+  await tx.$queryRaw`SELECT id FROM apiary.hive WHERE id = ${hiveId}::uuid FOR UPDATE`;
   return esNidoTrampa(await tx.hive.findUniqueOrThrow({ where: { id: hiveId }, select: { system: true } }));
 }
 
