@@ -24,8 +24,8 @@ export interface EstadoDeNidosTrampa {
 }
 
 const texto = (formData: FormData, clave: string) => String(formData.get(clave) ?? "").trim();
-/** Vacío es `NaN` y no 0: `Number("")` es 0, y se leería como «empieza en cero» en vez de «sin llenar». */
-const entero = (formData: FormData, clave: string) => (texto(formData, clave) === "" ? Number.NaN : Number(texto(formData, clave)));
+/** Vacío da 0, que `identificadoresDelLote` rechaza igual que lo que no es un número. */
+const entero = (formData: FormData, clave: string) => Number(texto(formData, clave));
 
 /** La frase de un rechazo, o el error de vuelta si no es uno que la persona pueda corregir. */
 async function rechazo(error: unknown, formData: FormData, campos: readonly string[]): Promise<EstadoDeNidosTrampa> {

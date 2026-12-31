@@ -154,6 +154,8 @@ describe("la ficha del sitio", () => {
       expect(trozo, titulo).toContain("ME-01");
       expect(trozo, titulo).not.toMatch(/N[TF]-0/);
     }
+    // Y el conteo que se confirma antes de mover dice 2 en origen, no 6.
+    expect(aTexto(html)).toContain(`TEST Meliponario (${RUN}): 2 → 2`);
   });
 
   it("CONTROL: un apiario de Apis no dice nada de nidos trampa", async () => {
