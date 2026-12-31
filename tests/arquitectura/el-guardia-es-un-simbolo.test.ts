@@ -27,7 +27,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { analizar } from "../../scripts/inventario/analizar.mjs";
 import { modelosDelEsquema } from "../../scripts/inventario/esquema.mjs";
-import { autorizacionPorSimbolo, clave } from "../../scripts/inventario/simbolos.mjs";
+import { alcanzadas, autorizacionPorSimbolo, clave, escriturasSinPermisoDeEscritura } from "../../scripts/inventario/simbolos.mjs";
 import declaracion from "../../docs/arquitectura/permiso-por-dominio.json";
 
 const RAIZ = new URL("../..", import.meta.url).pathname.replace(/\/$/, "");
@@ -67,6 +67,15 @@ describe("el guardia se resuelve hasta su símbolo", () => {
       `sólo ${casan} de ${filas.length} claves existen en el grafo: ` +
         "unidades() y unidadDe() divergieron y nada de este archivo mide"
     ).toBe(filas.length);
+  });
+
+  /**
+   * El control de las puertas del navegador: si `"use server"` dejara de
+   * reconocerse, la regla de la acción se volvería más permisiva sin ponerse roja.
+   */
+  it("las acciones de servidor se reconocen como invocables", () => {
+    expect(S.entradas.has("app/actions/bandejasDelSecado.ts:bajarBandejaAction")).toBe(true);
+    expect(S.entradas.has("lib/traceability/drying.ts:endDryingRun")).toBe(false);
   });
 
   it("la resolución alcanza el 100 % de las llamadas, o no sabemos qué no vio", () => {
@@ -249,6 +258,43 @@ describe.each(declaracion.dominios)("el permiso que exige una operación corresp
       `toca un modelo que gobierna «${permiso}» y no lo exige. Si el permiso correcto es otro, ` +
         "decláralo en docs/arquitectura/permiso-por-dominio.json con su razón; si no, ponle el guardia debido."
     ).toEqual([]);
+  });
+
+  /**
+   * **Y con la ACCIÓN debida** (ficha 005). Exigir el permiso del dominio no basta
+   * si se exige para VER: ninguna operación puede escribir en sus modelos pidiendo
+   * sólo lectura. El permiso puede ponerlo quien llama, pero entonces tienen que
+   * ponerlo todos los que llaman. La regla y sus límites, en la cabecera de
+   * `scripts/inventario/flujo.mjs`.
+   *
+   * Medido el 2026-12-23: cero en los cinco dominios, con 77 operaciones que
+   * escriben. No hay lista de excepciones porque no hay ninguna que declarar.
+   */
+  it("toda escritura del dominio la cubre un permiso de escritura", () => {
+    const sueltas = escriturasSinPermisoDeEscritura({ filas, S, permiso, gobierna: dominio.gobierna }).map((s) =>
+      s.camino.map((u) => `${u}  [${[...(S.permisos.get(u) ?? [])].sort().join(", ") || "sin permiso"}]`).join("\n    <- "),
+    );
+    expect(
+      sueltas,
+      `escribe en un modelo que gobierna «${permiso}» y en este camino nadie exige más que lectura. ` +
+        "Exige la acción de escritura en la operación, o en TODOS los que la llaman. Entre corchetes va " +
+        "lo que cada una exige en alguna parte, no necesariamente antes de este punto.",
+    ).toEqual([]);
+  });
+
+  /**
+   * **El control de que lo de arriba puede fallar.** Con los permisos de verdad da
+   * cero, y un cero así no se distingue del de una regla que no mira. Aquí ninguna
+   * acción cuenta como escritura: tienen que salir todas las que escriben.
+   */
+  it("si ninguna acción contara como escritura, salen todas las que escriben", () => {
+    const escriben = filas.filter((f) => f.escribe.some((m) => gobernados.has(m)));
+    const sueltas = escriturasSinPermisoDeEscritura({ filas, S, permiso, gobierna: dominio.gobierna, deEscritura: () => false });
+    expect(escriben.length, "si nada del dominio escribe, el verde de arriba no mide").toBeGreaterThan(0);
+    // El informe nombra la unidad que escribe, que puede ser un ayudante de la operación.
+    const nombradas = new Set(sueltas.map((s) => s.operacion));
+    const sinSalir = escriben.map(k).filter((op) => !alcanzadas(S.flujo.aristas, op).some((u) => nombradas.has(u)));
+    expect(sinSalir).toEqual([]);
   });
 
   /** Cada excepción dice por qué. Una sin razón es una bendición en blanco. */

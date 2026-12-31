@@ -31,12 +31,13 @@
  * servicio y `exigeFecha`, `exigeNombre`, `exigePct` y `exigeEnteroContado` no.
  */
 import ts from "typescript";
+import { clave, exigido, recorreFlujo } from "./flujo.mjs";
+
+export { ACCIONES_DE_LECTURA, alcanzadas, clave, escriturasSinPermisoDeEscritura } from "./flujo.mjs";
 
 /** El servicio de autorización, y las tres puertas por las que se pasa. */
 export const SERVICIO = "lib/rbac/service.ts";
 export const RAICES = ["can", "resolvedPermissionKeys", "permissionKeysAnywhere"];
-
-export const clave = (archivo, nombre) => `${archivo}:${nombre}`;
 
 /**
  * La unidad de **nivel superior** que contiene un nodo — la misma que enumera
@@ -126,6 +127,25 @@ function recursoDeObjeto(checker, expr) {
   return null;
 }
 
+/** Lo que de una unidad puede invocar el navegador: exports de `"use server"` y de un `route.ts`. */
+function entradasDe(sf, rel) {
+  const primera = sf.statements[0];
+  const delServidor = !!primera && ts.isExpressionStatement(primera) && ts.isStringLiteral(primera.expression) &&
+                      primera.expression.text === "use server";
+  if (!delServidor && !/(^|\/)route\.tsx?$/.test(rel)) return [];
+  const exportada = (n) => (ts.getCombinedModifierFlags(n) & ts.ModifierFlags.Export) !== 0;
+  const enLinea = sf.statements
+    .filter((st) => ts.isExportAssignment(st) ||
+                    (ts.isVariableStatement(st) ? st.declarationList.declarations.some(exportada) : exportada(st)))
+    .map((st) => clave(rel, unidadDe(st)));
+  // Y lo que se exporta por lista, `export { a, b as c }`.
+  const porLista = sf.statements.flatMap((st) =>
+    ts.isExportDeclaration(st) && !st.moduleSpecifier && st.exportClause && ts.isNamedExports(st.exportClause)
+      ? st.exportClause.elements.map((e) => clave(rel, (e.propertyName ?? e.name).text))
+      : []);
+  return [...enLinea, ...porLista];
+}
+
 /**
  * Construye el grafo de llamadas por símbolo y devuelve qué alcanza el servicio
  * de autorización.
@@ -139,12 +159,14 @@ export function autorizacionPorSimbolo({ raiz = process.cwd(), servicio = SERVIC
   const parsed = ts.parseJsonConfigFileContent(
     ts.readConfigFile(cfgPath, ts.sys.readFile).config, ts.sys, raiz
   );
-  const program = ts.createProgram(parsed.fileNames, parsed.options);
+  const esPropio = (f) => !f.includes("node_modules") && (f.includes("/app/") || f.includes("/lib/"));
+  // Sólo se carga lo que se analiza y las declaraciones globales. Lo demás que lista `tsconfig.json`
+  // —pruebas y guiones— no se mira, y con ello el análisis no cabía en el montón por defecto de Node
+  // en una máquina de 8 GB (medido el 2026-12-26).
+  const program = ts.createProgram(parsed.fileNames.filter((f) => esPropio(f) || f.endsWith(".d.ts")), parsed.options);
   const checker = program.getTypeChecker();
 
-  const propios = parsed.fileNames.filter(
-    (f) => !f.includes("node_modules") && (f.includes("/app/") || f.includes("/lib/"))
-  );
+  const propios = parsed.fileNames.filter(esPropio);
   if (propios.length === 0) {
     throw new Error("El Program no incluye ni un archivo de app/ o lib/: no se puede analizar nada.");
   }
@@ -161,12 +183,14 @@ export function autorizacionPorSimbolo({ raiz = process.cwd(), servicio = SERVIC
   const recursoPropio = new Map();
   /** Una constante de permiso pasada a otra función: cuenta sólo si esa función autoriza. */
   const pasaPermiso = [];
+  const entradas = new Set();
   let llamadas = 0;
   let resueltas = 0;
   for (const f of propios) {
     const sf = program.getSourceFile(f);
     if (!sf) continue;
     const rel = f.replace(prefijo, "");
+    for (const k of entradasDe(sf, rel)) entradas.add(k);
     (function walk(n) {
       const callee = ts.isCallExpression(n) ? n.expression
                    : ts.isTaggedTemplateExpression(n) ? n.tag : null;
@@ -245,5 +269,9 @@ export function autorizacionPorSimbolo({ raiz = process.cwd(), servicio = SERVIC
     }
   }
 
-  return { aristas, puertas, autorizan, recursos, archivos: propios.length, llamadas, resueltas };
+  const fuentes = propios.map((f) => ({ sf: program.getSourceFile(f), rel: f.replace(prefijo, "") })).filter((x) => x.sf);
+  const flujo = recorreFlujo({ checker, fuentes, servicio, unidadDe });
+  const permisos = new Map([...flujo.sumarios].map(([u, sumario]) => [u, exigido(sumario)]).filter(([, p]) => p.size));
+
+  return { aristas, puertas, autorizan, recursos, permisos, flujo, entradas, archivos: propios.length, llamadas, resueltas };
 }

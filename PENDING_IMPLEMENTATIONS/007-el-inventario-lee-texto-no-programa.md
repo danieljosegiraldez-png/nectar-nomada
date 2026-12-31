@@ -191,10 +191,12 @@ el allowlist desde ese día.
   convención movería «guardia directo» de 396 a **432** por la fuerza de un
   validador de fechas — el defecto de esta ficha, amplificado. **Elegir el
   subconjunto es una decisión, no una tarea.**
-- **`.call` sobre el método, el método por índice y un alias en variable.** Piden
-  seguir el **valor**, no la forma. Cero apariciones hoy, y **fijadas en una
-  prueba** (`tests/arquitectura/el-inventario-ve-toda-forma.test.ts`) para que
-  nadie las suponga cubiertas: si alguna aparece, esa prueba falla.
+- **`.call` sobre el método, un método calculado (`prisma.lot[m]`) y un alias en
+  variable.** Piden seguir el **valor**, no la forma. Cero apariciones hoy, y
+  **fijadas en una prueba** (`tests/arquitectura/el-inventario-ve-toda-forma.test.ts`)
+  para que nadie las suponga cubiertas: si alguna aparece, esa prueba falla. El
+  índice con la cadena escrita (`prisma.lot["findMany"]`) estaba en esta lista y
+  salió el 2026-12-25: es forma, y la compuerta por acción necesita verlo.
 
 ### Y lo que enseñó cerrarla, que no estaba en el plan
 

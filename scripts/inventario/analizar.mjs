@@ -66,6 +66,18 @@ const METODOS = new Set([
   "update", "upsert", "deleteMany", "delete", "count", "aggregate", "groupBy",
 ]);
 
+/**
+ * Los de `METODOS` que cambian filas. Es lo que distingue «escribe en este
+ * modelo» de «lo lee», y es lo que pide la compuerta por acción de la ficha 005.
+ * **Límite medido el 2026-12-23:** una escritura anidada —`data: { muestras: {
+ * create } }`— no se atribuye al modelo hijo. Había 8 hacia modelos de un dominio
+ * y las 8 iban dentro de una escritura directa del mismo dominio.
+ */
+const ESCRITURAS = new Set([
+  "createManyAndReturn", "createMany", "create", "updateManyAndReturn", "updateMany",
+  "update", "upsert", "deleteMany", "delete",
+]);
+
 /** El SQL crudo no tiene modelo que capturar, y es el que más importa ver. */
 const CRUDO = /^\$(?:query|execute)Raw(?:Unsafe)?$/;
 
@@ -82,9 +94,10 @@ const CRUDO = /^\$(?:query|execute)Raw(?:Unsafe)?$/;
  * para acabar, con otra cara.
  *
  * **Lo que esto NO alcanza, y es el límite de «sólo sintaxis»:**
- * `prisma.lot.findMany.call(...)`, `prisma.lot["findMany"]()` y un alias
- * (`const f = prisma.lot.findMany; f()`). Eso pide seguir el valor, o sea el
- * escalón 2 de `PENDING_IMPLEMENTATIONS/007`. También medido a 0 hoy.
+ * `prisma.lot.findMany.call(...)`, un método calculado (`prisma.lot[m]()`) y un
+ * alias (`const f = prisma.lot.findMany; f()`). Eso pide seguir el valor, o sea
+ * el comprobador de tipos. `prisma.lot["findMany"]()` sí se ve desde el
+ * 2026-12-25: con la cadena escrita es forma, no valor.
  */
 function pelar(n) {
   let x = n;
@@ -208,20 +221,47 @@ function unidades(sf) {
  * o sea comete el descarte silencioso que este archivo existe para cerrar. Por
  * eso se mira también `n.tag`.
  */
-function accesos(nodo, modelos) {
+function accesos(nodo, modelos, escritos = new Set(), alEscribir = () => {}) {
   const vistos = new Set();
+  const alias = new Map(); // nombre local -> modelo: `const lotes = tx.lot`, `const { lot } = tx`
   let crudo = false;
-  const mirar = (crudoCallee) => {
+  const modeloDe = (e) => {
+    if (ts.isPropertyAccessExpression(e)) return modelos.has(e.name.text) ? e.name.text : null;
+    if (ts.isElementAccessExpression(e) && ts.isStringLiteralLike(e.argumentExpression)) {
+      return modelos.has(e.argumentExpression.text) ? e.argumentExpression.text : null;
+    }
+    return ts.isIdentifier(e) ? (alias.get(e.text) ?? null) : null;
+  };
+  const apunta = (d) => {
+    if (!d.initializer) return;
+    if (ts.isIdentifier(d.name)) {
+      const m = modeloDe(pelar(d.initializer));
+      if (m) alias.set(d.name.text, m);
+    } else if (ts.isObjectBindingPattern(d.name)) {
+      for (const el of d.name.elements) {
+        const m = (el.propertyName ?? el.name).getText();
+        if (modelos.has(m) && ts.isIdentifier(el.name)) alias.set(el.name.text, m);
+      }
+    }
+  };
+  const mirar = (crudoCallee, llamada) => {
     const callee = pelar(crudoCallee);
-    if (!callee || !ts.isPropertyAccessExpression(callee)) return;
-    const metodo = callee.name.text;
+    if (!callee) return;
+    // `modelo.update(…)` y `modelo["update"](…)` son la misma llamada.
+    const metodo = ts.isPropertyAccessExpression(callee) ? callee.name.text
+      : ts.isElementAccessExpression(callee) && ts.isStringLiteralLike(callee.argumentExpression) ? callee.argumentExpression.text : null;
+    if (metodo === null) return;
     if (CRUDO.test(metodo)) { crudo = true; return; }
     if (!METODOS.has(metodo)) return;
-    const recv = pelar(callee.expression);
-    if (ts.isPropertyAccessExpression(recv) && modelos.has(recv.name.text)) vistos.add(recv.name.text);
+    const modelo = modeloDe(pelar(callee.expression));
+    if (modelo) {
+      vistos.add(modelo);
+      if (ESCRITURAS.has(metodo)) { escritos.add(modelo); alEscribir(llamada, modelo); }
+    }
   };
   (function walk(n) {
-    if (ts.isCallExpression(n)) mirar(n.expression);
+    if (ts.isVariableDeclaration(n)) apunta(n);
+    if (ts.isCallExpression(n)) mirar(n.expression, n);
     else if (ts.isTaggedTemplateExpression(n)) mirar(n.tag);
     ts.forEachChild(n, walk);
   })(nodo);
@@ -229,6 +269,18 @@ function accesos(nodo, modelos) {
   // `SQL-crudo` va al final, como en la versión de texto.
   if (crudo) lista.push("SQL-crudo");
   return lista;
+}
+
+/**
+ * Cada **llamada** que cambia filas dentro de `nodo`, con su modelo. La usa
+ * `flujo.mjs` para saber qué estaba exigido justo ahí. No pide la lista del
+ * esquema: cualquier `x.algo.create()` cuenta, y la compuerta mira luego sólo los
+ * modelos que gobierna.
+ */
+export function escriturasEnNodo(nodo) {
+  const encontradas = new Map();
+  accesos(nodo, { has: () => true }, new Set(), (llamada, modelo) => encontradas.set(llamada, modelo));
+  return encontradas;
 }
 
 /** Los nombres que una unidad invoca. Un comentario no invoca nada. */
@@ -347,6 +399,7 @@ function resolver(fuentes, archivoOrigen, especificador) {
  */
 function absorber(h, privadas) {
   const acc = new Set(h.accesos);
+  const esc = new Set(h.escribe);
   const lla = new Set(h.llamadas);
   let usaPrincipal = h.usaPrincipal;
   let acotado = h.acotado;
@@ -358,6 +411,7 @@ function absorber(h, privadas) {
       if (alcanza.has(nombre)) continue;
       if (!lla.has(nombre)) continue;
       for (const a of p.accesos) acc.add(a);
+      for (const e of p.escribe) esc.add(e);
       for (const l of p.llamadas) lla.add(l);
       usaPrincipal = usaPrincipal || p.usaPrincipal;
       acotado = acotado || p.acotado;
@@ -369,7 +423,7 @@ function absorber(h, privadas) {
   // `SQL-crudo` al final, como en la versión de texto.
   const modelos = [...acc].filter((m) => m !== "SQL-crudo");
   if (acc.has("SQL-crudo")) modelos.push("SQL-crudo");
-  return { ...h, accesos: modelos, llamadas: lla, usaPrincipal, acotado, resolutor, alcanza };
+  return { ...h, accesos: modelos, escribe: [...esc], llamadas: lla, usaPrincipal, acotado, resolutor, alcanza };
 }
 
 /**
@@ -448,11 +502,12 @@ export function analizar(fuentes, modelos) {
       // así que los hechos se UNEN sobre la lista en vez de leerse de uno.
       const lla = new Set();
       const acc = new Set();
+      const esc = new Set();
       let usaPrincipal = false;
       let acotado = false;
       for (const n of u.nodos) {
         for (const x of llamadas(n)) lla.add(x);
-        for (const x of accesos(n, modelos)) acc.add(x);
+        for (const x of accesos(n, modelos, esc)) acc.add(x);
         usaPrincipal = usaPrincipal || usa(n, "userAccountId");
         acotado = acotado || acotadoPorElPrincipal(n);
       }
@@ -463,6 +518,7 @@ export function analizar(fuentes, modelos) {
         nombre: u.nombre,
         exportada: u.exportada,
         accesos: modelosVistos,
+        escribe: [...esc],
         llamadas: lla,
         usaPrincipal,
         acotado,
@@ -564,6 +620,7 @@ export function analizar(fuentes, modelos) {
         nombre: o.nombre,
         cuerpo: undefined,
         modelos: o.accesos,
+        escribe: o.escribe,
         guardias,
         principal,
         transitivo,

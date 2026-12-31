@@ -24,6 +24,8 @@ export interface Fila {
   readonly nombre: string;
   /** Los modelos que toca, más `"SQL-crudo"` si alcanza SQL sin pasar por modelos. */
   readonly modelos: readonly string[];
+  /** Los modelos en los que además escribe. Una escritura anidada no se atribuye al hijo. */
+  readonly escribe: readonly string[];
   readonly guardias: readonly string[];
   readonly principal: boolean;
   readonly transitivo: readonly string[];
