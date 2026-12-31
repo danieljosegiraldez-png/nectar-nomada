@@ -3,7 +3,13 @@ import { notFound, redirect } from "next/navigation";
 import { AvisosDeBotiquin } from "../../components/inventario/AvisosDeBotiquin";
 import { getTranslations } from "next-intl/server";
 import { getCurrentUser } from "../../../lib/auth/session";
-import { ApiaryAccessError, getApiaryDetail, getManageableApiaryProjects } from "../../../lib/apiary/hives";
+import {
+  ApiaryAccessError,
+  getApiaryDetail,
+  getManageableApiaryProjects,
+  requireApiaryAccess,
+  requireApiarySiteAccess,
+} from "../../../lib/apiary/hives";
 import { densidadDePolinizacion } from "../../../lib/apiary/polinizacion";
 import { coordenadasPropuestas } from "../../../lib/traceability/coordenadasDelSitio";
 import { coloniasPorIrregularidad } from "../../../lib/apiary/irregularidades";
@@ -26,7 +32,6 @@ import { ceraDeExtraccionDelApiario } from "../../../lib/apiary/ceraDeExtraccion
 import { DESTINOS_DE_CERA_SUBPRODUCTO } from "../../../lib/apiary/vocabularioDeMiel";
 import { colorDelAño } from "../../../lib/apiary/colorDelAno";
 import { CampoNumerico } from "../../components/CampoNumerico";
-import { permissionKeysAnywhere } from "../../../lib/rbac/service";
 import { ConfirmarCoordenadasForm } from "../../components/apiary/ConfirmarCoordenadasForm";
 import { BotonDeEnvio } from "../../components/BotonDeEnvio";
 import { NewHiveForm } from "../../components/apiary/NewHiveForm";
@@ -82,9 +87,7 @@ export default async function ApiaryDetailPage({ params }: { params: Promise<{ i
   const coordenadas = await coordenadasPropuestas(id);
   // ADR-166 — cosechas pesadas antes de ADR-161 cuyo lote quedó sin saldo. Mismo id concedido.
   const sinSaldo = await cosechasSinSaldo(id);
-  // Alzas con marca (spec 2026-09-18 §4.4). Con su propio `requireApiaryAccess("view")` dentro.
-  // Qué se PINTA lo decide el mismo criterio que la ficha de la colmena: «en algún ámbito» basta
-  // para pintar, porque la acción autoriza de verdad.
+  // Alzas con marca (spec 2026-09-18 §4.4). Con su propio permiso de lectura dentro.
   const alzas = await alzasDelApiario(user.userAccountId, id);
   // Cera con el color de su año (spec §5.3). El primer renglón es siempre el año en curso.
   const cera = await leyendaDeCera(user.userAccountId, id);
@@ -92,7 +95,21 @@ export default async function ApiaryDetailPage({ params }: { params: Promise<{ i
   // El aviso por aspecto (spec §5.3): la última inspección que contó marcos negros, por colmena.
   const marcosNegros = await marcosNegrosDelApiario(user.userAccountId, id);
   const añoEnCurso = cera[0]?.año ?? new Date().getUTCFullYear();
-  const puedeGestionarAlzas = (await permissionKeysAnywhere(user.userAccountId)).has("apiary:manage");
+  // Cada formulario se ofrece con la MISMA puerta que su servicio: estas acciones no atrapan el
+  // rechazo, así que ofrecer uno que se va a negar es la página de error. Alzas y cera se anotan con
+  // permiso sobre el lugar; la cera de extracción, también por el proyecto de una caja (ADR-178).
+  const pasa = (acceso: Promise<void>) =>
+    acceso.then(
+      () => true,
+      (error: unknown) => {
+        if (error instanceof ApiaryAccessError) return false;
+        throw error;
+      },
+    );
+  const [puedeAnotarAlzasYCera, puedeAnotarCeraDeExtraccion] = await Promise.all([
+    pasa(requireApiaryAccess(user.userAccountId, "manage", [{ locationId: id }])),
+    pasa(requireApiarySiteAccess(user.userAccountId, "manage", id)),
+  ]);
 
   // Ventana MÓVIL de doce meses, no año natural: el dueño la eligió así el
   // 2026-09-11 porque el repositorio no define ninguna temporada, y un año
@@ -698,7 +715,7 @@ export default async function ApiaryDetailPage({ params }: { params: Promise<{ i
                       </ul>
                     </>
                   ) : null}
-                  {puedeGestionarAlzas && a.lifecycleStatus === "active" && !a.puestaEn ? (
+                  {puedeAnotarAlzasYCera && a.lifecycleStatus === "active" && !a.puestaEn ? (
                     <form action={darDeBajaAlzaFormAction} className="nn-form" style={{ maxWidth: 420 }}>
                       <input type="hidden" name="apiaryId" value={id} />
                       <input type="hidden" name="hiveSuperId" value={a.id} />
@@ -714,7 +731,7 @@ export default async function ApiaryDetailPage({ params }: { params: Promise<{ i
             ))}
           </ul>
         )}
-        {puedeGestionarAlzas ? (
+        {puedeAnotarAlzasYCera ? (
           <details>
             <summary>{t("alzaRegistrar")}</summary>
             <form action={registrarAlzaFormAction} className="nn-form" style={{ maxWidth: 420 }}>
@@ -794,7 +811,7 @@ export default async function ApiaryDetailPage({ params }: { params: Promise<{ i
             </ul>
           </>
         ) : null}
-        {puedeGestionarAlzas ? (
+        {puedeAnotarAlzasYCera ? (
           <>
             <details>
               <summary>{t("ceraAnotarEntrada")}</summary>
@@ -915,7 +932,7 @@ export default async function ApiaryDetailPage({ params }: { params: Promise<{ i
             ))}
           </ul>
         )}
-        {puedeGestionarAlzas ? (
+        {puedeAnotarCeraDeExtraccion ? (
           <details>
             <summary>{t("ceraExtraccionAnotar")}</summary>
             <form action={anotarCeraDeExtraccionFormAction} className="nn-form" style={{ maxWidth: 420 }}>

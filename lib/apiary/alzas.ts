@@ -15,7 +15,7 @@
 import { resolveOrganizationForLocation } from "../traceability/locations";
 import { prisma } from "../db";
 import { recordAuditEvent } from "../audit";
-import { ApiaryAccessError, requireApiaryAccess } from "./hives";
+import { ApiaryAccessError, requireApiaryAccess, requireApiarySiteAccess } from "./hives";
 import { abrirIntervaloEn, ArtefactoInvalido } from "./artefactos";
 import type { EquipmentLifecycle, ProvenanceClass } from "../../generated/prisma/client";
 
@@ -142,7 +142,7 @@ export interface AlzaDelApiario {
  * salieron. **No enseña identificadores de cajas de OTRO apiario**: quien ve éste puede no ver aquél.
  */
 export async function alzasDelApiario(userAccountId: string, locationId: string): Promise<AlzaDelApiario[]> {
-  await requireApiaryAccess(userAccountId, "view", [{ locationId }]);
+  await requireApiarySiteAccess(userAccountId, "view", locationId);
   const organizationId = await resolveOrganizationForLocation(locationId);
   if (!organizationId) return [];
   const alzas = await prisma.hiveSuper.findMany({

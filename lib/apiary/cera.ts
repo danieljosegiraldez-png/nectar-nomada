@@ -11,7 +11,7 @@
 import { resolveOrganizationForLocation } from "../traceability/locations";
 import { prisma } from "../db";
 import { recordAuditEvent } from "../audit";
-import { ApiaryAccessError, requireApiaryAccess } from "./hives";
+import { ApiaryAccessError, requireApiaryAccess, requireApiarySiteAccess } from "./hives";
 import { avisoDeCera, colorDelAño, type AvisoDeCera, type ColorDeAño } from "./colorDelAno";
 import type { FrameRemovalReason, WaxDestination, WaxKind } from "../../generated/prisma/client";
 
@@ -25,7 +25,9 @@ export const MOTIVOS_DE_SALIDA: readonly FrameRemovalReason[] = ["cera_vieja", "
 async function fincaDe(userAccountId: string, locationId: string, accion: "manage" | "view") {
   const sitio = await prisma.location.findUnique({ where: { id: locationId }, select: { organizationId: true } });
   if (!sitio) throw new ApiaryAccessError("location_not_found");
-  await requireApiaryAccess(userAccountId, accion, [{ locationId }]);
+  // Se LEE por los dos caminos de la ficha; se ANOTA sólo con el permiso sobre el lugar.
+  if (accion === "view") await requireApiarySiteAccess(userAccountId, "view", locationId);
+  else await requireApiaryAccess(userAccountId, "manage", [{ locationId }]);
   // La finca se hereda: un apiario que cuelga de una finca no lleva organización propia (2026-09-21,
   // «Apiario 1/2 — Finca Rosina» daban 500 en producción). `resolveOrganizationForLocation` sube por padres.
   const organizationId = await resolveOrganizationForLocation(locationId);
@@ -163,7 +165,7 @@ export interface MarcosNegrosDeColmena {
  * no contó (nulo) no borra el conteo anterior, porque «no se contó» no es «no hay».
  */
 export async function marcosNegrosDelApiario(userAccountId: string, locationId: string): Promise<MarcosNegrosDeColmena[]> {
-  await requireApiaryAccess(userAccountId, "view", [{ locationId }]);
+  await requireApiarySiteAccess(userAccountId, "view", locationId);
   const contadas = await prisma.inspection.findMany({
     where: { darkFrames: { not: null }, colony: { hive: { locationId } } },
     orderBy: { occurredAt: "desc" },

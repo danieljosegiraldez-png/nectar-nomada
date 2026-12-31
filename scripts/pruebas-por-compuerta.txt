@@ -64,6 +64,7 @@ tests/apiary/eventoEnLote.test.ts
 tests/apiary/pendienteDeLaVisita.test.ts
 tests/apiary/consultaAVecinos.test.ts
 tests/apiary/fichaDelApiarioSoloVer.test.ts
+tests/apiary/fichaConAmbitoDeProyecto.test.ts
 tests/apiary/carencia.test.ts
 tests/apiary/configuracionDeCaja.test.ts
 tests/apiary/crearApiario.test.ts
