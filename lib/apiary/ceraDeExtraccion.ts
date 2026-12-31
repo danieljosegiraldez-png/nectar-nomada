@@ -17,7 +17,7 @@
 import { resolveOrganizationForLocation } from "../traceability/locations";
 import { prisma } from "../db";
 import { recordAuditEvent } from "../audit";
-import { ApiaryAccessError, requireApiaryAccess } from "./hives";
+import { requireApiarySiteAccess } from "./hives";
 import { validarMasaDeSubproducto } from "../traceability/subproductos";
 import type { ByproductDestination } from "../../generated/prisma/client";
 
@@ -30,18 +30,13 @@ export class CeraDeExtraccionInvalida extends Error {}
 /**
  * El apiario con su finca, y el permiso ya comprobado.
  *
- * **Los candidatos son los de `getApiaryDetail`**, no sólo el sitio: a un apiario se llega por una
+ * **Los ámbitos son los de `getApiaryDetail`**, no sólo el sitio: a un apiario se llega por una
  * asignación de ubicación O por el proyecto de cualquiera de sus colmenas. Con sólo `{ locationId }`
  * —revisión de Codex de esta rebanada— una cuenta con ámbito de proyecto abría la ficha y esta
  * sección la rechazaba, tirando la página entera.
  */
 async function fincaDelApiario(userAccountId: string, locationId: string, accion: "manage" | "view") {
-  const sitio = await prisma.location.findUnique({
-    where: { id: locationId },
-    select: { organizationId: true, hives: { select: { projectId: true, locationId: true } } },
-  });
-  if (!sitio) throw new ApiaryAccessError("location_not_found");
-  await requireApiaryAccess(userAccountId, accion, [{ locationId }, ...sitio.hives.map((h) => ({ projectId: h.projectId, locationId: h.locationId }))]);
+  await requireApiarySiteAccess(userAccountId, accion, locationId);
   // La finca se hereda: un apiario que cuelga de una finca no lleva organización propia (2026-09-21,
   // «Apiario 1/2 — Finca Rosina» daban 500 en producción). `resolveOrganizationForLocation` sube por padres.
   const organizationId = await resolveOrganizationForLocation(locationId);

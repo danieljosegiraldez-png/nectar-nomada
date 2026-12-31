@@ -131,7 +131,7 @@
     },
     {
       "archivo": "lib/apiary/ceraDeExtraccion.ts",
-      "razon": "Módulo de dominio: la cera del desopercular (spec 2026-09-19 §4.3). `anotarCeraDeExtraccion` exige `requireApiaryAccess` manage sobre el apiario ANTES de escribir, y `ceraDeExtraccionDelApiario` view antes de leer, los dos vía `fincaDelApiario`. Escribe en `byproduct_batch` —la misma tabla que la cascarilla— con su AuditEvent en la MISMA transacción, y lee las cosechas de ESE apiario en la ventana para nombrarlas, sin afirmar que la cera salga de ellas."
+      "razon": "Módulo de dominio: la cera del desopercular (spec 2026-09-19 §4.3). `anotarCeraDeExtraccion` exige `requireApiarySiteAccess` manage sobre el apiario ANTES de escribir, y `ceraDeExtraccionDelApiario` view antes de leer, los dos vía `fincaDelApiario`. Escribe en `byproduct_batch` —la misma tabla que la cascarilla— con su AuditEvent en la MISMA transacción, y lee las cosechas de ESE apiario en la ventana para nombrarlas, sin afirmar que la cera salga de ellas."
     },
     {
       "archivo": "lib/apiary/recipientes.ts",
@@ -139,11 +139,11 @@
     },
     {
       "archivo": "lib/apiary/cera.ts",
-      "razon": "Módulo de dominio: la cera con el color de su año (spec 2026-09-18 §5). Anotar exige `requireApiaryAccess` manage sobre el apiario ANTES de escribir; la leyenda, view. La colmena de una entrada tiene que ser de la misma finca. Escritura y AuditEvent en la MISMA transacción. El color no se guarda: lo calcula `colorDelAño`. `marcosNegrosDelApiario` (ADR-176) exige view sobre el apiario y sólo lee inspecciones de sus cajas."
+      "razon": "Módulo de dominio: la cera con el color de su año (spec 2026-09-18 §5). Anotar exige `requireApiaryAccess` manage sobre el lugar ANTES de escribir; la leyenda, `requireApiarySiteAccess` view (el lugar o el proyecto de una de sus cajas). La colmena de una entrada tiene que ser de la misma finca. Escritura y AuditEvent en la MISMA transacción. El color no se guarda: lo calcula `colorDelAño`. `marcosNegrosDelApiario` (ADR-176) exige ese mismo view y sólo lee inspecciones de sus cajas."
     },
     {
       "archivo": "lib/apiary/alzas.ts",
-      "razon": "Módulo de dominio: alzas con marca (spec 2026-09-18 §4). Registrar, poner y dar de baja exigen `requireApiaryAccess` manage sobre el sitio o la colmena ANTES de escribir; listar, view. El alza tiene que ser de la finca de la colmena y estar activa; los cruces de intervalos se comprueban dentro de la transacción y el abierto lo sostiene un índice parcial. Escritura y AuditEvent en la MISMA transacción. El listado no nombra cajas de otro apiario."
+      "razon": "Módulo de dominio: alzas con marca (spec 2026-09-18 §4). Registrar, poner y dar de baja exigen `requireApiaryAccess` manage sobre el sitio o la colmena ANTES de escribir; listar, `requireApiarySiteAccess` view (el lugar o el proyecto de una de sus cajas). El alza tiene que ser de la finca de la colmena y estar activa; los cruces de intervalos se comprueban dentro de la transacción y el abierto lo sostiene un índice parcial. Escritura y AuditEvent en la MISMA transacción. El listado no nombra cajas de otro apiario."
     },
     {
       "archivo": "lib/apiary/artefactos.ts",

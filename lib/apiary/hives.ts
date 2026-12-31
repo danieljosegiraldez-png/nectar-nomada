@@ -44,6 +44,30 @@ export async function requireApiaryAccess(
 }
 
 /**
+ * Los ámbitos por los que se llega a un SITIO de abejas: el propio lugar, y el proyecto de CUALQUIERA
+ * de sus cajas. Una caja sin proyecto no aporta ámbito: el lugar ya va delante.
+ */
+export function ambitosDelSitio(sitio: { id: string; hives: readonly { projectId: string | null }[] }) {
+  const proyectos = new Set(sitio.hives.flatMap((h) => h.projectId ?? []));
+  return [{ locationId: sitio.id }, ...[...proyectos].map((projectId) => ({ projectId, locationId: sitio.id }))];
+}
+
+/**
+ * Permiso sobre un sitio entero, por los mismos dos caminos que `getApiaryDetail`. **Toda lectura que
+ * la ficha del apiario haga por su cuenta va por aquí**: con sólo `[{ locationId }]`, quien llega por
+ * el proyecto abre el apiario y esa lectura le tira la página entera. Pasó con la cera de extracción
+ * (ADR-178) y volvió a pasar con las alzas, la leyenda de cera y los marcos negros.
+ */
+export async function requireApiarySiteAccess(userAccountId: string, action: "manage" | "view", locationId: string) {
+  const sitio = await prisma.location.findUnique({
+    where: { id: locationId },
+    select: { id: true, hives: { select: { projectId: true }, distinct: ["projectId"] } },
+  });
+  if (!sitio) throw new ApiaryAccessError("location_not_found");
+  await requireApiaryAccess(userAccountId, action, ambitosDelSitio(sitio));
+}
+
+/**
  * Artefactos de colmena, Tarea 4 — registrar, instalar, mover o retirar un nodo de sensores.
  * Mismo ámbito y misma clasificación que el apiario, con su propio permiso: mover un nodo
  * reasigna sus datos, y todo `Farm Operator` tiene `apiary:manage` (spec §7.1).
@@ -626,8 +650,7 @@ export async function getApiaryDetail(userAccountId: string, locationId: string)
   // scoped Assignment against whatever Project that Hive belongs to) —
   // the same "try every concrete candidate" discipline requireApiaryAccess
   // already applies everywhere else, just fed more than one candidate.
-  const candidates = [{ locationId: location.id }, ...location.hives.map((h) => ({ projectId: h.projectId, locationId: h.locationId }))];
-  await requireApiaryAccess(userAccountId, "view", candidates);
+  await requireApiaryAccess(userAccountId, "view", ambitosDelSitio(location));
 
   return location;
 }
