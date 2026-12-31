@@ -191,6 +191,8 @@ describe("el analizador, con entradas hostiles", () => {
     const despues = "\nawait prisma.hive.count({ where: { locationId } });";
     expect(una(`const f = (s: string) => { return /[",\\n]/.test(s); };${despues}`)).toHaveLength(1);
     expect(una(`const g = s.replace(/[/"]/, "");${despues}`)).toHaveLength(1);
+    // La barra de una etiqueta que cierra parece abrir una, y no pasa de su línea.
+    expect(una(`const p = <p>hola</p>;${despues}`)).toHaveLength(1);
     // Control: una división no abre ninguna.
     expect(una(`const h = total / cajas; const c = '"';${despues}`)).toHaveLength(1);
   });

@@ -371,6 +371,6 @@ describe("del formulario a la base, y vuelta", () => {
   it("a quien sólo puede ver se le dice que no puede, sin página de error", async () => {
     const datos = enviar(await nidos(m.meliponarioId), "prefijo", { prefijo: "AJ-" });
     dep.userAccountId = m.aprendiz;
-    expect((await altaDeNidosTrampaAction({}, datos)).error).toContain("permiso");
+    expect((await altaDeNidosTrampaAction({}, datos)).error).toContain("No tienes permiso");
   });
 });
