@@ -858,6 +858,21 @@ export default async function NidosTrampaPage({ params }: { params: Promise<{ id
 - [ ] Revisión adversaria del diff, con la compuerta ya terminada. Arreglar, repetir compuerta.
 - [ ] Contar el stat, empujar, comparar `HEAD` con `@{u}`, abrir el PR y seguir su CI. **No fusionar.**
 
+## Lo que cambió al construirlo
+
+Los bloques de arriba son el plan tal como se escribió; donde difieren, manda el código.
+
+- `NidoTrampaInvalido` y `exigeDiaNoFuturo` viven en `lib/apiary/reglasDeNidosTrampa.ts`, no en `nidosTrampa.ts`: la
+  regla la importan los lectores, y `acciones-traducen-sus-errores` exigía entonces una frase a acciones que no la lanzan.
+- El ayudante de la consulta a vecinos se llama `ambitosDelSitio`, y su prueba usa las dos órdenes de alta: con una
+  sola, que cayera dependía de qué fila devolviera antes Postgres.
+- `corregirSistemaDeCaja` y `createColony` bloquean la fila de la caja (`FOR UPDATE` y `FOR SHARE`), con una prueba de
+  carrera en cada sentido.
+- La ficha del sitio enlaza la página también sin ningún nido, si el sitio los admite y quien mira gestiona.
+- Se añadió `tests/arquitectura/codigos-de-nido-trampa-tienen-frase.test.ts`.
+- **Visto de camino y fuera de este PR:** la ficha del sitio da página de error a quien sólo tiene ámbito de proyecto
+  (`alzas.ts:145`, `cera.ts:28` y `:166` autorizan sólo por lugar). Es anterior y no depende de los nidos trampa.
+
 ## Autorrevisión contra la especificación
 
 | sección de la especificación (PR 1) | tarea |

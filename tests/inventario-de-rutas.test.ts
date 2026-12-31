@@ -236,7 +236,10 @@ describe("el inventario del router", () => {
     // `lot:manage` sobre la parcela, preguntado con `puedeGestionarLote`, que es el mismo guardia que
     // exige `registrarFloracion` al guardar. Medido sobre el árbol juntado con `node scripts/inventario-de-rutas.mjs`: 122
     // entradas (111 páginas, 11 handlers), no sumado.
-    expect(salida).toContain("122 entradas");
+    // 122 → 123 el 2026-12-31 (ADR-202): /apiaries/[id]/nidos-trampa. Autoriza `getApiaryDetail`, y da 404 a quien no
+    // ve el sitio y en un apiario de Apis. Medido con `node scripts/inventario-de-rutas.mjs`: 123 entradas (112 páginas,
+    // 11 handlers).
+    expect(salida).toContain("123 entradas");
     expect(codigo, salida).toBe(0);
   });
 

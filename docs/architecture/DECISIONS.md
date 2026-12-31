@@ -13262,3 +13262,50 @@ y el reingreso que se muestra sale del `defaultReentryHours` de ese material (`l
 las dos etiquetas (ninguna registra café), sigue sin fuente y sigue bloqueando registrar una aplicación con
 dosis; y si `data:abamectinas` ya se corrió en producción no está medido aquí. Confundir los dos productos al
 registrar es el riesgo que queda: 24 h contra 48 h es dejar entrar a alguien al lote o no.
+
+## ADR-202 — Un nido trampa es una caja que no cuenta como colmena
+
+**Fecha:** 2026-12-29 · **Construye:** las decisiones 12, 14 y 15 de ADR-200 §4 (primera de dos entregas)
+
+**Contexto.** Daniel no tiene meliponas todavía: ha colgado **nidos trampa**, recipientes para que un enjambre los
+ocupe. No son la trampa de broca (`TrapRule`, `trap_check`). ADR-200 decidió que cada uno es una caja en su sitio.
+Pero el código daba por hecho que toda caja es una colmena: cuatro vacíos en un meliponario habrían hecho decir a la
+aplicación «0 colonias de 4 cajas», avisar de que las cajas no cuadran y pedir su inspección en cada visita.
+
+**Decisión.** Las tres respuestas de Daniel del 2026-12-26 mandan sobre el diseño:
+
+1. **Una colonia que vive en la trampa no cuenta como colonia del sitio** («a»). Se ve aparte y contará cuando pase a
+   su caja definitiva.
+2. **La fecha en que se puso es opcional** («leave it blank, show date not recorded»). Sin ella dice «fecha sin
+   registrar», nunca el día en que se tecleó, y se puede añadir después.
+3. **Van en su propio meliponario** («in their own meliponary, they're for stingless bees»). En un apiario se rechazan.
+
+Lo que se construyó con eso:
+
+- `Hive.system` (`langstroth`, `nido_trampa`), opcional. **`null` es «sistema sin registrar» y cuenta como colmena**,
+  que es lo que son todas las cajas anteriores. No se rellena ninguna.
+- **Una regla escrita una vez**, `lib/apiary/nidosTrampa.ts`: *si la pantalla imprime un número de cajas o de colonias,
+  filtra; si imprime una fila por caja, no*. `tests/arquitectura/nidos-trampa-en-cada-lectura.test.ts` descubre cada
+  lectura de cajas y exige que filtre o diga por qué no.
+- Página propia, `/apiaries/[id]/nidos-trampa`: registrar varios de una vez, añadir o corregir la fecha. La ficha y la
+  lista de sitios dicen cuántos hay, aparte de las colmenas.
+- **Corregir el tipo de caja** en los dos sentidos, sólo en un meliponario y mientras no haya tenido colonia. Es la
+  única salida de un alta equivocada: hoy ninguna caja se puede retirar.
+- Un nido trampa **rechaza** una colonia escrita a mano, ser destino de una división, recibir una unión, trasladarse, y
+  la configuración y los artefactos de una colmena. Son trabajos de la caja definitiva.
+- En una visita, los dos recuentos que teclea la persona avisan «sin contar los nidos trampa»: esa cifra manda sobre la
+  del sistema, y ningún filtro puede corregirla.
+
+**Consecuencias.**
+
+- **«Alimento hasta» tampoco mira los nidos trampa.** Es un solo máximo por sitio, y el de un nido alimentado taparía
+  el alimento vencido de las colmenas. A cambio, un meliponario que sólo tiene nidos trampa no avisa en la lista.
+- **La consulta a vecinos** decidía el permiso con una caja cualquiera del sitio; ahora mira los proyectos de todas. Un
+  nido sin proyecto podía quitársela a quien la tenía.
+- Un nido trampa caído o recogido **sigue en la lista** hasta que exista «retirar caja» (decisión 36).
+- **Falta la segunda entrega:** revisarlos (vacía, exploradoras, ocupada, no se pudo revisar) y que de una «ocupada»
+  nazca su colonia. Hasta entonces, uno ocupado no se puede anotar.
+- **Quedan sin decidir**, para el trabajo que pase la colonia a su caja definitiva: desde qué fecha cuenta, a qué caja
+  pertenecen sus registros anteriores, y qué pasa con una «ocupada» que llegue tarde.
+
+El diseño entero: `docs/superpowers/specs/2026-12-26-nidos-trampa-design.md`.
