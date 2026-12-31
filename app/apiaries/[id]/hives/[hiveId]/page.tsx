@@ -4,7 +4,8 @@ import { notFound, redirect } from "next/navigation";
 import { getTranslations } from "next-intl/server";
 import { getCurrentUser } from "../../../../../lib/auth/session";
 import { ApiaryAccessError, getApiaryDetail, getHive } from "../../../../../lib/apiary/hives";
-import { seManejaEnCuadros } from "../../../../../lib/apiary/sitioDeAbejas";
+import { admiteNidosTrampa, seManejaEnCuadros } from "../../../../../lib/apiary/sitioDeAbejas";
+import { esNidoTrampa } from "../../../../../lib/apiary/nidosTrampa";
 import { lineaDeColonia } from "../../../../../lib/apiary/genealogia";
 import { dividirColoniaFormAction, unirColoniasFormAction } from "../../../../actions/apiary";
 import { cambiarReinaFormAction, cerrarTenenciaFormAction, introducirReinaFormAction } from "../../../../actions/apiary";
@@ -28,6 +29,7 @@ import { BotonDeEnvio } from "../../../../components/BotonDeEnvio";
 import { TimezoneOffsetField } from "../../../../components/TimezoneOffsetField";
 import { cosechasDeColonia, TIPOS_DE_MIEL } from "../../../../../lib/apiary/cierreDeCosecha";
 import { anotarRecipienteFormAction, completarCierreDeCosechaFormAction, quitarRecipienteFormAction } from "../../../../actions/apiary";
+import { CorregirSistemaForm } from "../../../../components/apiary/NidosTrampaForms";
 import { NewColonyForm } from "../../../../components/apiary/NewColonyForm";
 import { Ayuda } from "../../../../components/apiary/Ayuda";
 import { LimpiezaDeCajaForm } from "../../../../components/apiary/LimpiezaDeCajaForm";
@@ -50,6 +52,30 @@ import { FAENAS, faenaDe, seccionAbierta } from "../../../../../lib/apiary/faena
 import { avisosDeEnjambrazon } from "../../../../../lib/apiary/avisoDeEnjambrazon";
 
 export const dynamic = "force-dynamic";
+
+const conSuUrl = (fotos: readonly Asset[]) =>
+  Promise.all(fotos.map(async (asset) => ({ asset, viewUrl: await getSignedUrlForAsset(asset.storageKey) })));
+
+function GaleriaDeFotos({ titulo, fotos }: { titulo: string; fotos: Awaited<ReturnType<typeof conSuUrl>> }) {
+  if (fotos.length === 0) return null;
+  return (
+    <section className="nn-section">
+      <h2>{titulo}</h2>
+      <ul style={{ display: "flex", flexWrap: "wrap", gap: "0.75rem", listStyle: "none", padding: 0 }}>
+        {fotos.map(({ asset, viewUrl }) => (
+          <li key={asset.id}>
+            {asset.assetType === "photo" ? (
+              // eslint-disable-next-line @next/next/no-img-element -- signed R2 URL, not a static/optimizable Next asset
+              <img src={viewUrl} alt="" style={{ width: 160, height: 160, objectFit: "cover", borderRadius: 4 }} />
+            ) : (
+              <a href={viewUrl}>{asset.originalFilename ?? asset.id}</a>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
 
 export default async function HiveDetailPage({
   params,
@@ -109,6 +135,40 @@ export default async function HiveDetailPage({
   const { people: observers, selfPersonId } = await getObserverCandidates(user.userAccountId, [
     { projectId: hive.projectId, locationId: hive.locationId },
   ]);
+  // ADR-202 — un nido trampa no es una colmena: su ficha es corta. Todo lo que sigue —artefactos,
+  // configuración, alzas, colonia— es lo que el servicio le rechaza, y no se ofrece.
+  if (esNidoTrampa(hive)) {
+    const puesta = hive.installedAt?.toISOString().slice(0, 10) ?? null;
+    const fotos = await conSuUrl(hive.assets);
+    return (
+      <div className="nn-apiary-page nn-hive-page">
+        <header className="nn-apiary-header">
+          <div>
+            <Link href={`/apiaries/${hive.locationId}/nidos-trampa`}>← {t("nidosTrampaHeading")}</Link>
+            <span className="nn-badge">{t("nidoTrampaBadge")}</span>
+            <h1>{hive.identifier}</h1>
+            <p>{puesta ? t("nidoTrampaPuestaEl", { fecha: puesta }) : t("nidoTrampaSinFecha")}</p>
+          </div>
+        </header>
+        <details className="nn-inline-disclosure nn-hive-photo">
+          <summary>{t("photosHeading")}</summary>
+          <ApiaryPhotoUploadForm
+            parent={{ kind: "hive", hiveId: hive.id }}
+            revalidationPath={`/apiaries/${apiaryId}/hives/${hiveId}`}
+            observers={observers}
+            selfPersonId={selfPersonId}
+          />
+        </details>
+        {hive.colonies.length === 0 && granted.has("apiary:manage") ? (
+          <details className="nn-inline-disclosure">
+            <summary>{t("sistemaCorregir")}</summary>
+            <CorregirSistemaForm hiveId={hive.id} esTrampa />
+          </details>
+        ) : null}
+        <GaleriaDeFotos titulo={t("photosHeading")} fotos={fotos} />
+      </div>
+    );
+  }
   // Artefactos de colmena, Tarea 8. Después de `getHive`, que ya autorizó ver esta caja; y con
   // su propio `requireApiaryAccess` dentro, que no depende de este orden.
   const historia = await historiaDeArtefactos(user.userAccountId, hive.id);
@@ -172,7 +232,9 @@ export default async function HiveDetailPage({
   // Spec 2026-09-18 §3 — la línea de la colonia, y las cajas del apiario para dividir y unir.
   // Después de `getHive`; cada lectura autoriza por su cuenta.
   const linea = colony ? await lineaDeColonia(user.userAccountId, colony.id) : null;
-  const cajasDelApiario = colony && puedeGestionar ? (await getApiaryDetail(user.userAccountId, hive.locationId)).hives : [];
+  // Sin nidos trampa (ADR-202): ni reciben una división ni una unión, y su colonia no da reinas.
+  const cajasDelApiario =
+    colony && puedeGestionar ? (await getApiaryDetail(user.userAccountId, hive.locationId)).hives.filter((h) => !esNidoTrampa(h)) : [];
   const cajasLibres = cajasDelApiario.filter((h) => h.id !== hive.id && !h.colonies.some((c) => c.status === "active"));
   const receptoras = cajasDelApiario.flatMap((h) =>
     h.colonies.filter((c) => c.status === "active" && c.id !== colony?.id).map((c) => ({ colonyId: c.id, identifier: h.identifier })),
@@ -218,9 +280,7 @@ export default async function HiveDetailPage({
     ...inspections.flatMap((insp) => insp.assets),
     ...colonyEvents.flatMap((evt) => evt.assets),
   ];
-  const assetsWithUrls = await Promise.all(
-    allAssets.map(async (asset) => ({ asset, viewUrl: await getSignedUrlForAsset(asset.storageKey) })),
-  );
+  const assetsWithUrls = await conSuUrl(allAssets);
 
   return (
     <div className="nn-apiary-page nn-hive-page">
@@ -244,6 +304,12 @@ export default async function HiveDetailPage({
           ) : (
             <p className="nn-muted">{t("sinPermisoGestion")}</p>
           )}
+          {puedeGestionar && admiteNidosTrampa(hive.location.locationType) ? (
+            <details className="nn-inline-disclosure">
+              <summary>{t("sistemaCorregir")}</summary>
+              <CorregirSistemaForm hiveId={hive.id} esTrampa={false} />
+            </details>
+          ) : null}
         </section>
       ) : (
         <>
@@ -1155,23 +1221,7 @@ export default async function HiveDetailPage({
         </>
       )}
 
-      {assetsWithUrls.length > 0 ? (
-        <section className="nn-section">
-          <h2>{t("photosHeading")}</h2>
-          <ul style={{ display: "flex", flexWrap: "wrap", gap: "0.75rem", listStyle: "none", padding: 0 }}>
-            {assetsWithUrls.map(({ asset, viewUrl }) => (
-              <li key={asset.id}>
-                {asset.assetType === "photo" ? (
-                  // eslint-disable-next-line @next/next/no-img-element -- signed R2 URL, not a static/optimizable Next asset
-                  <img src={viewUrl} alt="" style={{ width: 160, height: 160, objectFit: "cover", borderRadius: 4 }} />
-                ) : (
-                  <a href={viewUrl}>{asset.originalFilename ?? asset.id}</a>
-                )}
-              </li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
+      <GaleriaDeFotos titulo={t("photosHeading")} fotos={assetsWithUrls} />
     </div>
   );
 }

@@ -22,6 +22,8 @@ export interface MeliponarioDePrueba {
   /** Farm Operator con ámbito de proyecto. */
   operario: string;
   operarioPersonId: string;
+  /** Apiary Colony Event Recorder con ámbito de proyecto: ve el sitio y no lo gestiona. */
+  aprendiz: string;
 }
 
 async function cuenta(run: string, etiqueta: string, perfil: string, scopeId: string) {
@@ -55,6 +57,7 @@ export async function montarMeliponario(run: string): Promise<MeliponarioDePrueb
 
   const admin = await cuenta(run, "Admin", "Platform Admin", await ambitoDePlataforma());
   const operario = await cuenta(run, "Operario", "Farm Operator", delProyecto.id);
+  const aprendiz = await cuenta(run, "Aprendiz", "Apiary Colony Event Recorder", delProyecto.id);
   return {
     organizationId,
     projectId,
@@ -64,6 +67,7 @@ export async function montarMeliponario(run: string): Promise<MeliponarioDePrueb
     admin: admin.userAccountId,
     operario: operario.userAccountId,
     operarioPersonId: operario.personId,
+    aprendiz: aprendiz.userAccountId,
   };
 }
 

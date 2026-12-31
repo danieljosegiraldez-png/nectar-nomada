@@ -48,6 +48,8 @@ import { listFieldSessions } from "../../../lib/traceability/fieldSessions";
 import { getObserverCandidates } from "../../../lib/traceability/lots";
 import { FieldSessionStartForm } from "../../components/traceability/FieldSessionForms";
 import { mostrarInstante } from "../../../lib/time/mostrarInstante";
+import { esNidoTrampa } from "../../../lib/apiary/nidosTrampa";
+import { admiteNidosTrampa } from "../../../lib/apiary/sitioDeAbejas";
 import { cosechasSinSaldo } from "../../../lib/apiary/cosechasSinSaldo";
 import { AsentarPesoForm } from "../../components/apiary/AsentarPesoForm";
 
@@ -71,6 +73,10 @@ export default async function ApiaryDetailPage({ params }: { params: Promise<{ i
     if (error instanceof ApiaryAccessError) notFound();
     throw error;
   }
+  // Los nidos trampa tienen su página (ADR-202). Aquí sólo se dice cuántos hay: ni salen entre las
+  // colmenas ni se les ofrece manejo ni traslado, que el servicio rechaza.
+  const colmenas = apiary.hives.filter((h) => !esNidoTrampa(h));
+  const cuantosNidosTrampa = apiary.hives.length - colmenas.length;
   const [projects, jornadas, { people, selfPersonId }] = await Promise.all([
     getManageableApiaryProjects(user.userAccountId),
     listFieldSessions(user.userAccountId, id),
@@ -136,7 +142,7 @@ export default async function ApiaryDetailPage({ params }: { params: Promise<{ i
   const retiros = await retirosPendientes(id, ahora, 14);
   // Anexo E §3 — los vitales de cada caja. `getApiaryDetail` ya autorizó el sitio; esto lee
   // hechos de las colmenas que ese sitio ya concedió, igual que `vitalesDeSitios` en la lista.
-  const vitalesColmena = await vitalesDeColmenas(apiary.hives.map((h) => h.id), ahora);
+  const vitalesColmena = await vitalesDeColmenas(colmenas.map((h) => h.id), ahora);
 
   return (
     <div className="nn-apiary-page">
@@ -193,11 +199,11 @@ export default async function ApiaryDetailPage({ params }: { params: Promise<{ i
             días desde la última inspección— y repetir una instrucción 29 veces
             la convierte en ruido que se deja de leer. */}
         <p className="nn-muted">{t("hivesHint")}</p>
-        {apiary.hives.length === 0 ? (
+        {colmenas.length === 0 ? (
           <p className="nn-muted">{t("noHives")}</p>
         ) : (
           <div className="nn-grid">
-            {apiary.hives.map((hive) => {
+            {colmenas.map((hive) => {
               // Anexo E §3 — las dos líneas que la tarjeta no tenía: de dónde vino y cuándo
               // se abrió por última vez. Sin ellas el inventario no «decide la acción del
               // día», que es la razón que da el Anexo para ponerlo primero.
@@ -248,16 +254,24 @@ export default async function ApiaryDetailPage({ params }: { params: Promise<{ i
           </div>
         )}
 
+        {cuantosNidosTrampa > 0 || (admiteNidosTrampa(apiary.locationType) && puedeGestionarAlzas) ? (
+          <p>
+            <Link href={`/apiaries/${apiary.id}/nidos-trampa`}>
+              {cuantosNidosTrampa > 0 ? t("nidosTrampaCount", { count: cuantosNidosTrampa }) : t("nidoTrampaAltaHeading")} →
+            </Link>
+          </p>
+        ) : null}
+
         {/* ADR-136 — el mismo manejo a varias colmenas de una vez, colapsado y debajo de las
             tarjetas. Va ANTES del traslado porque es manejo de cada visita y el traslado es
             día de carga. Sólo aparece si hay alguna caja con colonia viva: un formulario que
             no puede hacer nada es peor que su ausencia, el mismo criterio que el traslado. */}
-        {apiary.hives.some((h) => h.colonies.some((c) => c.status === "active")) ? (
+        {colmenas.some((h) => h.colonies.some((c) => c.status === "active")) ? (
           <details className="nn-traslado">
             <summary>{t("loteHeading")}</summary>
             <ManejoEnLoteForm
               apiaryId={apiary.id}
-              colmenas={apiary.hives.map((h) => ({
+              colmenas={colmenas.map((h) => ({
                 hiveId: h.id,
                 identifier: h.identifier,
                 colonyId: h.colonies.find((c) => c.status === "active")?.id ?? null,
@@ -271,14 +285,14 @@ export default async function ApiaryDetailPage({ params }: { params: Promise<{ i
             de día de carga, no de cada visita. Sólo aparece si hay colmenas que mover Y
             algún apiario a donde moverlas; un formulario que no puede hacer nada es peor
             que su ausencia. */}
-        {apiary.hives.length > 0 && destinos.length > 0 ? (
+        {colmenas.length > 0 && destinos.length > 0 ? (
           <details className="nn-traslado">
             <summary>{t("trasladoHeading")}</summary>
             <TrasladoForm
               apiaryId={apiary.id}
               apiaryNombre={apiary.name}
-              colmenasEnOrigen={apiary.hives.length}
-              colmenas={apiary.hives.map((h) => ({
+              colmenasEnOrigen={colmenas.length}
+              colmenas={colmenas.map((h) => ({
                 id: h.id,
                 identifier: h.identifier,
                 poblada: h.colonies.some((c) => c.status === "active"),

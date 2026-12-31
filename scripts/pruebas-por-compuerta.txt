@@ -273,6 +273,7 @@ tests/traceability/carreraDelArbolDeEstante.test.ts
 tests/apiary/apiarioHeredado.test.ts
 tests/apiary/nidosTrampaNoCuentan.test.ts
 tests/apiary/altaDeNidosTrampa.test.ts
+tests/apiary/pantallasDeNidosTrampa.test.ts
 tests/people/quienLoHizo.test.ts
 tests/recetas/vocabularioSembrado.test.ts
 tests/traceability/elegirTanque.test.ts
