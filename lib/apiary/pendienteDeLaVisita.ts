@@ -3,6 +3,7 @@ import { prisma } from "../db";
 import { ACTIVIDADES, LO_QUE_PIDE, type Actividad } from "./actividadDeVisita";
 import { diaDelSitio, sitioEnElDia, tocaElDia, type Colocacion } from "./sitioDeLaCaja";
 import { retirosPendientes, type RetiroPendiente } from "./cierreDeEvento";
+import { SOLO_COLMENAS } from "./nidosTrampa";
 
 /**
  * Lo que quedo pendiente al cerrar la jornada -- Anexo E §5.
@@ -149,8 +150,8 @@ export async function pendientesDeLaVisita(
   const delDia = tocaElDia(dia);
 
   const [aqui, apuntanAqui] = await Promise.all([
-    prisma.hivePlacement.findMany({ where: { locationId: visita.locationId, ...delDia }, select: { hiveId: true } }),
-    prisma.hive.findMany({ where: { locationId: visita.locationId }, select: { id: true } }),
+    prisma.hivePlacement.findMany({ where: { locationId: visita.locationId, ...delDia, hive: SOLO_COLMENAS }, select: { hiveId: true } }),
+    prisma.hive.findMany({ where: { locationId: visita.locationId, ...SOLO_COLMENAS }, select: { id: true } }),
   ]);
   const candidatas = [...new Set([...aqui.map((c) => c.hiveId), ...apuntanAqui.map((h) => h.id)])];
   const colocacionesDelDia = candidatas.length

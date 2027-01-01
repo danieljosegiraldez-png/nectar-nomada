@@ -86,3 +86,14 @@ export function seManejaEnCuadros(tipo: LocationType | string | null | undefined
     ? SE_MANEJA_EN_CUADROS[v as TipoDeSitioDeAbejas]
     : true;
 }
+
+/**
+ * Dónde se cuelgan nidos trampa (ADR-202). Daniel, 2026-12-26: «in their own meliponary, they're for
+ * stingless bees». Además mantiene las trampas fuera de los sitios de Apis, donde están los conteos que
+ * ve un cliente. `Record` total, como `SE_MANEJA_EN_CUADROS`: un tipo nuevo obliga a decidirlo aquí.
+ */
+const ADMITE_NIDOS_TRAMPA: Record<TipoDeSitioDeAbejas, boolean> = { apiary_site: false, meliponary: true };
+
+export function admiteNidosTrampa(tipo: LocationType | string | null | undefined): boolean {
+  return esSitioDeAbejas(tipo) && ADMITE_NIDOS_TRAMPA[tipo as TipoDeSitioDeAbejas];
+}

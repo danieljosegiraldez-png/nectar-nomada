@@ -5,15 +5,15 @@
  *
  * **Para qué, si cada tanda ya tiene su prueba de ida y vuelta.** Esas pruebas atan lo que cada formulario SABE hacer; ninguna puede decir lo que pasa
  * DESPUÉS: el día que alguien copie un formulario de estos y le quite el remonte, o añada un `useActionState` al lado de los que hay, sus pruebas siguen en verde
- * porque nadie las escribió para él. Aquí se recorre cada componente de los 16 archivos que las tres tandas tocaron y se exige que, si llama a `useActionState`,
+ * porque nadie las escribió para él. Aquí se recorre cada componente de los 16 archivos que las tres tandas tocaron, y el de los nidos trampa (ADR-202), y se exige que, si llama a `useActionState`,
  * llame a `useVueltaDeLaAccion` con SU estado y que cada `<form>` ligado a esa acción lleve `key={esa vuelta}` —sin ella React 19 reinicia el formulario al
  * terminar la acción, también cuando la acción lo rechazó—, salvo los que están declarados EXENTOS, cada uno con su razón.
  *
  * **Lo que mira y su límite, dicho.** Lee la fuente sin comentarios (`sinComentarios`): comprueba la CONEXIÓN —que la vuelta sea la del estado de la acción de ESE
  * `<form>`—, no que cada campo se repinte; eso lo miden las pruebas de ida y vuelta de cada tanda. Un `<form>` que no sabe leer (una acción que no es el
  * despachador de ningún `useActionState` del componente, un `useActionState` sin la forma `const [estado, acción] = …`) lo cuenta como problema, no lo calla. Y
- * mira estos 16 archivos, no todo `app/`: los demás formularios con `useActionState` siguen sin arreglo —decisión de Daniel: primero receta y beneficio— y sin
- * guardia; el control de abajo cuenta las 31 llamadas de los 16 y cae diciendo cuántas vio si el número cambia, que es lo que obliga a decidir qué hacer con una
+ * mira estos 17 archivos, no todo `app/`: los demás formularios con `useActionState` siguen sin arreglo —decisión de Daniel: primero receta y beneficio— y sin
+ * guardia; el control de abajo cuenta las 34 llamadas de los 17 y cae diciendo cuántas vio si el número cambia, que es lo que obliga a decidir qué hacer con una
  * nueva.
  *
  * Hermética: sólo lee archivos.
@@ -22,7 +22,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { sinComentarios } from "../helpers/sinComentarios";
 
-/** Los 16 archivos de las tres tandas y cuántas llamadas a `useActionState` lleva cada uno. */
+/** Los 16 archivos de las tres tandas, el de los nidos trampa, y cuántas llamadas a `useActionState` lleva cada uno. */
 const ARCHIVOS: Record<string, number> = {
   // Tanda 1 · beneficio (15)
   "app/beneficio/ajustes/Concesiones.tsx": 2,
@@ -43,8 +43,10 @@ const ARCHIVOS: Record<string, number> = {
   "app/components/traceability/FermentationForm.tsx": 1,
   "app/components/traceability/ManejoDeFermentacionForm.tsx": 1,
   "app/components/traceability/TerminarFermentacionForm.tsx": 1,
+  // Nidos trampa · ADR-202 (3)
+  "app/components/apiary/NidosTrampaForms.tsx": 3,
 };
-const TOTAL_DE_LLAMADAS = 31;
+const TOTAL_DE_LLAMADAS = 34;
 
 /**
  * Los componentes que llaman a `useActionState` y NO se remontan, cada uno con su razón. La clave es `archivo › Componente`. Una exención se comprueba, no se
@@ -53,6 +55,8 @@ const TOTAL_DE_LLAMADAS = 31;
 const EXENTOS: Record<string, string> = {
   "app/beneficio/ajustes/Concesiones.tsx › FormularioQuitar":
     "sólo lleva los dos ids ocultos que pone la página (`beneficioId`, `assignmentId`) y el botón: no hay nada escrito que un rechazo pueda vaciar",
+  "app/components/apiary/NidosTrampaForms.tsx › CorregirSistemaForm":
+    "sólo lleva dos ocultos que pone la página (`hiveId`, `nidoTrampa`) y el botón: no hay nada escrito que un rechazo pueda vaciar",
 };
 
 // ── El análisis ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -231,9 +235,9 @@ function exentosHuerfanos(ruta: string, codigo: string, exentos: Record<string, 
 
 const fuente = (ruta: string) => sinComentarios(readFileSync(ruta, "utf8"));
 
-// ── Los 16 archivos ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+// ── Los 17 archivos ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-describe("los 16 archivos de las tres tandas: todo componente con useActionState se remonta con la respuesta de su acción, o está exento con su razón", () => {
+describe("los 17 archivos: todo componente con useActionState se remonta con la respuesta de su acción, o está exento con su razón", () => {
   for (const ruta of Object.keys(ARCHIVOS)) {
     it(`${ruta}: cada componente llama a useVueltaDeLaAccion con SU estado y cada <form> de su acción lleva esa key`, () => {
       const problemas = problemasDe(ruta, fuente(ruta), EXENTOS);
@@ -242,13 +246,13 @@ describe("los 16 archivos de las tres tandas: todo componente con useActionState
     });
   }
 
-  it("control: el guardia ve las 31 llamadas a useActionState de los 16 archivos —las cuenta, y cae diciendo cuántas vio—, y cada archivo las que debe", () => {
+  it("control: el guardia ve las 34 llamadas a useActionState de los 17 archivos —las cuenta, y cae diciendo cuántas vio—, y cada archivo las que debe", () => {
     const vistas = Object.fromEntries(Object.keys(ARCHIVOS).map((ruta) => [ruta, analizar(fuente(ruta)).llamadas]));
     const total = Object.values(vistas).reduce((suma, n) => suma + n, 0);
     expect(total, `el guardia vio ${total} llamadas a useActionState y esperaba ${TOTAL_DE_LLAMADAS}: un formulario nuevo o quitado; decide si se remonta o se exime`).toBe(TOTAL_DE_LLAMADAS);
     // Y archivo por archivo: el mismo total con una llamada de menos en uno y de más en otro no pasa.
     expect(vistas, "las llamadas a useActionState de cada archivo no son las que declara ARCHIVOS").toEqual(ARCHIVOS);
-    expect(Object.keys(ARCHIVOS), "los archivos de las tres tandas").toHaveLength(16);
+    expect(Object.keys(ARCHIVOS), "los archivos vigilados").toHaveLength(17);
     // Y los componentes que halló son los que llaman: ninguna llamada quedó fuera de una función reconocida (la otra mitad del control, por archivo).
     for (const ruta of Object.keys(ARCHIVOS)) {
       const a = analizar(fuente(ruta));
@@ -257,22 +261,22 @@ describe("los 16 archivos de las tres tandas: todo componente con useActionState
     }
   });
 
-  it("control: de los 31, uno está exento y los otros 30 se remontan; cada exento existe todavía, llama a useActionState y no lleva campos del operario", () => {
+  it("control: de los 34, dos están exentos y los otros 32 se remontan; cada exento existe todavía, llama a useActionState y no lleva campos del operario", () => {
     const exentas = Object.keys(EXENTOS);
-    expect(exentas, "las exenciones declaradas").toHaveLength(1);
+    expect(exentas, "las exenciones declaradas").toHaveLength(2);
     for (const ruta of Object.keys(ARCHIVOS)) {
       expect(exentosHuerfanos(ruta, fuente(ruta), EXENTOS), `${ruta}: exenciones de un componente que ya no está`).toEqual([]);
     }
     for (const clave of exentas) {
       const [ruta, nombre] = clave.split(" › ") as [string, string];
-      expect(ruta in ARCHIVOS, `${clave}: el archivo no es de los 16`).toBe(true);
+      expect(ruta in ARCHIVOS, `${clave}: el archivo no es de los 17`).toBe(true);
       const componente = analizar(fuente(ruta)).componentes.find((c) => c.nombre === nombre);
       expect(componente, `${clave}: el componente exento ya no llama a useActionState (o ya no existe)`).toBeDefined();
       expect(componente!.conCampos, `${clave}: está exento por no llevar campos del operario, y ya los lleva`).toBe(false);
     }
-    // Y los otros 30 son los que el análisis encontró SIN exención: 31 menos 1.
+    // Y los otros 32 son los que el análisis encontró SIN exención: 34 menos 2.
     const sinExencion = Object.keys(ARCHIVOS).flatMap((ruta) => analizar(fuente(ruta)).componentes.filter((c) => !(`${ruta} › ${c.nombre}` in EXENTOS)).map((c) => c.llamadas));
-    expect(sinExencion.reduce((suma, n) => suma + n, 0), "las llamadas de los componentes sin exención").toBe(TOTAL_DE_LLAMADAS - 1);
+    expect(sinExencion.reduce((suma, n) => suma + n, 0), "las llamadas de los componentes sin exención").toBe(TOTAL_DE_LLAMADAS - 2);
   });
 });
 

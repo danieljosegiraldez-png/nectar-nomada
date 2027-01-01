@@ -24,6 +24,7 @@ import { GastoDeVisitaForm } from "../../components/traceability/GastoDeVisitaFo
 import { consumosDeLaVisita } from "../../../lib/traceability/operations";
 import { DEFAULT_NEW_RECORD_CLASSIFICATION, puedeGestionarLote } from "../../../lib/traceability/lots";
 import { cajaDelRegistro, queSeHizo } from "../../../lib/apiary/queSeHizo";
+import { contarNidosTrampa } from "../../../lib/apiary/manejoDeNidosTrampa";
 import { ValoracionDeInspeccionForm } from "../../components/apiary/ValoracionDeInspeccionForm";
 import { ventanaDeValoracion } from "../../../lib/apiary/valoracionDeInspeccion";
 import { ApiaryAccessError, requireApiaryAccess } from "../../../lib/apiary/hives";
@@ -107,6 +108,8 @@ export default async function FieldSessionPage({ params }: { params: Promise<{ i
   // formulario, sólo con la visita abierta y sólo a quien el servicio va a dejar escribir: el mismo
   // guardia, `lot:manage` en el sitio de la jornada.
   const gastos = await consumosDeLaVisita(id);
+  // La cifra que teclea la persona manda sobre la del sistema, así que se le dice antes (ADR-202).
+  const hayNidosTrampa = (await contarNidosTrampa(session.locationId)) > 0;
   const puedeAnotarGasto =
     enCurso &&
     (await puedeGestionarLote(user.userAccountId, {
@@ -343,7 +346,7 @@ export default async function FieldSessionPage({ params }: { params: Promise<{ i
                   })
                 : t("vitalesEnSitioSinMarca")}
             </p>
-            <VitalesEnSitioForm fieldSessionId={session.id} />
+            <VitalesEnSitioForm fieldSessionId={session.id} hayNidosTrampa={hayNidosTrampa} />
           </section>
 
           <section className="nn-section">
@@ -424,6 +427,7 @@ export default async function FieldSessionPage({ params }: { params: Promise<{ i
                   campo vacío lo conserva (revisión de Apiario del 2026-10-08, V-1). */}
               <CompletarVisitaForm
                 fieldSessionId={session.id}
+                hayNidosTrampa={hayNidosTrampa}
                 anotado={{
                   coloniesAliveCount: session.coloniesAliveCount,
                   hivesPresentCount: session.hivesPresentCount,

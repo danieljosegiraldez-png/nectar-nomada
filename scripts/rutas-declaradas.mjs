@@ -70,6 +70,7 @@ export const RUTAS = {
   "/apiaries/new": { clase: "requiere-sesion", razon: "Crear un apiario: exige apiary:manage a nivel plataforma." },
   "/apiaries/[id]": { clase: "requiere-sesion", razon: "Operación de apiarios." },
   "/apiaries/[id]/etiquetas": { clase: "requiere-sesion", razon: "La hoja de calcomanias QR de un apiario. Mismo regimen que el apiario: quien no lo ve, no imprime sus codigos." },
+  "/apiaries/[id]/nidos-trampa": { clase: "requiere-sesion", razon: "Los nidos trampa de un meliponario (ADR-202). Autoriza getApiaryDetail; 404 a quien no ve el sitio y en un apiario de Apis." },
   "/apiaries/[id]/hives/[hiveId]": { clase: "requiere-sesion", razon: "Operación de apiarios." },
   "/bookings/success": { clase: "requiere-sesion", razon: "Confirmación de una reserva del titular." },
   "/calibration": { clase: "requiere-sesion", razon: "Calibración sensorial." },

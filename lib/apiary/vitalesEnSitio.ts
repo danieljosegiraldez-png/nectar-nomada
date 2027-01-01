@@ -41,6 +41,7 @@ import { exigeClimaObservado } from "./climaObservado";
 import { normalizarCondicionDelSitio } from "./condicionDelSitio";
 import { compararCajasPresentes } from "./cajasPresentes";
 import { requireApiaryAccess } from "./hives";
+import { SOLO_COLMENAS } from "./nidosTrampa";
 
 export class VitalesEnSitioInvalido extends Error {}
 
@@ -161,7 +162,7 @@ export async function registrarVitalesEnSitio(
     fieldVitalsOnSiteAt: despues.fieldVitalsOnSiteAt,
     cajas: compararCajasPresentes(
       despues.hivesPresentCount,
-      await prisma.hive.count({ where: { locationId: sesion.locationId } }),
+      await prisma.hive.count({ where: { locationId: sesion.locationId, ...SOLO_COLMENAS } }),
     ),
   };
 }

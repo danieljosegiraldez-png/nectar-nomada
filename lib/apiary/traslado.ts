@@ -67,6 +67,7 @@ export {
   exigeMotivoDeTraslado,
   type MotivoDeTraslado,
 } from "./motivoDeTraslado";
+import { esNidoTrampa, SOLO_COLMENAS } from "./nidosTrampa";
 
 export interface TrasladarColmenasInput {
   hiveIds: string[];
@@ -113,7 +114,7 @@ export async function trasladarColmenas(
 
   const colmenas = await prisma.hive.findMany({
     where: { id: { in: ids } },
-    select: { id: true, identifier: true, locationId: true, projectId: true },
+    select: { id: true, identifier: true, locationId: true, projectId: true, system: true },
   });
   if (colmenas.length !== ids.length) throw new ApiaryAccessError("hive_not_found");
 
@@ -166,6 +167,9 @@ export async function trasladarColmenas(
   await requireApiaryAccess(userAccountId, "manage", [
     { projectId: colmenas[0]!.projectId, locationId: input.destinationLocationId },
   ]);
+
+  // Un traslado de colmenas cuenta colmenas a los dos lados; un nido trampa no es una (ADR-202).
+  if (colmenas.some(esNidoTrampa)) throw new TrasladoInvalido("nido_trampa_no_se_traslada");
 
   // El identificador es único por apiario (`@@unique([locationId, identifier])`). Si el
   // destino ya tiene una `C-01`, el traslado chocaría a mitad de la transacción con un
@@ -254,8 +258,8 @@ export async function conteosDeTraslado(
   destinoLocationId: string,
 ): Promise<ConteosDeTraslado> {
   const [origen, destino] = await Promise.all([
-    prisma.hive.count({ where: { locationId: origenLocationId } }),
-    prisma.hive.count({ where: { locationId: destinoLocationId } }),
+    prisma.hive.count({ where: { locationId: origenLocationId, ...SOLO_COLMENAS } }),
+    prisma.hive.count({ where: { locationId: destinoLocationId, ...SOLO_COLMENAS } }),
   ]);
   return {
     origen: { locationId: origenLocationId, colmenas: origen },
@@ -373,7 +377,7 @@ export async function destinosCandidatos(
 
   const colmenas = await prisma.hive.groupBy({
     by: ["locationId"],
-    where: { locationId: { in: ids } },
+    where: { locationId: { in: ids }, ...SOLO_COLMENAS },
     _count: { _all: true },
   });
 
@@ -382,7 +386,7 @@ export async function destinosCandidatos(
       eventType: "treatment",
       treatmentWithdrawalDays: { not: null },
       occurredAt: { lte: enLaFecha },
-      colony: { status: "active", hive: { locationId: { in: ids } } },
+      colony: { status: "active", hive: { locationId: { in: ids }, ...SOLO_COLMENAS } },
     },
     select: {
       colonyId: true,

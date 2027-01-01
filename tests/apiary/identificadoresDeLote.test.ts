@@ -57,6 +57,15 @@ describe("lo que rechaza, y por qué", () => {
     expect(() => identificadoresDelLote("LN-", Number.NaN, 5)).toThrow(/desde_invalido/);
   });
 
+  it("un «desde» tan grande que sumarle 1 no lo cambia: antes no terminaba nunca", () => {
+    // Un código de barras pegado en el campo. Con el defecto puesto esto no falla: se queda sin memoria.
+    expect(() => identificadoresDelLote("LN-", 1e20, 1)).toThrow(/desde_invalido/);
+    expect(() => identificadoresDelLote("LN-", 2 ** 53, 1)).toThrow(/desde_invalido/);
+    // Lo que se comprueba es hasta dónde llega el lote, no dónde empieza.
+    expect(() => identificadoresDelLote("LN-", 2 ** 53 - 2, 2)).toThrow(/desde_invalido/);
+    expect(identificadoresDelLote("LN-", 2 ** 53 - 2, 1)).toEqual(["LN-9007199254740990"]);
+  });
+
   it("un «cuántas» que no es un entero de 1 o más", () => {
     expect(() => identificadoresDelLote("LN-", 1, 0)).toThrow(/cuantas_invalido/);
     expect(() => identificadoresDelLote("LN-", 1, Number.NaN)).toThrow(/cuantas_invalido/);

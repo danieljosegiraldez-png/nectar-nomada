@@ -34,6 +34,7 @@ export {
   exigeObjetivo,
   exigeVia,
 } from "./vocabularioDeTratamiento";
+import { SOLO_COLMENAS } from "./nidosTrampa";
 
 export interface ConteoPorObjetivo {
   target: TreatmentTarget;
@@ -67,7 +68,7 @@ export async function tratamientosPorObjetivo(
     where: {
       eventType: "treatment",
       occurredAt: { gte: desde, lt: hasta },
-      colony: { hive: { locationId } },
+      colony: { hive: { locationId, ...SOLO_COLMENAS } },
     },
     select: { colonyId: true, treatmentTarget: true },
   });

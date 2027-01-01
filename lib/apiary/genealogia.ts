@@ -17,7 +17,7 @@
  */
 import { prisma } from "../db";
 import { recordAuditEvent } from "../audit";
-import { ApiaryAccessError, registrarFinDeColonia, requireApiaryAccess, type RegistrarFinDeColoniaInput } from "./hives";
+import { ApiaryAccessError, esNidoTrampaEn, registrarFinDeColonia, requireApiaryAccess, type RegistrarFinDeColoniaInput } from "./hives";
 
 export class GenealogiaInvalida extends Error {}
 
@@ -57,6 +57,8 @@ export async function dividirColonia(userAccountId: string, input: DividirColoni
   if (destino.id === madre.hive.id) throw new GenealogiaInvalida("caja_ocupada");
 
   return prisma.$transaction(async (tx) => {
+    // Una división va a su caja definitiva: en un nido trampa dejaría de contar (ADR-202).
+    if (await esNidoTrampaEn(tx, destino.id)) throw new GenealogiaInvalida("destino_nido_trampa");
     // Dentro de la transacción: dos divisiones a la vez hacia la misma caja no deben pasar las dos.
     if (await tx.colony.count({ where: { hiveId: destino.id, status: "active" } })) {
       throw new GenealogiaInvalida("caja_ocupada");

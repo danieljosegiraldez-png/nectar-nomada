@@ -5,6 +5,7 @@ import { getTranslations } from "next-intl/server";
 import { getCurrentUser } from "../../lib/auth/session";
 import { getApiaryList, organizacionesParaApiario } from "../../lib/apiary/hives";
 import { vitalesDeSitios, type VitalesDeSitio } from "../../lib/apiary/vitalesDelSitio";
+import { esNidoTrampa } from "../../lib/apiary/nidosTrampa";
 import { agruparSitios } from "../../lib/apiary/agrupacionDeSitios";
 import { MapaDeSitios } from "../components/apiary/MapaDeSitios";
 
@@ -57,6 +58,9 @@ export default async function ApiariesPage() {
   // lo que el dueño pidió —«ver apiarios bajo ellos»— y lo que estas filas ya sabían: el
   // padre y la organización estaban en la base y esta pantalla no los nombraba. La urgencia
   // no se pierde al agrupar: manda entre grupos y dentro de cada uno.
+  // Los nidos trampa no son colmenas (ADR-202): fuera de cada cifra de cajas, y dichos aparte.
+  const nidosTrampa = new Map(apiaries.map((a) => [a.id, a.hives.filter(esNidoTrampa).length]));
+  const colmenas = new Map(apiaries.map((a) => [a.id, a.hives.length - nidosTrampa.get(a.id)!]));
   const grupos = agruparSitios(
     apiaries.map((a) => ({
       id: a.id,
@@ -66,7 +70,7 @@ export default async function ApiariesPage() {
       grupoNombre: a.parentLocation?.name ?? null,
       grupoTipo: a.parentLocation?.locationType ?? null,
       organizacion: a.organization?.name ?? null,
-      cajas: a.hives.length,
+      cajas: colmenas.get(a.id)!,
       coloniasActivas: vitales.get(a.id)?.coloniasActivas ?? 0,
     })),
   );
@@ -202,7 +206,10 @@ export default async function ApiariesPage() {
                     <Vital etiqueta={t("vitalAlimentoHasta")} valor={fecha(v?.alimentoHasta ?? null)} />
                   </div>
 
-                  <p className="nn-muted">{t("hiveCount", { count: apiary.hives.length })}</p>
+                  <p className="nn-muted">{t("hiveCount", { count: colmenas.get(apiary.id)! })}</p>
+                  {nidosTrampa.get(apiary.id)! > 0 ? (
+                    <p className="nn-muted">{t("nidosTrampaCount", { count: nidosTrampa.get(apiary.id)! })}</p>
+                  ) : null}
                 </Link>
                   );
                 })}

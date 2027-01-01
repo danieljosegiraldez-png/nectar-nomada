@@ -217,7 +217,16 @@ export interface YaAnotadoEnLaVisita {
   notes: string | null;
 }
 
-export function CompletarVisitaForm({ fieldSessionId, anotado }: { fieldSessionId: string; anotado?: YaAnotadoEnLaVisita }) {
+export function CompletarVisitaForm({
+  fieldSessionId,
+  anotado,
+  hayNidosTrampa = false,
+}: {
+  fieldSessionId: string;
+  anotado?: YaAnotadoEnLaVisita;
+  /** Si el sitio tiene nidos trampa, los dos recuentos dicen que no se cuentan (ADR-202). */
+  hayNidosTrampa?: boolean;
+}) {
   const [estado, accion, pending] = useActionState(completarVisitaAction, inicial);
   const t = useTranslations("Traceability");
   const yaAnotado = (valor: string | number | null | undefined) =>
@@ -238,6 +247,7 @@ export function CompletarVisitaForm({ fieldSessionId, anotado }: { fieldSessionI
         <label htmlFor="cv-colonies">{t("visitColoniesAliveLabel")}</label>
         <CampoNumerico id="cv-colonies" name="coloniesAliveCount" inputMode="numeric" min="0" step="1" />
         <p className="nn-muted">{t("visitColoniesAliveHelp")}</p>
+        {hayNidosTrampa ? <p className="nn-muted">{t("visitSinNidosTrampa")}</p> : null}
         {yaAnotado(anotado?.coloniesAliveCount)}
       </div>
 
@@ -248,6 +258,7 @@ export function CompletarVisitaForm({ fieldSessionId, anotado }: { fieldSessionI
         <label htmlFor="cv-hives">{t("visitHivesPresentLabel")}</label>
         <CampoNumerico id="cv-hives" name="hivesPresentCount" inputMode="numeric" min="0" step="1" />
         <p className="nn-muted">{t("visitHivesPresentHelp")}</p>
+        {hayNidosTrampa ? <p className="nn-muted">{t("visitSinNidosTrampa")}</p> : null}
         {yaAnotado(anotado?.hivesPresentCount)}
       </div>
 
@@ -331,7 +342,7 @@ export function CompletarVisitaForm({ fieldSessionId, anotado }: { fieldSessionI
  * cuenta cajas anota uno solo. Un campo vacío aquí NO borra lo que hubiera — se traduce a
  * «no toques esta columna», no a `null`.
  */
-export function VitalesEnSitioForm({ fieldSessionId }: { fieldSessionId: string }) {
+export function VitalesEnSitioForm({ fieldSessionId, hayNidosTrampa = false }: { fieldSessionId: string; hayNidosTrampa?: boolean }) {
   const [estado, accion, pending] = useActionState(vitalesEnSitioAction, inicial);
   const t = useTranslations("Traceability");
 
@@ -357,12 +368,14 @@ export function VitalesEnSitioForm({ fieldSessionId }: { fieldSessionId: string 
       <div className="nn-field">
         <label htmlFor="vs-colonias">{t("visitColoniesAliveLabel")}</label>
         <CampoNumerico id="vs-colonias" name="coloniesAliveCount" inputMode="numeric" min="0" step="1" />
+        {hayNidosTrampa ? <p className="nn-muted">{t("visitSinNidosTrampa")}</p> : null}
       </div>
 
       <div className="nn-field">
         <label htmlFor="vs-cajas">{t("visitHivesPresentLabel")}</label>
         <CampoNumerico id="vs-cajas" name="hivesPresentCount" inputMode="numeric" min="0" step="1" />
         <p className="nn-muted">{t("visitHivesPresentHelp")}</p>
+        {hayNidosTrampa ? <p className="nn-muted">{t("visitSinNidosTrampa")}</p> : null}
       </div>
 
       {estado.error ? <p className="nn-error">{estado.error}</p> : null}
