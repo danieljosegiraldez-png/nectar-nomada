@@ -19,10 +19,10 @@
  * Cada aviso lleva al lado su control: el caso válido, o el mismo caso con la respuesta contraria, que pasa. Un «ninguno» sin él se
  * lee igual que «no miré».
  *
- * **El orden por `seq` de los pasos `reception` se prueba con las filas dadas de alta AL REVÉS** (decisión 6 de `recepcion.ts`; ronda de arreglo
- * de la tarea 12, hallazgo 1 de la revisión): con las filas en el orden de `seq`, que es el que la base devuelve sin `orderBy`, quitar el
- * `orderBy` dejaba el archivo entero en verde. Su control comprueba, en la propia prueba, que el orden físico de las filas (`ctid`) y el de la
- * misma lectura sin `orderBy` NO son los de `seq`.
+ * **El orden por `seq` de los pasos `reception` se prueba con una base que contesta AL REVÉS a quien no pide orden** (decisión 6 de `recepcion.ts`;
+ * ronda de arreglo de la tarea 12, hallazgo 1 de la revisión): sin `orderBy`, la base de verdad los devuelve por `seq` o no según el plan, y el
+ * plan cambia cuando el autovacuum analiza la tabla. Lo que pasaba con las filas dadas de alta al revés está medido en
+ * `../helpers/baseQueContestaAlReves.ts`. Su control comprueba, en la propia prueba, que ese cliente contesta al revés y que respeta el orden pedido.
  *
  * **Que lee con el `tx` que recibe, y no con el cliente global, lo fija una prueba con lo SIN CONFIRMAR** (ronda de arreglo de la tarea 12, hallazgo 2):
  * «calcular no escribe nada» da lo mismo con los dos clientes, porque sus filas están confirmadas; sólo el guardia `acceso-a-datos` veía el
@@ -69,6 +69,7 @@ import { TIPOS_DE_AVISO_DE_RECEPCION, avisosDeRecepcion, juzgarBrix, type BandaD
 import { abrirProcesoDePrueba, borrarProcesosDeLotesDonde } from "../helpers/procesoDePrueba";
 import { borrarVinculosDeLote } from "../helpers/borrarVinculosDeLote";
 import { assertDefinedWhere } from "../helpers/assertDefinedWhere";
+import { baseQueContestaAlReves } from "../helpers/baseQueContestaAlReves";
 
 const RUN = `recep2a-${Date.now()}`;
 let orgId: string, proveedorId: string, fincaId: string, beneficioId: string, scopeId: string;
@@ -175,23 +176,16 @@ const laBanda = (stepId: string, seq = 1): BandaDeBrix => ({ stepId, seq, min: 1
  * no depender de si la base deja añadir pasos a una versión publicada. Devuelve el id de la versión y los ids de sus pasos, SIEMPRE
  * por `seq`.
  *
- * `altaEn` es el orden en que se dan de alta las filas, por `seq` (por omisión 1, 2, 3…): con otro, el orden físico de la tabla deja
- * de ser el de `seq`, como queda cuando el editor de la tarea 3 renumera o mueve pasos con UPDATE (mismo parámetro que el de `avance.test.ts`).
- *
  * `cliente` es con el que se escribe (por omisión, el global): la prueba de «lo sin confirmar» crea la receta DENTRO de una transacción que
  * se deshace, y entonces sólo el cliente de esa transacción la ve.
  */
-async function version(nombre: string, pasos: readonly PasoDePrueba[], altaEn?: readonly number[], cliente: Prisma.TransactionClient = prisma) {
+async function version(nombre: string, pasos: readonly PasoDePrueba[], cliente: Prisma.TransactionClient = prisma) {
   const receta = await cliente.processRecipe.create({ data: { name: `TEST ${nombre} ${RUN}`, organizationId: orgId, status: "approved", createdBy: gestor } });
   const v = await cliente.processRecipeVersion.create({ data: { recipeId: receta.id, version: 1, status: "draft", createdBy: gestor } });
-  const seqs = pasos.map((_, i) => i + 1);
-  // Una `altaEn` que no sea una permutación de 1..n dejaría `undefined` en la lista de ids sin que nada fallara.
-  if (altaEn !== undefined && [...altaEn].sort((a, b) => a - b).join() !== seqs.join()) throw new Error(`altaEn tiene que ser una permutación de ${seqs.join()}`);
-  const idDelSeq = new Map<number, string>();
-  for (const seq of altaEn ?? seqs) {
-    const p = pasos[seq - 1]!;
-    const paso = await cliente.processRecipeStep.create({ data: { recipeVersionId: v.id, seq, stepTypeValueId: idDelTipo(p.tipo) } });
-    idDelSeq.set(seq, paso.id);
+  const ids: string[] = [];
+  for (const [i, p] of pasos.entries()) {
+    const paso = await cliente.processRecipeStep.create({ data: { recipeVersionId: v.id, seq: i + 1, stepTypeValueId: idDelTipo(p.tipo) } });
+    ids.push(paso.id);
     for (const m of p.metas ?? []) {
       await cliente.processTarget.create({ data: {
         recipeVersionId: v.id, recipeStepId: paso.id, phase: null, variable: m.variable ?? "brix", moment: m.moment, unit: m.unit ?? "Bx",
@@ -200,7 +194,7 @@ async function version(nombre: string, pasos: readonly PasoDePrueba[], altaEn?: 
     }
   }
   await cliente.processRecipeVersion.update({ where: { id: v.id }, data: { status: "approved" } });
-  return { id: v.id, pasos: seqs.map((seq) => idDelSeq.get(seq)!) };
+  return { id: v.id, pasos: ids };
 }
 /** Abre el proceso de `lotId` con la versión `v`. */
 const abrir = (lotId: string, v: { id: string }) => abrirProcesoDePrueba(gestor, lotId, { processRecipeVersionId: v.id });
@@ -593,36 +587,34 @@ describe("Parte 2a, §4.5 — los avisos de recepción se calculan al leer", () 
     ]);
   }, 60000);
 
-  it("los pasos de recepción salen por seq aunque la base los guarde en otro orden: `bandas` y el orden de los avisos son los de seq, no los del orden físico", async () => {
-    // El orden de los avisos es conducta declarada (decisión 6 de `recepcion.ts`) y la prueba de arriba la afirma, pero allí las filas se dan de
-    // alta en el orden de `seq`, que es también el que la base devolvería sin `orderBy`: quitarlo no la tumbaba. El editor de la tarea 3 renumera y
-    // mueve pasos con UPDATE, y entonces el orden físico deja de ser el de `seq`. Aquí se llega al mismo estado dando de alta los pasos en el orden
-    // 4, 3, 2, 1: dos con banda (seq 1 y 3) y dos sin ella (seq 2 y 4), para que cada una de las tres salidas que dependen del orden —`bandas`, los
-    // avisos de los pasos sin banda y, dentro de una recepción, el de cada banda— tenga dos elementos que la base devolvería al revés.
+  it("los pasos de recepción salen por seq aunque la base los devuelva en otro orden: `bandas` y el orden de los avisos son los de seq", async () => {
+    // El orden de los avisos es conducta declarada (decisión 6 de `recepcion.ts`) y la prueba de arriba la afirma, pero allí la base puede devolver los
+    // pasos por `seq` sin que nadie se lo pida, y quitar el `orderBy` no la tumbaba. Aquí el módulo lee por un cliente que, a quien no pide orden, le
+    // contesta 4, 3, 2, 1: dos pasos con banda (seq 1 y 3) y dos sin ella (seq 2 y 4), para que cada una de las tres salidas que dependen del orden
+    // —`bandas`, los avisos de los pasos sin banda y, dentro de una recepción, el de cada banda— tenga dos elementos que le llegarían al revés.
     const v = await version("FUERA-DE-ORDEN", [
       { tipo: "reception", metas: [{ moment: "initial", min: 18, max: 24 }] }, // seq 1
       { tipo: "reception" }, // seq 2: sin banda
       { tipo: "reception", metas: [{ moment: "initial", min: 20, max: 30 }] }, // seq 3
       { tipo: "reception" }, // seq 4: sin banda
-    ], [4, 3, 2, 1]);
-    // Control 1: el orden físico de las filas (`ctid` es su posición en la tabla) NO es el de seq. Sin esto, el orden de abajo se leería igual con una
-    // base que ya las guardara ordenadas.
-    const fisico = await prisma.$queryRaw<{ seq: number }[]>`select seq from traceability.process_recipe_step where recipe_version_id = ${v.id}::uuid order by ctid`;
-    expect(fisico.map((f) => f.seq)).toEqual([4, 3, 2, 1]);
-    // Control 2: la MISMA lectura que hace el módulo, sin su `orderBy`, devuelve los pasos en ese orden contrario. Es lo que el módulo leería sin
-    // él; si el planificador de la base un día los diera por `seq` (por el índice (recipe_version_id, seq)), esta línea lo diría en vez de dejar que
-    // la prueba pase sin discriminar nada.
-    const sinOrden = await prisma.processRecipeStep.findMany({
+    ]);
+    // Control: la MISMA lectura que hace el módulo, por ese cliente, sale al revés sin orden y por seq si se pide. Sin la primera mitad, la prueba no
+    // distinguiría un módulo que ordena de uno que no; sin la segunda, caería también con el `orderBy` puesto.
+    const { cliente, leidas } = baseQueContestaAlReves();
+    const lectura = {
       where: { recipeVersionId: v.id, stepTypeValue: { value: "reception", catalog: { key: "tipo_paso" } } },
       select: { seq: true },
-    });
-    expect(sinOrden.map((p) => p.seq)).toEqual([4, 3, 2, 1]);
+    } as const;
+    expect((await cliente.processRecipeStep.findMany(lectura)).map((p) => p.seq)).toEqual([4, 3, 2, 1]);
+    expect((await cliente.processRecipeStep.findMany({ ...lectura, orderBy: { seq: "asc" } })).map((p) => p.seq)).toEqual([1, 2, 3, 4]);
 
     const alta = await recibir(20, 31, dia(1)); // fuera de las dos bandas, por arriba
     const lote = await loteDe([{ recepcionId: alta.id, kg: 20 }]);
     await abrir(lote, v);
 
-    const r = await avisosDeRecepcion(prisma, lote);
+    const antes = leidas.pasos;
+    const r = await avisosDeRecepcion(cliente, lote);
+    expect(leidas.pasos, "el módulo no leyó los pasos por este cliente: la prueba no mediría nada").toBeGreaterThan(antes);
     const [b1, b3] = [{ stepId: v.pasos[0]!, seq: 1, min: 18, max: 24 }, { stepId: v.pasos[2]!, seq: 3, min: 20, max: 30 }];
     // Aserciones BLANDAS: cada una se evalúa aunque otra falle, así que con la mutación puesta se ve cuáles caen.
     expect.soft(r?.bandas).toEqual([b1, b3]);
@@ -766,7 +758,7 @@ describe("Parte 2a, §4.5 — los avisos de recepción se calculan al leer", () 
     let lotesQueVeElGlobal = -1;
 
     await prisma.$transaction(async (tx) => {
-      const v = await version("SIN-CONFIRMAR", [{ tipo: "reception", metas: [BANDA] }], undefined, tx);
+      const v = await version("SIN-CONFIRMAR", [{ tipo: "reception", metas: [BANDA] }], tx);
       const recepcion = await tx.recepcionDeCereza.create({ data: {
         claveDeEnvio: randomUUID(), beneficioId, proveedorId, recibidaPor: gestor, recibidaAt: dia(1),
         brutoKg: 21, recipientes: 2, taraPorRecipienteKg: 0.5, netoKg: 20,
