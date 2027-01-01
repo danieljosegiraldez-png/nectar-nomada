@@ -938,7 +938,8 @@ describe("compareRunToTargets lee las metas del paso de la corrida (diseño §3.
     const fisico = (
       await prisma.$queryRaw<{ variable: string }[]>`select variable from traceability.process_target where recipe_step_id = ${ordenada.pasoIds[0]!}::uuid order by ctid`
     ).map((f) => f.variable);
-    expect(fisico, "el orden físico de las metas debía ser el de alta").toEqual(["ph", "temperature", "brix"]);
+    // No se exige que el físico sea el de alta: tras un VACUUM una fila nueva puede caer en una página anterior. Basta con que no sea el esperado.
+    expect(fisico).toHaveLength(3);
     expect(fisico).not.toEqual(delOrden);
     expect([...delOrden].sort()).not.toEqual(delOrden);
     const guardadas = await prisma.processTarget.findMany({ where: { recipeStepId: ordenada.pasoIds[0]! }, select: { variable: true, displayOrder: true } });
